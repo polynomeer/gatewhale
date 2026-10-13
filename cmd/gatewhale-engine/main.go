@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/internal/inspection/corazaadapter"
 	"github.com/polynomeer/gatewhale/internal/inspection/extproc"
 	"github.com/polynomeer/gatewhale/internal/inspection/s0marker"
 )
@@ -34,7 +35,7 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("gatewhale-engine", flag.ContinueOnError)
 	listen := fs.String("listen", "127.0.0.1:9000", "gRPC listen address for the proxy")
 	profile := fs.String("profile", "", "runtime profile: development or production (required)")
-	inspectorName := fs.String("inspector", "", "inspector implementation (required; S0 provides only s0-marker)")
+	inspectorName := fs.String("inspector", "", "inspector implementation (required): coraza-crs, or s0-marker for development tests")
 	logLevel := fs.String("log-level", "info", "debug, info, warn, or error")
 	proxyGeneration := fs.Uint64("proxy-generation", 0, "proxy configuration generation this engine serves (required)")
 	allowCrash := fs.Bool("s0-allow-crash", false, "development only: let s0-marker crash markers terminate the process (T14)")
@@ -84,7 +85,7 @@ func run(args []string) error {
 // selectInspector refuses to start without an explicit inspector, so the
 // engine can never run as an allow-everything service, and refuses
 // test-only inspectors in the production profile.
-func selectInspector(profile, name string, allowCrash bool) (inspection.Inspector, error) {
+func selectInspector(profile, name string, allowCrash bool) (inspection.Engine, error) {
 	switch profile {
 	case "development", "production":
 	default:
@@ -96,6 +97,8 @@ func selectInspector(profile, name string, allowCrash bool) (inspection.Inspecto
 	switch name {
 	case "":
 		return nil, errors.New("-inspector is required")
+	case "coraza-crs":
+		return corazaadapter.NewEngine(corazaadapter.Config{MaxBodyBytes: inspection.DefaultMaxBodyBytes})
 	case "s0-marker":
 		if profile == "production" {
 			return nil, errors.New("s0-marker is a test-only inspector and is refused in the production profile")

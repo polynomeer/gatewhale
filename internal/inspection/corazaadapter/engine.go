@@ -1,0 +1,329 @@
+package corazaadapter
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"mime"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/corazawaf/coraza/v3"
+	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
+	"github.com/corazawaf/coraza/v3/types"
+
+	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/third_party/coreruleset"
+)
+
+// Config holds the engine-wide settings compiled into the immutable WAF.
+type Config struct {
+	// MaxBodyBytes is the request body limit. It must match the transaction
+	// limit; a larger body is rejected, never partially processed.
+	MaxBodyBytes int
+}
+
+// Engine is an immutable Coraza WAF with the embedded CRS. It is safe for
+// concurrent use; each request gets its own transaction.
+type Engine struct {
+	waf coraza.WAF
+}
+
+// GateWhale-generated rule IDs use 10000-19999, outside the CRS ranges.
+//
+// Body processors are selected explicitly from the Content-Type type name:
+// CRS does not select JSON under Coraza (ADR002), and unsupported types never
+// reach Coraza with a body (see bodyProcessor). The adapter guarantees a
+// single Content-Type header, so exactly one of these rules can match.
+// Multipart is not selected: Coraza flags malformed multipart only in
+// MULTIPART_* variables, and strict multipart validation arrives in S2-03.
+const generatedRules = `
+SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^\s*application/json\s*(?:;|$)" "id:10001,phase:1,pass,nolog,ctl:requestBodyProcessor=JSON"
+SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^\s*application/x-www-form-urlencoded\s*(?:;|$)" "id:10002,phase:1,pass,nolog,ctl:requestBodyProcessor=URLENCODED"
+`
+
+// maxArguments bounds each argument collection (query, form, JSON keys) as
+// in docs/04 section 4. Coraza silently drops arguments past the limit and
+// only sets ARGUMENTS_LIMIT_REACHED, so the adapter rejects such requests.
+const maxArguments = 1000
+
+// NewEngine compiles the WAF. Body access is on with a hard limit whose
+// action is Reject: partial processing is never configured (docs/04 section
+// 3). Response inspection and the audit log are off; the audit log would
+// write raw request data (INV08).
+func NewEngine(cfg Config) (*Engine, error) {
+	if cfg.MaxBodyBytes <= 0 {
+		return nil, errors.New("corazaadapter: MaxBodyBytes must be positive")
+	}
+	directives := strings.Join([]string{
+		"SecRuleEngine On",
+		"SecRequestBodyAccess On",
+		"SecRequestBodyLimit " + strconv.Itoa(cfg.MaxBodyBytes),
+		"SecRequestBodyInMemoryLimit " + strconv.Itoa(cfg.MaxBodyBytes),
+		"SecRequestBodyLimitAction Reject",
+		"SecArgumentsLimit " + strconv.Itoa(maxArguments),
+		"SecResponseBodyAccess Off",
+		"SecAuditEngine Off",
+		generatedRules,
+		"Include crs-setup.conf.example",
+		"Include rules/*.conf",
+	}, "\n")
+	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(directives))
+	if err != nil {
+		return nil, fmt.Errorf("corazaadapter: compile WAF: %w", err)
+	}
+	return &Engine{waf: waf}, nil
+}
+
+// NewRequest starts a per-request inspector. The Coraza transaction is
+// created in the headers phase and released by Close.
+func (e *Engine) NewRequest() inspection.Inspector {
+	return &request{engine: e}
+}
+
+type request struct {
+	engine    *Engine
+	tx        types.Transaction
+	processor string // expected REQBODY_PROCESSOR for a body, "" when none
+	closed    bool
+}
+
+var errNoTransaction = errors.New("corazaadapter: body phase without a headers phase")
+
+// InspectHeaders runs phase 1. CRS in anomaly scoring mode normally only
+// scores here; the blocking evaluation runs in phase 2.
+func (r *request) InspectHeaders(_ context.Context, req *inspection.Request) (inspection.PhaseResult, error) {
+	if r.tx != nil || r.closed {
+		return inspection.PhaseResult{}, errors.New("corazaadapter: headers phase repeated")
+	}
+	method, okM := req.Get(":method")
+	path, okP := req.Get(":path")
+	authority, okA := req.Get(":authority")
+	if !okM || !okP || !okA {
+		return inspection.PhaseResult{}, errors.New("corazaadapter: missing pseudo headers")
+	}
+
+	// Coraza reads only the first Content-Type and an origin may read
+	// another; with more than one the parsed body is ambiguous (INV02).
+	var contentType string
+	contentTypes := 0
+	for _, h := range req.Headers {
+		if strings.EqualFold(h.Name, "content-type") {
+			contentTypes++
+			contentType = string(h.Value)
+		}
+	}
+	if contentTypes > 1 {
+		return reject(inspection.ReasonInvalidInput, nil), nil
+	}
+
+	tx := r.engine.waf.NewTransaction()
+	r.tx = tx
+	// The client address is not forwarded by the proxy yet; CRS rules that
+	// use REMOTE_ADDR see a fixed placeholder.
+	tx.ProcessConnection("0.0.0.0", 0, "0.0.0.0", 0)
+	// The proxy does not report the downstream protocol yet; CRS accepts
+	// HTTP/1.1 for every request it is given.
+	tx.ProcessURI(string(path), string(method), "HTTP/1.1")
+	tx.AddRequestHeader("Host", string(authority))
+	for _, h := range req.Headers {
+		if strings.HasPrefix(h.Name, ":") {
+			continue
+		}
+		tx.AddRequestHeader(h.Name, string(h.Value))
+	}
+	r.processor = bodyProcessor(contentType)
+
+	it := tx.ProcessRequestHeaders()
+	vars, err := variables(tx)
+	if err != nil {
+		return inspection.PhaseResult{}, err
+	}
+	// Input limits decide before signatures, in every mode (INV07).
+	if limited(vars) {
+		return reject(inspection.ReasonInvalidInput, matches(tx)), nil
+	}
+	if it != nil {
+		return r.interrupted(it), nil
+	}
+	return inspection.PhaseResult{Outcome: inspection.OutcomePass}, nil
+}
+
+// InspectBody runs phase 2 on the complete body. It never reports a pass
+// unless Coraza accepted every byte, the expected body processor ran, and
+// the processor reported no parse error (INV02).
+func (r *request) InspectBody(_ context.Context, _ *inspection.Request, body []byte) (inspection.PhaseResult, error) {
+	tx := r.tx
+	if tx == nil || r.closed {
+		return inspection.PhaseResult{}, errNoTransaction
+	}
+	if len(body) > 0 {
+		if r.processor == "" {
+			return inspection.PhaseResult{Outcome: inspection.OutcomeReject, Reason: inspection.ReasonUnsupportedMedia}, nil
+		}
+		it, n, err := tx.WriteRequestBody(body)
+		if err != nil {
+			return inspection.PhaseResult{}, fmt.Errorf("corazaadapter: write body: %w", err)
+		}
+		if it != nil {
+			if it.Status == http.StatusRequestEntityTooLarge {
+				return inspection.PhaseResult{Outcome: inspection.OutcomeReject, Reason: inspection.ReasonBodyTooLarge}, nil
+			}
+			return r.interrupted(it), nil
+		}
+		if n != len(body) {
+			return inspection.PhaseResult{}, fmt.Errorf("corazaadapter: engine accepted %d of %d body bytes", n, len(body))
+		}
+	}
+
+	it, err := tx.ProcessRequestBody()
+	if err != nil {
+		return inspection.PhaseResult{}, fmt.Errorf("corazaadapter: process body: %w", err)
+	}
+	vars, err := variables(tx)
+	if err != nil {
+		return inspection.PhaseResult{}, err
+	}
+	if limited(vars) {
+		return reject(inspection.ReasonInvalidInput, matches(tx)), nil
+	}
+	if len(body) > 0 {
+		if got := vars.RequestBodyProcessor().Get(); got != r.processor {
+			return inspection.PhaseResult{}, fmt.Errorf("corazaadapter: body processor %q, want %q", got, r.processor)
+		}
+		// Coraza neither interrupts nor errors on a parse failure (ADR002);
+		// the parser state decides.
+		if vars.RequestBodyError().Get() != "0" {
+			return reject(inspection.ReasonInvalidInput, matches(tx)), nil
+		}
+	}
+	if it != nil {
+		return r.interrupted(it), nil
+	}
+	return inspection.PhaseResult{Outcome: inspection.OutcomePass, Matches: matches(tx)}, nil
+}
+
+// Close finalizes the Coraza transaction once: ProcessLogging, then Close.
+func (r *request) Close() error {
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	if r.tx == nil {
+		return nil
+	}
+	r.tx.ProcessLogging()
+	err := r.tx.Close()
+	r.tx = nil
+	return err
+}
+
+// interrupted maps a Coraza interruption to a signature finding. With CRS in
+// anomaly scoring mode the disruptive rule is the blocking evaluation.
+func (r *request) interrupted(_ *types.Interruption) inspection.PhaseResult {
+	return inspection.PhaseResult{Outcome: inspection.OutcomeSignature, Matches: matches(r.tx)}
+}
+
+func reject(reason inspection.ReasonCode, ms []inspection.RuleMatch) inspection.PhaseResult {
+	return inspection.PhaseResult{Outcome: inspection.OutcomeReject, Reason: reason, Matches: ms}
+}
+
+// limited reports whether Coraza dropped arguments past maxArguments; the
+// dropped part was never inspected.
+func limited(vars plugintypes.TransactionVariables) bool {
+	v := vars.ArgumentsLimitReached().Get()
+	return v != "" && v != "0"
+}
+
+func variables(tx types.Transaction) (plugintypes.TransactionVariables, error) {
+	st, ok := tx.(plugintypes.TransactionState)
+	if !ok {
+		return nil, errors.New("corazaadapter: transaction variables unavailable")
+	}
+	return st.Variables(), nil
+}
+
+// bodyProcessor returns the Coraza body processor for a supported content
+// type name, or "" when the type is missing or unsupported. Parameters such
+// as charset and boundary are not judged here (S2-04).
+func bodyProcessor(contentType string) string {
+	if contentType == "" {
+		return ""
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return ""
+	}
+	switch mediaType {
+	case "application/json":
+		return "JSON"
+	case "application/x-www-form-urlencoded":
+		return "URLENCODED"
+	}
+	return ""
+}
+
+// CRS request detection rules: method enforcement through Java attacks. The
+// initialization, exclusion, and blocking evaluation rules are bookkeeping.
+const (
+	minDetectionRuleID = 911000
+	maxDetectionRuleID = 944999
+)
+
+// matches summarizes the CRS detection rules that matched. Only the rule ID,
+// an attack category from the rule tags, and a sanitized field name are kept;
+// matched values never leave the engine (INV08).
+func matches(tx types.Transaction) []inspection.RuleMatch {
+	if tx == nil {
+		return nil
+	}
+	var out []inspection.RuleMatch
+	for _, mr := range tx.MatchedRules() {
+		meta := mr.Rule()
+		id := meta.ID()
+		if id < minDetectionRuleID || id > maxDetectionRuleID {
+			continue
+		}
+		// Detection rules carry an attack-* tag; paranoia-level skips and
+		// other bookkeeping rules do not, or only touch TX variables.
+		cat, ok := category(meta.Tags())
+		if !ok {
+			continue
+		}
+		md := mr.MatchedDatas()
+		if len(md) == 0 || md[0].Variable().Name() == "TX" {
+			continue
+		}
+		out = append(out, inspection.RuleMatch{RuleID: id, Category: cat, TargetName: targetName(md[0].Variable().Name(), md[0].Key())})
+	}
+	return inspection.BoundMatches(out)
+}
+
+func category(tags []string) (string, bool) {
+	for _, t := range tags {
+		if c, ok := strings.CutPrefix(t, "attack-"); ok && c != "" {
+			return c, true
+		}
+	}
+	return "", false
+}
+
+// safeKey is the field-name shape kept verbatim in events. Keys are chosen
+// by the client, so anything else (spaces, markup, very long or binary
+// names that could carry payloads or secrets) is withheld.
+var safeKey = regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,64}$`)
+
+// withheldKey replaces a client-chosen key that is not safe to record.
+const withheldKey = "*"
+
+func targetName(variable, key string) string {
+	if key == "" {
+		return variable
+	}
+	if !safeKey.MatchString(key) {
+		key = withheldKey
+	}
+	return variable + ":" + key
+}

@@ -76,3 +76,9 @@ func (i Inspector) InspectBody(_ context.Context, _ *inspection.Request, body []
 	}
 	return inspection.PhaseResult{}, nil
 }
+
+// NewRequest returns the inspector itself; it keeps no per-request state.
+func (i Inspector) NewRequest() inspection.Inspector { return i }
+
+// Close has nothing to release.
+func (Inspector) Close() error { return nil }

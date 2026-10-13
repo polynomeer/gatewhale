@@ -36,6 +36,9 @@ Coraza 모듈이 끌어오는 전이 의존성은 libinjection-go, aho-corasick,
 - 잘린 JSON은 REQBODY_ERROR를 1로 만들지만 On과 DetectionOnly 모두에서 중단도 오류 반환도 없습니다. 따라서 파서 오류를 invalid_input으로 바꾸는 일은 어댑터 책임이며, 중단이 없다는 사실로 검사 완료를 판단하지 않습니다.
 - DetectionOnly는 같은 공격의 TX:blocking_inbound_anomaly_score를 5 이상으로 계산하면서 중단하지 않습니다. would_block은 이 점수로 계산합니다.
 - 규칙 파일 한 줄을 바꾸면 트리 해시 시험이 실패하는 것을 확인했습니다.
+- S1-03 검토에서 추가로 확인했습니다. Coraza는 인자 수가 ArgumentLimit(기본 1000)을 넘으면 나머지를 오류 없이 버리고 ARGUMENTS_LIMIT_REACHED만 설정합니다. 1000개 뒤에 둔 SQL 주입이 complete allow가 되는 우회를 재현했고, 어댑터가 SecArgumentsLimit 1000을 명시하고 이 변수를 두 단계 모두에서 검사해 invalid_input으로 거부합니다.
+- 잘못된 멀티파트는 REQBODY_ERROR가 아니라 MULTIPART_STRICT_ERROR 같은 변수만 설정합니다. 엄격한 멀티파트 검증(S2-03) 전까지 어댑터는 멀티파트 본문을 unsupported_media로 거부합니다.
+- Coraza는 첫 Content-Type만 읽으므로 어댑터는 Content-Type 헤더가 둘 이상이면 Coraza 실행 전에 invalid_input으로 거부합니다.
 
 미실행 항목은 다음과 같습니다. 폼과 멀티파트 파서 오류 적합성은 S2-02와 S2-03, JSON 중첩 키와 배열 매핑은 S2-06, go-ftw 회귀는 S5-04에서 수행합니다. 변수 접근에 쓰는 plugintypes.TransactionState는 experimental 패키지이므로 버전 갱신 때마다 같은 시험으로 확인합니다.
 

@@ -16,6 +16,9 @@ func TestSelectInspector(t *testing.T) {
 		{"production", "", false, false},
 		{"", "s0-marker", false, false},
 		{"development", "allow-all", false, false},
+		{"development", "coraza-crs", false, true},
+		{"production", "coraza-crs", false, true},
+		{"development", "coraza-crs", true, false},
 	}
 	for _, c := range cases {
 		_, err := selectInspector(c.profile, c.name, c.crash)

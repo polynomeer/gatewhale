@@ -18,6 +18,9 @@ type fakeInspector struct {
 	headerErr, bodyErr error
 	bodyCalls          int
 	lastBodyLen        int
+	started            int
+	closeCalls         int
+	closeErr           error
 }
 
 func (f *fakeInspector) InspectHeaders(context.Context, *Request) (PhaseResult, error) {
@@ -29,6 +32,13 @@ func (f *fakeInspector) InspectBody(_ context.Context, _ *Request, body []byte) 
 	f.lastBodyLen = len(body)
 	return f.bodyRes, f.bodyErr
 }
+
+func (f *fakeInspector) Close() error {
+	f.closeCalls++
+	return f.closeErr
+}
+
+func (f *fakeInspector) NewRequest() Inspector { f.started++; return f }
 
 var ctx = context.Background()
 
@@ -454,5 +464,48 @@ func TestInvalidModeKeepsFailureReasons(t *testing.T) {
 	tx.Fail(ReasonPolicyUnavailable)
 	if v := tx.Close(); v.Reason != ReasonPolicyUnavailable {
 		t.Fatalf("fail with invalid mode = %+v", v)
+	}
+}
+
+// The per-request inspector is released exactly once on every path that
+// started it, and never when the request ended before inspection began.
+func TestInspectorClosedExactlyOnce(t *testing.T) {
+	paths := map[string]func(*Transaction){
+		"allow": func(tx *Transaction) { tx.Headers(ctx, Request{}, true) },
+		"header error": func(tx *Transaction) {
+			tx.engine.(*fakeInspector).headerErr = errors.New("down")
+			tx.Headers(ctx, Request{}, true)
+		},
+		"wait then cancel": func(tx *Transaction) { tx.Headers(ctx, Request{}, false); tx.Cancel() },
+		"protocol error": func(tx *Transaction) {
+			tx.Headers(ctx, Request{}, false)
+			tx.Headers(ctx, Request{}, false)
+		},
+		"body reject": func(tx *Transaction) {
+			tx.Headers(ctx, Request{}, false)
+			tx.Body(ctx, make([]byte, 9), true)
+		},
+	}
+	for name, run := range paths {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeInspector{closeErr: errors.New("close failed")}
+			tx, closed := newTx(f)
+			run(tx)
+			tx.Close()
+			tx.Close()
+			if f.started != 1 || f.closeCalls != 1 || len(*closed) != 1 {
+				t.Fatalf("started=%d closeCalls=%d onClose=%d, want 1 each", f.started, f.closeCalls, len(*closed))
+			}
+			if tx.CloseErr() == nil {
+				t.Fatal("close error not reported")
+			}
+		})
+	}
+	f := &fakeInspector{}
+	tx, closed := newTxMode(f, Mode("invalid"))
+	tx.Headers(ctx, Request{}, true)
+	tx.Close()
+	if f.started != 0 || f.closeCalls != 0 || len(*closed) != 1 {
+		t.Fatalf("refused before inspection: started=%d closeCalls=%d", f.started, f.closeCalls)
 	}
 }

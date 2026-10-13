@@ -66,11 +66,21 @@ type PhaseResult struct {
 	Matches []RuleMatch
 }
 
-// Inspector runs the detection phases. Returning an error means inspection
-// could not be completed; the transaction then fails closed.
+// Engine starts per-request inspections. It holds only immutable shared
+// state; every request gets its own Inspector.
+type Engine interface {
+	NewRequest() Inspector
+}
+
+// Inspector runs the detection phases of one request. Returning an error
+// means inspection could not be completed; the transaction then fails closed.
 type Inspector interface {
 	InspectHeaders(ctx context.Context, req *Request) (PhaseResult, error)
 	InspectBody(ctx context.Context, req *Request, body []byte) (PhaseResult, error)
+	// Close releases the per-request engine state. The transaction calls it
+	// exactly once from its finalize path, on every outcome, before the
+	// verdict is handed to onClose.
+	Close() error
 }
 
 // State is the request lifecycle state (docs/04 section 2).
@@ -128,7 +138,9 @@ type Settings struct {
 // Transaction is the lifecycle of one request. It is owned by a single
 // goroutine (the ext_proc stream) and is not safe for concurrent use.
 type Transaction struct {
-	insp     Inspector
+	engine   Engine
+	insp     Inspector // nil until the headers phase starts
+	closeErr error
 	settings Settings
 	onClose  func(Verdict)
 
@@ -144,11 +156,11 @@ type Transaction struct {
 // NewTransaction starts a transaction. onClose runs exactly once from Close
 // with the final verdict; it is where resources are released and the event
 // is emitted.
-func NewTransaction(insp Inspector, settings Settings, onClose func(Verdict)) *Transaction {
+func NewTransaction(engine Engine, settings Settings, onClose func(Verdict)) *Transaction {
 	if settings.Limits.MaxBodyBytes <= 0 {
 		settings.Limits.MaxBodyBytes = DefaultMaxBodyBytes
 	}
-	return &Transaction{insp: insp, settings: settings, onClose: onClose, state: StateNew}
+	return &Transaction{engine: engine, settings: settings, onClose: onClose, state: StateNew}
 }
 
 // State returns the current lifecycle state.
@@ -156,6 +168,10 @@ func (t *Transaction) State() State { return t.state }
 
 // Final reports whether the final verdict has been decided.
 func (t *Transaction) Final() bool { return t.final }
+
+// CloseErr returns the error from releasing the per-request inspector, if
+// any. It is set once Close has run.
+func (t *Transaction) CloseErr() error { return t.closeErr }
 
 // Verdict returns the current verdict; it is meaningful once Final is true.
 func (t *Transaction) Verdict() Verdict { return t.verdict }
@@ -182,6 +198,7 @@ func (t *Transaction) Headers(ctx context.Context, req Request, endOfStream bool
 		return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
 	}
 
+	t.insp = t.engine.NewRequest()
 	res, err := t.insp.InspectHeaders(ctx, &t.req)
 	if err != nil {
 		return t.finish(StateError, errorVerdict(ReasonEngineError, t.mode(), CoverageIncomplete, 0)), nil
@@ -252,6 +269,11 @@ func (t *Transaction) Close() Verdict {
 		t.Fail(ReasonEngineError)
 	}
 	t.state = StateClosed
+	if t.insp != nil {
+		// Release engine state before anything that could fail, such as
+		// event emission, so it is never skipped (docs/04 section 3).
+		t.closeErr = t.insp.Close()
+	}
 	if t.onClose != nil {
 		t.onClose(t.verdict)
 	}

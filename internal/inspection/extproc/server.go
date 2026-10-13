@@ -33,9 +33,9 @@ const RequestIDHeader = "x-gatewhale-request-id"
 type Server struct {
 	extprocv3.UnimplementedExternalProcessorServer
 
-	insp inspection.Inspector
-	cfg  Config
-	log  *slog.Logger
+	engine inspection.Engine
+	cfg    Config
+	log    *slog.Logger
 	// OnClose, when set, observes every finalized transaction. Tests use it
 	// to check that finalize runs exactly once.
 	OnClose func(requestID string, v inspection.Verdict)
@@ -52,9 +52,9 @@ type Config struct {
 	ProxyGeneration uint64
 }
 
-// NewServer returns a server that inspects with insp under cfg.
-func NewServer(insp inspection.Inspector, cfg Config, log *slog.Logger) *Server {
-	return &Server{insp: insp, cfg: cfg, log: log}
+// NewServer returns a server that inspects with engine under cfg.
+func NewServer(engine inspection.Engine, cfg Config, log *slog.Logger) *Server {
+	return &Server{engine: engine, cfg: cfg, log: log}
 }
 
 // Process handles one request stream. The stream is served by this
@@ -72,7 +72,12 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 		routeErr = fmt.Errorf("%w: proxy generation %d, engine serves %d", errRouteIdentity, route.ProxyGeneration, s.cfg.ProxyGeneration)
 	}
 
-	tx := inspection.NewTransaction(s.insp, inspection.Settings{Mode: s.cfg.Mode, Limits: s.cfg.Limits}, func(v inspection.Verdict) {
+	var tx *inspection.Transaction
+	tx = inspection.NewTransaction(s.engine, inspection.Settings{Mode: s.cfg.Mode, Limits: s.cfg.Limits}, func(v inspection.Verdict) {
+		if err := tx.CloseErr(); err != nil {
+			s.log.LogAttrs(context.Background(), slog.LevelError, "inspector close failed",
+				slog.String("request_id", requestID), slog.String("error", err.Error()))
+		}
 		s.log.LogAttrs(context.Background(), slog.LevelInfo, "request finalized",
 			slog.String("request_id", requestID),
 			slog.String("proxy_request_id", proxyRequestID),
