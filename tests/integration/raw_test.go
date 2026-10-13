@@ -43,7 +43,9 @@ func rawHTTP1(t *testing.T, testID, head, payload string) int {
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(15 * time.Second))
-	fmt.Fprintf(conn, "POST /raw HTTP/1.1\r\nHost: %s\r\nX-Gatewhale-Test-Id: %s\r\nConnection: close\r\n%s\r\n%s", siteHost, testID, head, payload)
+	// Raw requests carry a body, so they declare a media type the dev policy
+	// allows.
+	fmt.Fprintf(conn, "POST /raw HTTP/1.1\r\nHost: %s\r\nX-Gatewhale-Test-Id: %s\r\nContent-Type: application/x-www-form-urlencoded\r\nConnection: close\r\n%s\r\n%s", siteHost, testID, head, payload)
 
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
@@ -96,7 +98,7 @@ func rawH2C(t *testing.T, testID string, frames []h2Frame) int {
 			if i == 0 {
 				fields = append([][2]string{
 					{":method", "POST"}, {":scheme", "http"}, {":path", "/raw"}, {":authority", siteHost},
-					{"x-gatewhale-test-id", testID},
+					{"x-gatewhale-test-id", testID}, {"content-type", "application/x-www-form-urlencoded"},
 				}, fields...)
 			}
 			err = fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: encode(fields), EndHeaders: true, EndStream: f.endStream})

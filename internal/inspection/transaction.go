@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"mime"
 	"strings"
 )
 
@@ -133,6 +134,11 @@ type Limits struct {
 type Settings struct {
 	Mode   Mode
 	Limits Limits
+	// AllowedMethods and ContentTypes come from the policy. An empty list
+	// allows nothing: settings that did not come from a validated policy
+	// refuse requests instead of leaving them unrestricted.
+	AllowedMethods []string
+	ContentTypes   []string
 }
 
 // Transaction is the lifecycle of one request. It is owned by a single
@@ -196,6 +202,18 @@ func (t *Transaction) Headers(ctx context.Context, req Request, endOfStream bool
 	// no inspector or mode can let trailer content reach the origin.
 	if _, declared := t.req.Get("trailer"); declared {
 		return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
+	}
+
+	// Method and media type are policy checks, enforced in every mode
+	// (INV07, FR04) before any inspector runs.
+	method, _ := t.req.Get(":method")
+	if !contains(t.settings.AllowedMethods, string(method)) {
+		return t.reject(ReasonMethodNotAllowed, CoverageIncomplete), nil
+	}
+	if !endOfStream {
+		if reason := t.mediaTypeCheck(); reason != "" {
+			return t.reject(reason, CoverageIncomplete), nil
+		}
 	}
 
 	t.insp = t.engine.NewRequest()
@@ -356,4 +374,37 @@ func (t *Transaction) mode() Mode {
 		return m
 	}
 	return ""
+}
+
+// mediaTypeCheck judges the Content-Type of a request with a body. More
+// than one header is ambiguous (invalid_input); a missing, malformed, or
+// disallowed media type is unsupported_media. Parameters such as charset are
+// judged by the body checks (S2-04).
+func (t *Transaction) mediaTypeCheck() ReasonCode {
+	var values [][]byte
+	for _, h := range t.req.Headers {
+		if strings.EqualFold(h.Name, "content-type") {
+			values = append(values, h.Value)
+		}
+	}
+	if len(values) > 1 {
+		return ReasonInvalidInput
+	}
+	if len(values) == 0 {
+		return ReasonUnsupportedMedia
+	}
+	mediaType, _, err := mime.ParseMediaType(string(values[0]))
+	if err != nil || !contains(t.settings.ContentTypes, mediaType) {
+		return ReasonUnsupportedMedia
+	}
+	return ""
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }

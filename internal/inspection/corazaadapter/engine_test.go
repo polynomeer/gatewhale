@@ -12,7 +12,7 @@ var bg = context.Background()
 
 func newEngine(t *testing.T, maxBody int) *Engine {
 	t.Helper()
-	e, err := NewEngine(Config{MaxBodyBytes: maxBody})
+	e, err := NewEngine(Config{MaxBodyBytes: maxBody, ParanoiaLevel: 1, InboundThreshold: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,6 +152,9 @@ func TestMisuseIsAnError(t *testing.T) {
 	if _, err := NewEngine(Config{}); err == nil {
 		t.Fatal("zero body limit accepted")
 	}
+	if _, err := NewEngine(Config{MaxBodyBytes: 1, ParanoiaLevel: 3, InboundThreshold: 5}); err == nil {
+		t.Fatal("PL3 accepted")
+	}
 }
 
 // End to end through the domain transaction: CRS findings become verdicts
@@ -172,7 +175,7 @@ func TestThroughTransaction(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			var closed []inspection.Verdict
-			tx := inspection.NewTransaction(e, inspection.Settings{Mode: inspection.ModeBlock}, func(v inspection.Verdict) { closed = append(closed, v) })
+			tx := inspection.NewTransaction(e, settings(inspection.ModeBlock), func(v inspection.Verdict) { closed = append(closed, v) })
 			step, err := tx.Headers(bg, *c.req, c.body == nil)
 			if err != nil {
 				t.Fatal(err)
@@ -251,7 +254,7 @@ func TestDuplicateContentTypeRefusedInEveryMode(t *testing.T) {
 	req := httpReq("POST", "/api", "content-type", "application/json", "content-type", "application/x-www-form-urlencoded")
 	for _, mode := range []inspection.Mode{inspection.ModeBlock, inspection.ModeDetectOnly} {
 		t.Run(string(mode), func(t *testing.T) {
-			tx := inspection.NewTransaction(e, inspection.Settings{Mode: mode}, nil)
+			tx := inspection.NewTransaction(e, settings(mode), nil)
 			step, _ := tx.Headers(bg, *req, false)
 			if !step.Final {
 				step, _ = tx.Body(bg, []byte(`{"q":`), true)
@@ -288,5 +291,39 @@ func TestCleanRequestReportsNoMatches(t *testing.T) {
 				t.Fatalf("result = %+v, %v; want pass without matches", res, err)
 			}
 		})
+	}
+}
+
+// settings allows the methods and media types the adapter tests use.
+func settings(mode inspection.Mode) inspection.Settings {
+	return inspection.Settings{Mode: mode, AllowedMethods: []string{"GET", "POST"},
+		ContentTypes: []string{"application/json", "application/x-www-form-urlencoded"}}
+}
+
+// Paranoia level 2 enables rules PL1 leaves off; the policy setting must
+// reach CRS.
+func TestParanoiaLevelReachesCRS(t *testing.T) {
+	// 942430 (restricted SQL character anomaly, PL2) fires on many special
+	// characters in one argument; it is off at PL1.
+	req := httpReq("GET", "/s?q=a%27%27%27%27%27%27%27%27%27%27%27%27%27b")
+	pl1, err := NewEngine(Config{MaxBodyBytes: 1 << 10, ParanoiaLevel: 1, InboundThreshold: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl2, err := NewEngine(Config{MaxBodyBytes: 1 << 10, ParanoiaLevel: 2, InboundThreshold: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(e *Engine, id int) bool {
+		res, _ := inspect(t, e, req, nil)
+		for _, m := range res.Matches {
+			if m.RuleID == id {
+				return true
+			}
+		}
+		return false
+	}
+	if has(pl1, 942430) || !has(pl2, 942430) {
+		t.Fatalf("rule 942430 at PL1=%v PL2=%v, want only at PL2", has(pl1, 942430), has(pl2, 942430))
 	}
 }

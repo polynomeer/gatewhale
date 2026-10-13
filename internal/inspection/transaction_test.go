@@ -42,6 +42,15 @@ func (f *fakeInspector) NewRequest() Inspector { f.started++; return f }
 
 var ctx = context.Background()
 
+// getReq is a request the test settings allow: GET with a JSON media type,
+// so it passes the method check and, when a body follows, the media check.
+func getReq() Request {
+	return Request{Headers: []Header{
+		{Name: ":method", Value: []byte("GET")},
+		{Name: "content-type", Value: []byte("application/json")},
+	}}
+}
+
 var sqliMatch = RuleMatch{RuleID: 942100, Category: "sqli", TargetName: "ARGS:q"}
 
 func signature() PhaseResult {
@@ -50,7 +59,7 @@ func signature() PhaseResult {
 
 func newTxMode(f *fakeInspector, mode Mode) (*Transaction, *[]Verdict) {
 	var closed []Verdict
-	tx := NewTransaction(f, Settings{Mode: mode, Limits: Limits{MaxBodyBytes: 8}}, func(v Verdict) { closed = append(closed, v) })
+	tx := NewTransaction(f, Settings{Mode: mode, Limits: Limits{MaxBodyBytes: 8}, AllowedMethods: []string{"GET", "POST"}, ContentTypes: []string{"application/json"}}, func(v Verdict) { closed = append(closed, v) })
 	return tx, &closed
 }
 
@@ -67,7 +76,7 @@ func TestHeadersOnlyRunsBodyPhaseAndAllows(t *testing.T) {
 	f := &fakeInspector{}
 	tx, closed := newTx(f)
 
-	step, err := tx.Headers(ctx, Request{}, true)
+	step, err := tx.Headers(ctx, getReq(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +116,7 @@ func TestSignatureByMode(t *testing.T) {
 				f.bodyRes = signature()
 			}
 			tx, _ := newTxMode(f, c.mode)
-			step, _ := tx.Headers(ctx, Request{}, false)
+			step, _ := tx.Headers(ctx, getReq(), false)
 			if !step.Final {
 				step, _ = tx.Body(ctx, []byte("hello"), true)
 			}
@@ -131,7 +140,7 @@ func TestRejectionsIgnoreMode(t *testing.T) {
 			t.Run(string(mode)+" "+string(reason), func(t *testing.T) {
 				f := &fakeInspector{bodyRes: PhaseResult{Outcome: OutcomeReject, Reason: reason}}
 				tx, _ := newTxMode(f, mode)
-				tx.Headers(ctx, Request{}, false)
+				tx.Headers(ctx, getReq(), false)
 				step, _ := tx.Body(ctx, []byte("x"), true)
 				v := step.Verdict
 				if !step.Respond || v.Decision != DecisionBlock || v.Reason != reason || v.HTTPStatus != status || v.Inspection != CoverageIncomplete {
@@ -142,7 +151,7 @@ func TestRejectionsIgnoreMode(t *testing.T) {
 		}
 		t.Run(string(mode)+" body limit", func(t *testing.T) {
 			tx, _ := newTxMode(&fakeInspector{}, mode)
-			tx.Headers(ctx, Request{}, false)
+			tx.Headers(ctx, getReq(), false)
 			step, _ := tx.Body(ctx, make([]byte, 9), true)
 			if step.Verdict.Reason != ReasonBodyTooLarge || step.Verdict.HTTPStatus != 413 {
 				t.Fatalf("verdict = %+v", step.Verdict)
@@ -156,7 +165,7 @@ func TestRejectionsIgnoreMode(t *testing.T) {
 func TestDetectOnlySignatureThenRejection(t *testing.T) {
 	f := &fakeInspector{headerRes: signature(), bodyRes: PhaseResult{Outcome: OutcomeReject, Reason: ReasonInvalidInput}}
 	tx, _ := newTxMode(f, ModeDetectOnly)
-	tx.Headers(ctx, Request{}, false)
+	tx.Headers(ctx, getReq(), false)
 	step, _ := tx.Body(ctx, []byte("x"), true)
 	v := step.Verdict
 	if v.Forwarded() || v.Reason != ReasonInvalidInput || len(v.Matches) != 1 || v.WouldBlock {
@@ -173,7 +182,7 @@ func TestBrokenInspectorResultsFailClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tx, _ := newTx(&fakeInspector{bodyRes: res})
-			step, _ := tx.Headers(ctx, Request{}, true)
+			step, _ := tx.Headers(ctx, getReq(), true)
 			if step.Verdict.Decision != DecisionError || step.Verdict.Reason != ReasonEngineError {
 				t.Fatalf("verdict = %+v, want engine error", step.Verdict)
 			}
@@ -184,7 +193,7 @@ func TestBrokenInspectorResultsFailClosed(t *testing.T) {
 func TestInvalidModeRefuses(t *testing.T) {
 	f := &fakeInspector{}
 	tx, _ := newTxMode(f, Mode("monitor"))
-	step, _ := tx.Headers(ctx, Request{}, true)
+	step, _ := tx.Headers(ctx, getReq(), true)
 	if step.Verdict.Forwarded() || step.Verdict.Reason != ReasonPolicyUnavailable || f.bodyCalls != 0 {
 		t.Fatalf("verdict = %+v, body calls %d", step.Verdict, f.bodyCalls)
 	}
@@ -197,7 +206,7 @@ func TestEngineErrorsFailClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tx, _ := newTx(f)
-			step, _ := tx.Headers(ctx, Request{}, true)
+			step, _ := tx.Headers(ctx, getReq(), true)
 			if !step.Respond || step.Verdict.Decision != DecisionError || step.Verdict.HTTPStatus != 503 {
 				t.Fatalf("step = %+v, want 503 error", step)
 			}
@@ -208,7 +217,7 @@ func TestEngineErrorsFailClosed(t *testing.T) {
 
 func TestTrailersRejected(t *testing.T) {
 	tx, _ := newTx(&fakeInspector{})
-	tx.Headers(ctx, Request{}, false)
+	tx.Headers(ctx, getReq(), false)
 	step, err := tx.Trailers()
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +230,7 @@ func TestTrailersRejected(t *testing.T) {
 func TestDeclaredTrailerHeaderRejectedBeforeInspection(t *testing.T) {
 	f := &fakeInspector{}
 	tx, _ := newTx(f)
-	step, _ := tx.Headers(ctx, Request{Headers: []Header{{Name: "Trailer", Value: []byte("x-sig")}}}, false)
+	step, _ := tx.Headers(ctx, Request{Headers: append(getReq().Headers, Header{Name: "Trailer", Value: []byte("x-sig")})}, false)
 	if !step.Respond || step.Verdict.HTTPStatus != 400 || step.Verdict.Reason != ReasonInvalidInput {
 		t.Fatalf("step = %+v, want 400 invalid_input", step)
 	}
@@ -232,7 +241,7 @@ func TestDeclaredTrailerHeaderRejectedBeforeInspection(t *testing.T) {
 
 func TestBodyNotEndingStreamRejected(t *testing.T) {
 	tx, _ := newTx(&fakeInspector{})
-	tx.Headers(ctx, Request{}, false)
+	tx.Headers(ctx, getReq(), false)
 	step, _ := tx.Body(ctx, []byte("abc"), false)
 	if step.Verdict.Reason != ReasonInvalidInput || step.Verdict.Forwarded() {
 		t.Fatalf("verdict = %+v", step.Verdict)
@@ -247,7 +256,7 @@ func TestBodyLimitBoundary(t *testing.T) {
 	}{{7, ReasonPassed}, {8, ReasonPassed}, {9, ReasonBodyTooLarge}} {
 		f := &fakeInspector{}
 		tx, _ := newTx(f)
-		tx.Headers(ctx, Request{}, false)
+		tx.Headers(ctx, getReq(), false)
 		step, _ := tx.Body(ctx, make([]byte, c.size), true)
 		if step.Verdict.Reason != c.want {
 			t.Fatalf("size %d: verdict = %+v, want %s", c.size, step.Verdict, c.want)
@@ -263,8 +272,8 @@ func TestProtocolViolations(t *testing.T) {
 		"body before headers":     func(tx *Transaction) error { _, err := tx.Body(ctx, nil, true); return err },
 		"trailers before headers": func(tx *Transaction) error { _, err := tx.Trailers(); return err },
 		"duplicate headers": func(tx *Transaction) error {
-			tx.Headers(ctx, Request{}, false)
-			_, err := tx.Headers(ctx, Request{}, false)
+			tx.Headers(ctx, getReq(), false)
+			_, err := tx.Headers(ctx, getReq(), false)
 			return err
 		},
 	}
@@ -283,7 +292,7 @@ func TestProtocolViolations(t *testing.T) {
 	}
 	// A violation after a final allow keeps that verdict.
 	tx, _ := newTx(&fakeInspector{})
-	tx.Headers(ctx, Request{}, true)
+	tx.Headers(ctx, getReq(), true)
 	if _, err := tx.Body(ctx, nil, true); !errors.Is(err, ErrProtocol) {
 		t.Fatalf("err = %v", err)
 	}
@@ -295,7 +304,7 @@ func TestProtocolViolations(t *testing.T) {
 func TestCloseWithoutVerdictNeverAllows(t *testing.T) {
 	for _, setup := range []func(*Transaction){
 		func(*Transaction) {},
-		func(tx *Transaction) { tx.Headers(ctx, Request{}, false) },
+		func(tx *Transaction) { tx.Headers(ctx, getReq(), false) },
 	} {
 		tx, closed := newTx(&fakeInspector{})
 		setup(tx)
@@ -309,14 +318,14 @@ func TestCloseWithoutVerdictNeverAllows(t *testing.T) {
 
 func TestCancelKeepsFinalVerdict(t *testing.T) {
 	tx, _ := newTx(&fakeInspector{})
-	tx.Headers(ctx, Request{}, true)
+	tx.Headers(ctx, getReq(), true)
 	tx.Cancel()
 	if v := tx.Close(); v.Decision != DecisionAllow {
 		t.Fatalf("cancel overwrote a final verdict: %+v", v)
 	}
 
 	tx, _ = newTx(&fakeInspector{})
-	tx.Headers(ctx, Request{}, false)
+	tx.Headers(ctx, getReq(), false)
 	tx.Cancel()
 	v := tx.Close()
 	if v.Decision != DecisionCancelled || v.Inspection != CoverageIncomplete {
@@ -327,7 +336,7 @@ func TestCancelKeepsFinalVerdict(t *testing.T) {
 
 func TestCloseRunsOnceAndIsIdempotent(t *testing.T) {
 	tx, closed := newTx(&fakeInspector{})
-	tx.Headers(ctx, Request{}, true)
+	tx.Headers(ctx, getReq(), true)
 	first := tx.Close()
 	second := tx.Close()
 	if !reflect.DeepEqual(first, second) || len(*closed) != 1 || tx.State() != StateClosed {
@@ -471,18 +480,18 @@ func TestInvalidModeKeepsFailureReasons(t *testing.T) {
 // started it, and never when the request ended before inspection began.
 func TestInspectorClosedExactlyOnce(t *testing.T) {
 	paths := map[string]func(*Transaction){
-		"allow": func(tx *Transaction) { tx.Headers(ctx, Request{}, true) },
+		"allow": func(tx *Transaction) { tx.Headers(ctx, getReq(), true) },
 		"header error": func(tx *Transaction) {
 			tx.engine.(*fakeInspector).headerErr = errors.New("down")
-			tx.Headers(ctx, Request{}, true)
+			tx.Headers(ctx, getReq(), true)
 		},
-		"wait then cancel": func(tx *Transaction) { tx.Headers(ctx, Request{}, false); tx.Cancel() },
+		"wait then cancel": func(tx *Transaction) { tx.Headers(ctx, getReq(), false); tx.Cancel() },
 		"protocol error": func(tx *Transaction) {
-			tx.Headers(ctx, Request{}, false)
-			tx.Headers(ctx, Request{}, false)
+			tx.Headers(ctx, getReq(), false)
+			tx.Headers(ctx, getReq(), false)
 		},
 		"body reject": func(tx *Transaction) {
-			tx.Headers(ctx, Request{}, false)
+			tx.Headers(ctx, getReq(), false)
 			tx.Body(ctx, make([]byte, 9), true)
 		},
 	}
@@ -503,9 +512,60 @@ func TestInspectorClosedExactlyOnce(t *testing.T) {
 	}
 	f := &fakeInspector{}
 	tx, closed := newTxMode(f, Mode("invalid"))
-	tx.Headers(ctx, Request{}, true)
+	tx.Headers(ctx, getReq(), true)
 	tx.Close()
 	if f.started != 0 || f.closeCalls != 0 || len(*closed) != 1 {
 		t.Fatalf("refused before inspection: started=%d closeCalls=%d", f.started, f.closeCalls)
+	}
+}
+
+// Method and media type come from the policy and are enforced in every mode
+// before inspection (INV07).
+func TestPolicyMethodAndMediaChecks(t *testing.T) {
+	req := func(method string, headers ...string) Request {
+		r := Request{Headers: []Header{{Name: ":method", Value: []byte(method)}}}
+		for i := 0; i+1 < len(headers); i += 2 {
+			r.Headers = append(r.Headers, Header{Name: headers[i], Value: []byte(headers[i+1])})
+		}
+		return r
+	}
+	cases := []struct {
+		name string
+		req  Request
+		eos  bool
+		want ReasonCode
+	}{
+		{"disallowed method", req("DELETE"), true, ReasonMethodNotAllowed},
+		{"missing method", Request{}, true, ReasonMethodNotAllowed},
+		{"body without media type", req("POST"), false, ReasonUnsupportedMedia},
+		{"body with disallowed media", req("POST", "content-type", "application/x-www-form-urlencoded"), false, ReasonUnsupportedMedia},
+		{"two media types", req("POST", "content-type", "application/json", "content-type", "application/json"), false, ReasonInvalidInput},
+		{"allowed media with params", req("POST", "content-type", "application/json; charset=utf-8"), false, ""},
+		{"no body needs no media type", req("POST"), true, ReasonPassed},
+	}
+	for _, mode := range []Mode{ModeBlock, ModeDetectOnly} {
+		for _, c := range cases {
+			t.Run(string(mode)+" "+c.name, func(t *testing.T) {
+				f := &fakeInspector{}
+				tx, _ := newTxMode(f, mode)
+				step, _ := tx.Headers(ctx, c.req, c.eos)
+				if c.want == "" {
+					if step.Final {
+						t.Fatalf("step = %+v, want to wait for the body", step)
+					}
+					return
+				}
+				if step.Verdict.Reason != c.want {
+					t.Fatalf("verdict = %+v, want %s", step.Verdict, c.want)
+				}
+				if c.want != ReasonPassed && f.started != 0 {
+					t.Fatal("inspector started for a request refused by policy")
+				}
+			})
+		}
+	}
+	tx := NewTransaction(&fakeInspector{}, Settings{Mode: ModeBlock}, nil)
+	if step, _ := tx.Headers(ctx, getReq(), true); step.Verdict.Reason != ReasonMethodNotAllowed {
+		t.Fatalf("empty allow list allowed a request: %+v", step.Verdict)
 	}
 }

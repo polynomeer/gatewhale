@@ -1,0 +1,196 @@
+package policy
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/polynomeer/gatewhale/internal/inspection"
+)
+
+// Compiled is one policy ready for the data path. It is immutable.
+type Compiled struct {
+	Policy   Policy
+	Hash     string
+	Engine   inspection.Engine
+	Settings inspection.Settings
+}
+
+// EngineConfig is what an inspection engine is compiled from.
+type EngineConfig struct {
+	ParanoiaLevel    int
+	InboundThreshold int
+	MaxBodyBytes     int
+}
+
+// EngineFactory compiles an inspection engine for a policy.
+type EngineFactory func(EngineConfig) (inspection.Engine, error)
+
+// Snapshot is an immutable set of compiled policies keyed by route ID.
+// Requests pin it through a Lease for their whole lifetime (INV03, ADR005).
+type Snapshot struct {
+	byRoute map[string]*Compiled
+	// Guarded by the owning Store's mutex.
+	refs      int
+	activated bool
+	retired   bool
+	drained   chan struct{}
+	drainOnce sync.Once
+}
+
+func (s *Snapshot) markDrained() { s.drainOnce.Do(func() { close(s.drained) }) }
+
+// Build compiles policy documents into a snapshot. Engines are shared
+// between policies with the same engine configuration. Two policies for one
+// route are an error.
+func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
+	if len(docs) == 0 {
+		return nil, errors.New("policy: no policies to load")
+	}
+	engines := map[EngineConfig]inspection.Engine{}
+	snap := &Snapshot{byRoute: map[string]*Compiled{}, drained: make(chan struct{})}
+	for _, b := range docs {
+		p, err := Parse(b)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := snap.byRoute[p.RouteID]; dup {
+			return nil, fmt.Errorf("policy: route %s has more than one policy", p.RouteID)
+		}
+		cfg := EngineConfig{ParanoiaLevel: p.CRS.ParanoiaLevel, InboundThreshold: p.CRS.InboundThreshold, MaxBodyBytes: p.Limits.BodyBytes}
+		eng, ok := engines[cfg]
+		if !ok {
+			if eng, err = factory(cfg); err != nil {
+				return nil, fmt.Errorf("policy %s: compile engine: %w", p.RouteID, err)
+			}
+			engines[cfg] = eng
+		}
+		snap.byRoute[p.RouteID] = &Compiled{
+			Policy: p,
+			Hash:   Hash(b),
+			Engine: eng,
+			Settings: inspection.Settings{
+				Mode:           inspection.Mode(p.Mode),
+				Limits:         inspection.Limits{MaxBodyBytes: int64(p.Limits.BodyBytes)},
+				AllowedMethods: append([]string(nil), p.AllowedMethods...),
+				ContentTypes:   append([]string(nil), p.ContentTypes...),
+			},
+		}
+	}
+	return snap, nil
+}
+
+// Drained is closed once the snapshot is retired and its last lease is
+// released, so its resources can be freed.
+func (s *Snapshot) Drained() <-chan struct{} { return s.drained }
+
+// ErrNoSnapshot means no policy snapshot is active yet.
+var ErrNoSnapshot = errors.New("policy: no active snapshot")
+
+// ErrReused means the snapshot was activated before. Every activation needs
+// a freshly built snapshot, so retirement and drain happen once per snapshot.
+var ErrReused = errors.New("policy: snapshot was already activated")
+
+// ErrDraining means the previous snapshot still has requests in flight. At
+// most two snapshots are live at once (docs/03 section 5), so the caller
+// must wait for Drained before activating another.
+var ErrDraining = errors.New("policy: previous snapshot is still draining")
+
+// Store holds the active snapshot. Activation swaps the reference
+// atomically; requests already holding a lease keep their snapshot.
+type Store struct {
+	mu       sync.Mutex
+	current  *Snapshot
+	draining *Snapshot
+}
+
+// Activate makes snap the active snapshot. The previous one is retired and
+// drains as its leases are released.
+func (st *Store) Activate(snap *Snapshot) error {
+	if snap == nil {
+		return errors.New("policy: nil snapshot")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if snap.activated {
+		return ErrReused
+	}
+	if st.draining != nil {
+		return ErrDraining
+	}
+	if old := st.current; old != nil {
+		old.retired = true
+		if old.refs == 0 {
+			old.markDrained()
+		} else {
+			st.draining = old
+		}
+	}
+	snap.activated = true
+	st.current = snap
+	return nil
+}
+
+// Acquire pins the active snapshot for one request. The lease must be
+// released exactly once when the request ends.
+func (st *Store) Acquire() (*Lease, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.current == nil {
+		return nil, ErrNoSnapshot
+	}
+	st.current.refs++
+	return &Lease{store: st, snap: st.current}, nil
+}
+
+// Refs reports the leases held on the active and draining snapshots.
+func (st *Store) Refs() (active, draining int) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.current != nil {
+		active = st.current.refs
+	}
+	if st.draining != nil {
+		draining = st.draining.refs
+	}
+	return active, draining
+}
+
+func (st *Store) release(s *Snapshot) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s.refs--
+	if s.refs < 0 {
+		panic("policy: snapshot released more times than acquired")
+	}
+	if s.refs == 0 && s.retired {
+		s.markDrained()
+		if st.draining == s {
+			st.draining = nil
+		}
+	}
+}
+
+// Lease is one request's pin on a snapshot.
+type Lease struct {
+	store    *Store
+	snap     *Snapshot
+	released bool
+}
+
+// Policy returns the compiled policy for the route, if the snapshot has one.
+func (l *Lease) Policy(routeID string) (*Compiled, bool) {
+	c, ok := l.snap.byRoute[routeID]
+	return c, ok
+}
+
+// Release unpins the snapshot. It must be called exactly once; later calls
+// do nothing and report false. A Lease belongs to one request goroutine.
+func (l *Lease) Release() bool {
+	if l.released {
+		return false
+	}
+	l.released = true
+	l.store.release(l.snap)
+	return true
+}

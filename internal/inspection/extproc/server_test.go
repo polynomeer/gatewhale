@@ -27,6 +27,7 @@ import (
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/s0marker"
+	"github.com/polynomeer/gatewhale/internal/policy"
 )
 
 type closedLog struct {
@@ -57,14 +58,48 @@ func (c *closedLog) waitClosed(t *testing.T) []inspection.Verdict {
 	}
 }
 
+// testPolicy is a block-mode policy for the route in validRoute.
+func testPolicy(mode, siteID string) []byte {
+	return []byte(`{"schema_version":1,"site_id":"` + siteID + `","route_id":"00000000-0000-4000-8000-000000000101",
+"mode":"` + mode + `","failure_mode":"fail_closed","crs":{"paranoia_level":1,"inbound_threshold":5},
+"limits":{"body_bytes":1048576,"json_depth":32,"json_keys":1000,"field_count":1000,"field_name_bytes":256,
+"field_value_bytes":65536,"multipart_parts":32,"multipart_header_bytes":8192},
+"allowed_methods":["GET","POST"],"content_types":["application/json"],"exceptions":[]}`)
+}
+
+const testSiteID = "00000000-0000-4000-8000-000000000001"
+
+func s0Factory(policy.EngineConfig) (inspection.Engine, error) { return s0marker.Inspector{}, nil }
+
+func storeWith(t *testing.T, docs ...[]byte) *policy.Store {
+	t.Helper()
+	st := &policy.Store{}
+	if len(docs) == 0 {
+		return st
+	}
+	snap, err := policy.Build(docs, s0Factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Activate(snap); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 func startServer(t *testing.T) (extprocv3.ExternalProcessorClient, *closedLog, *strings.Builder) {
+	t.Helper()
+	return startServerWith(t, storeWith(t, testPolicy("block", testSiteID)))
+}
+
+func startServerWith(t *testing.T, st *policy.Store) (extprocv3.ExternalProcessorClient, *closedLog, *strings.Builder) {
 	t.Helper()
 	logs := &strings.Builder{}
 	var logMu sync.Mutex
 	log := slog.New(slog.NewJSONHandler(lockedWriter{&logMu, logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	cl := &closedLog{verdicts: map[string][]inspection.Verdict{}, ch: make(chan string, 16)}
-	srv := NewServer(s0marker.Inspector{}, Config{Mode: inspection.ModeBlock, Limits: inspection.Limits{MaxBodyBytes: 1 << 20}, ProxyGeneration: 1}, log)
+	srv := NewServer(st, Config{ProxyGeneration: 1}, log)
 	srv.OnClose = cl.record
 
 	lis := bufconn.Listen(1 << 20)
@@ -99,6 +134,7 @@ func headersMsg(path string, eos bool, extra ...string) *extprocv3.ProcessingReq
 		{Key: ":method", RawValue: []byte("POST")},
 		{Key: ":path", RawValue: []byte(path)},
 		{Key: ":authority", RawValue: []byte("app.example.test")},
+		{Key: "content-type", RawValue: []byte("application/json")},
 	}
 	for i := 0; i+1 < len(extra); i += 2 {
 		hv = append(hv, &corev3.HeaderValue{Key: extra[i], RawValue: []byte(extra[i+1])})
@@ -488,5 +524,63 @@ func TestRouteIdentityIgnoresRequestHeaders(t *testing.T) {
 	out := logs.String()
 	if strings.Contains(out, spoof) || !strings.Contains(out, `"site_id":"00000000-0000-4000-8000-000000000001"`) {
 		t.Fatalf("engine used request headers for route identity:\n%s", out)
+	}
+}
+
+func TestPolicySelection(t *testing.T) {
+	cases := map[string]*policy.Store{
+		"no snapshot":            storeWith(t),
+		"policy of another site": storeWith(t, testPolicy("block", "00000000-0000-4000-8000-000000000999")),
+	}
+	for name, st := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, cl, _ := startServerWith(t, st)
+			s := open(t, c)
+			assertImmediate(t, exchange(t, s, headersMsg("/api", true)), 503)
+			s.CloseSend()
+			if v := cl.waitClosed(t); v[0].Forwarded() || v[0].Reason != inspection.ReasonPolicyUnavailable {
+				t.Fatalf("verdict = %+v", v[0])
+			}
+		})
+	}
+	t.Run("route without policy", func(t *testing.T) {
+		c, cl, _ := startServer(t)
+		s := openWithMetadata(t, c, MetaSiteID, testSiteID, MetaRouteID, "00000000-0000-4000-8000-000000000555", MetaProxyGeneration, "1")
+		assertImmediate(t, exchange(t, s, headersMsg("/api", true)), 503)
+		s.CloseSend()
+		if v := cl.waitClosed(t); v[0].Reason != inspection.ReasonPolicyUnavailable {
+			t.Fatalf("verdict = %+v", v[0])
+		}
+	})
+}
+
+// The policy mode decides: in detect-only a signature is forwarded with
+// would_block, and the snapshot lease is released when the stream ends.
+func TestDetectOnlyPolicyAndLeaseRelease(t *testing.T) {
+	st := storeWith(t, testPolicy("detect_only", testSiteID))
+	c, cl, logs := startServerWith(t, st)
+	s := open(t, c)
+	exchange(t, s, headersMsg("/api", false))
+	if resp := exchange(t, s, bodyMsg(string(s0marker.BodyBlockMarker), true)); resp.GetRequestBody() == nil {
+		t.Fatalf("response = %v, want body CONTINUE in detect-only", resp)
+	}
+	s.CloseSend()
+	v := cl.waitClosed(t)
+	if !v[0].Forwarded() || !v[0].WouldBlock || v[0].Mode != inspection.ModeDetectOnly {
+		t.Fatalf("verdict = %+v", v[0])
+	}
+	if !strings.Contains(logs.String(), `"policy_hash":"`) {
+		t.Fatal("finalize log lacks the policy hash")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		active, _ := st.Refs()
+		if active == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("lease not released: %d active refs", active)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

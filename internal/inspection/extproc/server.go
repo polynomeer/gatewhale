@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/internal/policy"
 )
 
 // RequestIDHeader is the header GateWhale sets on local replies so clients
@@ -33,9 +34,9 @@ const RequestIDHeader = "x-gatewhale-request-id"
 type Server struct {
 	extprocv3.UnimplementedExternalProcessorServer
 
-	engine inspection.Engine
-	cfg    Config
-	log    *slog.Logger
+	policies *policy.Store
+	cfg      Config
+	log      *slog.Logger
 	// OnClose, when set, observes every finalized transaction. Tests use it
 	// to check that finalize runs exactly once.
 	OnClose func(requestID string, v inspection.Verdict)
@@ -43,18 +44,16 @@ type Server struct {
 
 // Config holds the engine settings the adapter enforces per stream.
 type Config struct {
-	// Mode is the policy mode until per-request policy snapshots arrive (S1-04).
-	Mode   inspection.Mode
-	Limits inspection.Limits
 	// ProxyGeneration is the proxy configuration generation this engine
 	// serves. Streams from routes of any other generation, or without a route
 	// identity, are refused (INV03). Zero refuses every stream.
 	ProxyGeneration uint64
 }
 
-// NewServer returns a server that inspects with engine under cfg.
-func NewServer(engine inspection.Engine, cfg Config, log *slog.Logger) *Server {
-	return &Server{engine: engine, cfg: cfg, log: log}
+// NewServer returns a server that judges each request with the policy the
+// store holds when the request starts.
+func NewServer(policies *policy.Store, cfg Config, log *slog.Logger) *Server {
+	return &Server{policies: policies, cfg: cfg, log: log}
 }
 
 // Process handles one request stream. The stream is served by this
@@ -72,8 +71,39 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 		routeErr = fmt.Errorf("%w: proxy generation %d, engine serves %d", errRouteIdentity, route.ProxyGeneration, s.cfg.ProxyGeneration)
 	}
 
+	// Pin the policy snapshot for the whole request (INV03). The lease is
+	// released after the transaction is finalized: deferred calls run in
+	// reverse order, so this runs after tx.Close below.
+	lease, err := s.policies.Acquire()
+	if err == nil {
+		defer lease.Release()
+	} else if routeErr == nil {
+		routeErr = fmt.Errorf("%w: %v", errPolicyUnavailable, err)
+	}
+	var compiled *policy.Compiled
+	if routeErr == nil {
+		c, ok := lease.Policy(route.RouteID)
+		switch {
+		case !ok:
+			routeErr = fmt.Errorf("%w: no policy for the route", errPolicyUnavailable)
+		case c.Policy.SiteID != route.SiteID:
+			// A policy from another site is never applied (INV05).
+			routeErr = fmt.Errorf("%w: policy belongs to another site", errPolicyUnavailable)
+		default:
+			compiled = c
+		}
+	}
+	var (
+		engine     inspection.Engine
+		settings   inspection.Settings
+		policyHash string
+	)
+	if compiled != nil {
+		engine, settings, policyHash = compiled.Engine, compiled.Settings, compiled.Hash
+	}
+
 	var tx *inspection.Transaction
-	tx = inspection.NewTransaction(s.engine, inspection.Settings{Mode: s.cfg.Mode, Limits: s.cfg.Limits}, func(v inspection.Verdict) {
+	tx = inspection.NewTransaction(engine, settings, func(v inspection.Verdict) {
 		if err := tx.CloseErr(); err != nil {
 			s.log.LogAttrs(context.Background(), slog.LevelError, "inspector close failed",
 				slog.String("request_id", requestID), slog.String("error", err.Error()))
@@ -84,6 +114,7 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 			slog.String("site_id", route.SiteID),
 			slog.String("route_id", route.RouteID),
 			slog.Uint64("proxy_generation", route.ProxyGeneration),
+			slog.String("policy_hash", policyHash),
 			slog.String("decision", string(v.Decision)),
 			slog.String("mode", string(v.Mode)),
 			slog.Bool("would_block", v.WouldBlock),
@@ -155,7 +186,7 @@ func (s *Server) handle(ctx context.Context, tx *inspection.Transaction, request
 			// Without a trusted route identity of the served generation no
 			// policy can be selected; refuse rather than inspect with a guess.
 			tx.Fail(inspection.ReasonPolicyUnavailable)
-			s.log.LogAttrs(ctx, slog.LevelWarn, "route identity rejected",
+			s.log.LogAttrs(ctx, slog.LevelWarn, "route or policy rejected",
 				slog.String("request_id", requestID),
 				slog.String("error", routeErr.Error()))
 			return immediate(tx.Verdict(), requestID), "route_identity", nil

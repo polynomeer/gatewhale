@@ -24,8 +24,9 @@ const (
 )
 
 var (
-	errRouteIdentity = errors.New("route identity unavailable")
-	uuidPattern      = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	errRouteIdentity     = errors.New("route identity unavailable")
+	errPolicyUnavailable = errors.New("policy unavailable")
+	uuidPattern          = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 // routeIdentityFrom reads and validates the route identity from the stream

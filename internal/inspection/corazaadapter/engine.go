@@ -23,6 +23,10 @@ type Config struct {
 	// MaxBodyBytes is the request body limit. It must match the transaction
 	// limit; a larger body is rejected, never partially processed.
 	MaxBodyBytes int
+	// ParanoiaLevel is the CRS blocking paranoia level (1 or 2 in v0.1).
+	ParanoiaLevel int
+	// InboundThreshold is the CRS inbound anomaly score threshold (5 in v0.1).
+	InboundThreshold int
 }
 
 // Engine is an immutable Coraza WAF with the embedded CRS. It is safe for
@@ -57,6 +61,13 @@ func NewEngine(cfg Config) (*Engine, error) {
 	if cfg.MaxBodyBytes <= 0 {
 		return nil, errors.New("corazaadapter: MaxBodyBytes must be positive")
 	}
+	if cfg.ParanoiaLevel < 1 || cfg.ParanoiaLevel > 2 || cfg.InboundThreshold != 5 {
+		return nil, fmt.Errorf("corazaadapter: unsupported CRS settings PL%d threshold %d", cfg.ParanoiaLevel, cfg.InboundThreshold)
+	}
+	// The CRS setup rule IDs 900000 and 900110 are the documented places for
+	// these values; the example setup file leaves both commented out.
+	crsSetup := fmt.Sprintf(`SecAction "id:900000,phase:1,pass,t:none,nolog,setvar:tx.blocking_paranoia_level=%d"
+SecAction "id:900110,phase:1,pass,t:none,nolog,setvar:tx.inbound_anomaly_score_threshold=%d"`, cfg.ParanoiaLevel, cfg.InboundThreshold)
 	directives := strings.Join([]string{
 		"SecRuleEngine On",
 		"SecRequestBodyAccess On",
@@ -67,6 +78,7 @@ func NewEngine(cfg Config) (*Engine, error) {
 		"SecResponseBodyAccess Off",
 		"SecAuditEngine Off",
 		generatedRules,
+		crsSetup,
 		"Include crs-setup.conf.example",
 		"Include rules/*.conf",
 	}, "\n")

@@ -139,6 +139,10 @@ func send(t *testing.T, p protocol, testID string, o sendOpts) (int, []byte) {
 	}
 	req.Host = siteHost
 	req.Header.Set("X-Gatewhale-Test-Id", testID)
+	if o.body != nil {
+		// The dev policy requires a declared, allowed media type for bodies.
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
 	for k, v := range o.headers {
 		req.Header.Set(k, v)
 	}
