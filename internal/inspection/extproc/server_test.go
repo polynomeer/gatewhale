@@ -64,7 +64,7 @@ func startServer(t *testing.T) (extprocv3.ExternalProcessorClient, *closedLog, *
 	log := slog.New(slog.NewJSONHandler(lockedWriter{&logMu, logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	cl := &closedLog{verdicts: map[string][]inspection.Verdict{}, ch: make(chan string, 16)}
-	srv := NewServer(s0marker.Inspector{}, Config{Limits: inspection.Limits{MaxBodyBytes: 1 << 20}, ProxyGeneration: 1}, log)
+	srv := NewServer(s0marker.Inspector{}, Config{Mode: inspection.ModeBlock, Limits: inspection.Limits{MaxBodyBytes: 1 << 20}, ProxyGeneration: 1}, log)
 	srv.OnClose = cl.record
 
 	lis := bufconn.Listen(1 << 20)

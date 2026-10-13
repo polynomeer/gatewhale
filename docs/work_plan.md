@@ -88,8 +88,10 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
 
 - [x] S1-01 Coraza v3 모듈과 CRS commit을 고정하고 API 적합성 시험을 작성합니다. ADR002를 갱신합니다.
   - 증거: Coraza v3.8.1과 CRS v4.25.2(commit b9818c37, 서명 태그 확인)를 고정하고 CRS를 third_party/coreruleset에 원본 그대로 넣었습니다. 적합성 시험 7개가 통과했고 규칙 파일 변조 시 트리 해시 시험이 실패합니다. CRS만으로는 JSON 처리기가 선택되지 않고 잘린 JSON에도 중단이 없음을 관측해 ADR002와 어댑터 과제로 기록했습니다. `make check` 통과, 의존성 갱신 후 `make test-integration` 결과 44개 통과입니다. docs/adr/002-coraza-crs.md입니다.
-- [ ] S1-02 Envoy protobuf와 분리된 판정 도메인 타입을 정의합니다. decision, inspection, reason_code, would_block입니다.
+- [x] S1-02 Envoy protobuf와 분리된 판정 도메인 타입을 정의합니다. decision, inspection, reason_code, would_block입니다.
+  - 증거: 판정 도메인에 스키마 전체 사유 코드, mode, would_block, 규칙 일치 요약을 넣고 Verdict.Validate가 이벤트 스키마와 응답 계약을 검사합니다. 검사기 결과를 통과, 서명, 거부로 나눠 탐지 전용은 서명만 would_block으로 바꾸고 거부와 오류는 모든 모드에서 거부합니다. 스키마 열거값 동기화 시험을 포함해 `make check` 통과, `make test-integration` 결과 44개 통과, invariant-reviewer 차단 지적 없음이며 낮은 등급 2건을 반영했습니다.
 - [ ] S1-03 Coraza 어댑터의 트랜잭션 수명과 단일 finalize 경로를 구현합니다. WriteRequestBody의 interruption과 바이트 수 및 error를 모두 확인합니다.
+  - 추가 범위: 규칙 일치의 TargetName에 클라이언트가 정한 필드 이름이 들어가므로 허용 목록 또는 정제 규칙을 정하고 시험한 뒤 로그와 이벤트에 넣습니다(S1-02 검토).
 - [ ] S1-04 파일에서 읽는 불변 정책 스냅샷과 참조 계수를 구현합니다. 요청 시작 시 고정하고 종료 시 정확히 한 번 해제합니다.
 - [ ] S1-05 탐지 전용과 차단 모드를 구현하고 CRS 이상 점수로 would_block을 계산합니다.
 - [ ] S1-06 보안 이벤트 버전 1을 요청당 한 번 생성하고 유한 큐에 넣습니다. 필드 허용 목록을 적용합니다.

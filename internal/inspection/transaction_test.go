@@ -2,9 +2,15 @@ package inspection
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 type fakeInspector struct {
@@ -26,9 +32,25 @@ func (f *fakeInspector) InspectBody(_ context.Context, _ *Request, body []byte) 
 
 var ctx = context.Background()
 
-func newTx(f *fakeInspector) (*Transaction, *[]Verdict) {
+var sqliMatch = RuleMatch{RuleID: 942100, Category: "sqli", TargetName: "ARGS:q"}
+
+func signature() PhaseResult {
+	return PhaseResult{Outcome: OutcomeSignature, Matches: []RuleMatch{sqliMatch}}
+}
+
+func newTxMode(f *fakeInspector, mode Mode) (*Transaction, *[]Verdict) {
 	var closed []Verdict
-	return NewTransaction(f, Limits{MaxBodyBytes: 8}, func(v Verdict) { closed = append(closed, v) }), &closed
+	tx := NewTransaction(f, Settings{Mode: mode, Limits: Limits{MaxBodyBytes: 8}}, func(v Verdict) { closed = append(closed, v) })
+	return tx, &closed
+}
+
+func newTx(f *fakeInspector) (*Transaction, *[]Verdict) { return newTxMode(f, ModeBlock) }
+
+func mustValid(t *testing.T, v Verdict) {
+	t.Helper()
+	if err := v.Validate(); err != nil {
+		t.Fatalf("emitted invalid verdict %+v: %v", v, err)
+	}
 }
 
 func TestHeadersOnlyRunsBodyPhaseAndAllows(t *testing.T) {
@@ -42,70 +64,135 @@ func TestHeadersOnlyRunsBodyPhaseAndAllows(t *testing.T) {
 	if f.bodyCalls != 1 || f.lastBodyLen != 0 {
 		t.Fatalf("body phase calls=%d len=%d, want one call with empty body (FR02)", f.bodyCalls, f.lastBodyLen)
 	}
-	if step.Respond || !step.Final || !step.Verdict.Forwarded() {
-		t.Fatalf("step = %+v, want final forwarded allow", step)
+	if step.Respond || !step.Final || !step.Verdict.Forwarded() || step.Verdict.Mode != ModeBlock {
+		t.Fatalf("step = %+v, want final forwarded allow in block mode", step)
 	}
 	if v := tx.Close(); v.Reason != ReasonPassed || len(*closed) != 1 {
 		t.Fatalf("close verdict=%+v closed=%d", v, len(*closed))
 	}
 }
 
-func TestHeaderBlockIsBlockIncomplete(t *testing.T) {
-	f := &fakeInspector{headerRes: PhaseResult{Block: true, Reason: ReasonSignatureMatch}}
-	tx, _ := newTx(f)
-
-	step, _ := tx.Headers(ctx, Request{}, false)
-	want := Verdict{Decision: DecisionBlock, Inspection: CoverageIncomplete, Reason: ReasonSignatureMatch, HTTPStatus: http.StatusForbidden}
-	if !step.Respond || step.Verdict != want {
-		t.Fatalf("step = %+v, want respond with %+v", step, want)
-	}
-	if f.bodyCalls != 0 {
-		t.Fatal("body phase ran after a header block")
-	}
-}
-
-func TestBodyPhaseVerdicts(t *testing.T) {
+func TestSignatureByMode(t *testing.T) {
 	cases := []struct {
-		name    string
-		f       *fakeInspector
-		eos     bool
-		want    Verdict
-		respond bool
+		name      string
+		mode      Mode
+		atHeaders bool
+		want      Verdict
 	}{
-		{"allow", &fakeInspector{}, true,
-			Verdict{Decision: DecisionAllow, Inspection: CoverageComplete, Reason: ReasonPassed, BodyBytesSeen: 5}, false},
-		{"block", &fakeInspector{bodyRes: PhaseResult{Block: true, Reason: ReasonSignatureMatch}}, true,
-			Verdict{Decision: DecisionBlock, Inspection: CoverageComplete, Reason: ReasonSignatureMatch, HTTPStatus: 403, BodyBytesSeen: 5}, true},
-		{"engine error", &fakeInspector{bodyErr: errors.New("boom")}, true,
-			Verdict{Decision: DecisionError, Inspection: CoverageIncomplete, Reason: ReasonEngineError, HTTPStatus: 503, BodyBytesSeen: 5}, true},
-		{"body not ending stream means trailers", &fakeInspector{}, false,
-			Verdict{Decision: DecisionBlock, Inspection: CoverageIncomplete, Reason: ReasonInvalidInput, HTTPStatus: 400, BodyBytesSeen: 5}, true},
+		{"block mode body signature", ModeBlock, false, Verdict{Decision: DecisionBlock, Inspection: CoverageComplete,
+			Reason: ReasonSignatureMatch, Mode: ModeBlock, WouldBlock: true, HTTPStatus: 403, BodyBytesSeen: 5, Matches: []RuleMatch{sqliMatch}}},
+		{"block mode header signature", ModeBlock, true, Verdict{Decision: DecisionBlock, Inspection: CoverageIncomplete,
+			Reason: ReasonSignatureMatch, Mode: ModeBlock, WouldBlock: true, HTTPStatus: 403, Matches: []RuleMatch{sqliMatch}}},
+		{"detect-only body signature", ModeDetectOnly, false, Verdict{Decision: DecisionAllow, Inspection: CoverageComplete,
+			Reason: ReasonSignatureMatch, Mode: ModeDetectOnly, WouldBlock: true, BodyBytesSeen: 5, Matches: []RuleMatch{sqliMatch}}},
+		{"detect-only header signature still inspects body", ModeDetectOnly, true, Verdict{Decision: DecisionAllow, Inspection: CoverageComplete,
+			Reason: ReasonSignatureMatch, Mode: ModeDetectOnly, WouldBlock: true, BodyBytesSeen: 5, Matches: []RuleMatch{sqliMatch}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			tx, _ := newTx(c.f)
-			if step, _ := tx.Headers(ctx, Request{}, false); step.Final {
-				t.Fatalf("headers step final = %+v", step)
+			f := &fakeInspector{}
+			if c.atHeaders {
+				f.headerRes = signature()
+			} else {
+				f.bodyRes = signature()
 			}
-			if tx.State() != StateWaitBody {
-				t.Fatalf("state = %s, want WAIT_BODY", tx.State())
+			tx, _ := newTxMode(f, c.mode)
+			step, _ := tx.Headers(ctx, Request{}, false)
+			if !step.Final {
+				step, _ = tx.Body(ctx, []byte("hello"), true)
 			}
-			step, err := tx.Body(ctx, []byte("hello"), c.eos)
-			if err != nil {
-				t.Fatal(err)
+			if !reflect.DeepEqual(step.Verdict, c.want) {
+				t.Fatalf("verdict = %+v\nwant      %+v", step.Verdict, c.want)
 			}
-			if step.Respond != c.respond || step.Verdict != c.want {
-				t.Fatalf("step = %+v, want respond=%v %+v", step, c.respond, c.want)
+			if step.Respond == step.Verdict.Forwarded() {
+				t.Fatalf("respond=%v for forwarded=%v", step.Respond, step.Verdict.Forwarded())
+			}
+			mustValid(t, step.Verdict)
+		})
+	}
+}
+
+// Input rejections are refused in both modes (INV07, FR04).
+func TestRejectionsIgnoreMode(t *testing.T) {
+	for _, mode := range []Mode{ModeBlock, ModeDetectOnly} {
+		for reason, status := range map[ReasonCode]int{
+			ReasonInvalidInput: 400, ReasonUnsupportedMedia: 415, ReasonMethodNotAllowed: 405,
+		} {
+			t.Run(string(mode)+" "+string(reason), func(t *testing.T) {
+				f := &fakeInspector{bodyRes: PhaseResult{Outcome: OutcomeReject, Reason: reason}}
+				tx, _ := newTxMode(f, mode)
+				tx.Headers(ctx, Request{}, false)
+				step, _ := tx.Body(ctx, []byte("x"), true)
+				v := step.Verdict
+				if !step.Respond || v.Decision != DecisionBlock || v.Reason != reason || v.HTTPStatus != status || v.Inspection != CoverageIncomplete {
+					t.Fatalf("verdict = %+v, want block %s %d incomplete", v, reason, status)
+				}
+				mustValid(t, v)
+			})
+		}
+		t.Run(string(mode)+" body limit", func(t *testing.T) {
+			tx, _ := newTxMode(&fakeInspector{}, mode)
+			tx.Headers(ctx, Request{}, false)
+			step, _ := tx.Body(ctx, make([]byte, 9), true)
+			if step.Verdict.Reason != ReasonBodyTooLarge || step.Verdict.HTTPStatus != 413 {
+				t.Fatalf("verdict = %+v", step.Verdict)
 			}
 		})
 	}
 }
 
-func TestHeaderEngineErrorFailsClosed(t *testing.T) {
-	tx, _ := newTx(&fakeInspector{headerErr: errors.New("down")})
+// A detect-only signature followed by a rejection is still refused, and the
+// signature evidence is kept.
+func TestDetectOnlySignatureThenRejection(t *testing.T) {
+	f := &fakeInspector{headerRes: signature(), bodyRes: PhaseResult{Outcome: OutcomeReject, Reason: ReasonInvalidInput}}
+	tx, _ := newTxMode(f, ModeDetectOnly)
+	tx.Headers(ctx, Request{}, false)
+	step, _ := tx.Body(ctx, []byte("x"), true)
+	v := step.Verdict
+	if v.Forwarded() || v.Reason != ReasonInvalidInput || len(v.Matches) != 1 || v.WouldBlock {
+		t.Fatalf("verdict = %+v", v)
+	}
+	mustValid(t, v)
+}
+
+func TestBrokenInspectorResultsFailClosed(t *testing.T) {
+	for name, res := range map[string]PhaseResult{
+		"reject without reason":  {Outcome: OutcomeReject},
+		"reject with error code": {Outcome: OutcomeReject, Reason: ReasonEngineError},
+		"unknown outcome":        {Outcome: Outcome(99)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx, _ := newTx(&fakeInspector{bodyRes: res})
+			step, _ := tx.Headers(ctx, Request{}, true)
+			if step.Verdict.Decision != DecisionError || step.Verdict.Reason != ReasonEngineError {
+				t.Fatalf("verdict = %+v, want engine error", step.Verdict)
+			}
+		})
+	}
+}
+
+func TestInvalidModeRefuses(t *testing.T) {
+	f := &fakeInspector{}
+	tx, _ := newTxMode(f, Mode("monitor"))
 	step, _ := tx.Headers(ctx, Request{}, true)
-	if !step.Respond || step.Verdict.Decision != DecisionError || step.Verdict.HTTPStatus != 503 || step.Verdict.Forwarded() {
-		t.Fatalf("step = %+v, want 503 error", step)
+	if step.Verdict.Forwarded() || step.Verdict.Reason != ReasonPolicyUnavailable || f.bodyCalls != 0 {
+		t.Fatalf("verdict = %+v, body calls %d", step.Verdict, f.bodyCalls)
+	}
+}
+
+func TestEngineErrorsFailClosed(t *testing.T) {
+	for name, f := range map[string]*fakeInspector{
+		"header": {headerErr: errors.New("down")},
+		"body":   {bodyErr: errors.New("down")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx, _ := newTx(f)
+			step, _ := tx.Headers(ctx, Request{}, true)
+			if !step.Respond || step.Verdict.Decision != DecisionError || step.Verdict.HTTPStatus != 503 {
+				t.Fatalf("step = %+v, want 503 error", step)
+			}
+			mustValid(t, step.Verdict)
+		})
 	}
 }
 
@@ -121,103 +208,6 @@ func TestTrailersRejected(t *testing.T) {
 	}
 }
 
-func TestProtocolViolations(t *testing.T) {
-	cases := map[string]func(tx *Transaction) error{
-		"body before headers":     func(tx *Transaction) error { _, err := tx.Body(ctx, nil, true); return err },
-		"trailers before headers": func(tx *Transaction) error { _, err := tx.Trailers(); return err },
-		"duplicate headers": func(tx *Transaction) error {
-			tx.Headers(ctx, Request{}, false)
-			_, err := tx.Headers(ctx, Request{}, false)
-			return err
-		},
-		"duplicate body": func(tx *Transaction) error {
-			tx.Headers(ctx, Request{}, false)
-			tx.Body(ctx, nil, true)
-			_, err := tx.Body(ctx, nil, true)
-			return err
-		},
-		"body after headers-only request": func(tx *Transaction) error {
-			tx.Headers(ctx, Request{}, true)
-			_, err := tx.Body(ctx, nil, true)
-			return err
-		},
-	}
-	for name, fn := range cases {
-		t.Run(name, func(t *testing.T) {
-			tx, closed := newTx(&fakeInspector{})
-			if err := fn(tx); !errors.Is(err, ErrProtocol) {
-				t.Fatalf("err = %v, want ErrProtocol", err)
-			}
-			v := tx.Close()
-			if len(*closed) != 1 {
-				t.Fatalf("onClose ran %d times", len(*closed))
-			}
-			// A violation after a final allow keeps that verdict; anything
-			// earlier must be a non-forwarding protocol error.
-			if v.Forwarded() && name != "duplicate body" && name != "body after headers-only request" {
-				t.Fatalf("verdict %+v forwarded after protocol violation", v)
-			}
-			if !v.Forwarded() && v.Reason != ReasonProtocolError {
-				t.Fatalf("verdict reason = %s, want protocol_error", v.Reason)
-			}
-		})
-	}
-}
-
-func TestCloseWithoutVerdictNeverAllows(t *testing.T) {
-	for _, setup := range []func(*Transaction){
-		func(*Transaction) {},
-		func(tx *Transaction) { tx.Headers(ctx, Request{}, false) },
-	} {
-		tx, closed := newTx(&fakeInspector{})
-		setup(tx)
-		v := tx.Close()
-		if v.Forwarded() || v.Decision == DecisionAllow {
-			t.Fatalf("close without verdict produced %+v", v)
-		}
-		if len(*closed) != 1 {
-			t.Fatalf("onClose ran %d times", len(*closed))
-		}
-	}
-}
-
-func TestCancelKeepsFinalVerdict(t *testing.T) {
-	tx, _ := newTx(&fakeInspector{})
-	tx.Headers(ctx, Request{}, true)
-	tx.Cancel()
-	if v := tx.Close(); v.Decision != DecisionAllow {
-		t.Fatalf("cancel overwrote a final verdict: %+v", v)
-	}
-
-	tx, _ = newTx(&fakeInspector{})
-	tx.Headers(ctx, Request{}, false)
-	tx.Cancel()
-	if v := tx.Close(); v.Decision != DecisionCancelled || v.Inspection != CoverageIncomplete {
-		t.Fatalf("cancel in WAIT_BODY = %+v", v)
-	}
-}
-
-func TestCloseRunsOnceAndIsIdempotent(t *testing.T) {
-	tx, closed := newTx(&fakeInspector{})
-	tx.Headers(ctx, Request{}, true)
-	first := tx.Close()
-	second := tx.Close()
-	if first != second || len(*closed) != 1 || tx.State() != StateClosed {
-		t.Fatalf("first=%+v second=%+v closed=%d state=%s", first, second, len(*closed), tx.State())
-	}
-}
-
-func TestForwardedOnlyForCompleteAllow(t *testing.T) {
-	for _, d := range []Decision{DecisionAllow, DecisionBlock, DecisionError, DecisionCancelled} {
-		for _, c := range []Coverage{CoverageComplete, CoverageIncomplete, CoverageNotStarted} {
-			got := Verdict{Decision: d, Inspection: c}.Forwarded()
-			if want := d == DecisionAllow && c == CoverageComplete; got != want {
-				t.Errorf("Forwarded(%s,%s) = %v", d, c, got)
-			}
-		}
-	}
-}
-
 func TestDeclaredTrailerHeaderRejectedBeforeInspection(t *testing.T) {
 	f := &fakeInspector{}
 	tx, _ := newTx(f)
@@ -227,6 +217,15 @@ func TestDeclaredTrailerHeaderRejectedBeforeInspection(t *testing.T) {
 	}
 	if f.bodyCalls != 0 {
 		t.Fatal("inspector ran for a request declaring trailers")
+	}
+}
+
+func TestBodyNotEndingStreamRejected(t *testing.T) {
+	tx, _ := newTx(&fakeInspector{})
+	tx.Headers(ctx, Request{}, false)
+	step, _ := tx.Body(ctx, []byte("abc"), false)
+	if step.Verdict.Reason != ReasonInvalidInput || step.Verdict.Forwarded() {
+		t.Fatalf("verdict = %+v", step.Verdict)
 	}
 }
 
@@ -243,8 +242,217 @@ func TestBodyLimitBoundary(t *testing.T) {
 		if step.Verdict.Reason != c.want {
 			t.Fatalf("size %d: verdict = %+v, want %s", c.size, step.Verdict, c.want)
 		}
-		if c.want == ReasonBodyTooLarge && (step.Verdict.HTTPStatus != 413 || f.bodyCalls != 0) {
-			t.Fatalf("size %d: status=%d inspector calls=%d", c.size, step.Verdict.HTTPStatus, f.bodyCalls)
+		if c.want == ReasonBodyTooLarge && f.bodyCalls != 0 {
+			t.Fatalf("size %d: inspector ran on an over-limit body", c.size)
 		}
+	}
+}
+
+func TestProtocolViolations(t *testing.T) {
+	cases := map[string]func(tx *Transaction) error{
+		"body before headers":     func(tx *Transaction) error { _, err := tx.Body(ctx, nil, true); return err },
+		"trailers before headers": func(tx *Transaction) error { _, err := tx.Trailers(); return err },
+		"duplicate headers": func(tx *Transaction) error {
+			tx.Headers(ctx, Request{}, false)
+			_, err := tx.Headers(ctx, Request{}, false)
+			return err
+		},
+	}
+	for name, fn := range cases {
+		t.Run(name, func(t *testing.T) {
+			tx, closed := newTx(&fakeInspector{})
+			if err := fn(tx); !errors.Is(err, ErrProtocol) {
+				t.Fatalf("err = %v, want ErrProtocol", err)
+			}
+			v := tx.Close()
+			if len(*closed) != 1 || v.Forwarded() || v.Reason != ReasonProtocolError {
+				t.Fatalf("verdict = %+v closed=%d", v, len(*closed))
+			}
+			mustValid(t, v)
+		})
+	}
+	// A violation after a final allow keeps that verdict.
+	tx, _ := newTx(&fakeInspector{})
+	tx.Headers(ctx, Request{}, true)
+	if _, err := tx.Body(ctx, nil, true); !errors.Is(err, ErrProtocol) {
+		t.Fatalf("err = %v", err)
+	}
+	if v := tx.Close(); !v.Forwarded() {
+		t.Fatalf("final allow overwritten: %+v", v)
+	}
+}
+
+func TestCloseWithoutVerdictNeverAllows(t *testing.T) {
+	for _, setup := range []func(*Transaction){
+		func(*Transaction) {},
+		func(tx *Transaction) { tx.Headers(ctx, Request{}, false) },
+	} {
+		tx, closed := newTx(&fakeInspector{})
+		setup(tx)
+		v := tx.Close()
+		if v.Forwarded() || v.Decision == DecisionAllow || len(*closed) != 1 {
+			t.Fatalf("close without verdict produced %+v (closed %d)", v, len(*closed))
+		}
+		mustValid(t, v)
+	}
+}
+
+func TestCancelKeepsFinalVerdict(t *testing.T) {
+	tx, _ := newTx(&fakeInspector{})
+	tx.Headers(ctx, Request{}, true)
+	tx.Cancel()
+	if v := tx.Close(); v.Decision != DecisionAllow {
+		t.Fatalf("cancel overwrote a final verdict: %+v", v)
+	}
+
+	tx, _ = newTx(&fakeInspector{})
+	tx.Headers(ctx, Request{}, false)
+	tx.Cancel()
+	v := tx.Close()
+	if v.Decision != DecisionCancelled || v.Inspection != CoverageIncomplete {
+		t.Fatalf("cancel in WAIT_BODY = %+v", v)
+	}
+	mustValid(t, v)
+}
+
+func TestCloseRunsOnceAndIsIdempotent(t *testing.T) {
+	tx, closed := newTx(&fakeInspector{})
+	tx.Headers(ctx, Request{}, true)
+	first := tx.Close()
+	second := tx.Close()
+	if !reflect.DeepEqual(first, second) || len(*closed) != 1 || tx.State() != StateClosed {
+		t.Fatalf("first=%+v second=%+v closed=%d state=%s", first, second, len(*closed), tx.State())
+	}
+}
+
+func TestForwardedOnlyForCompleteAllow(t *testing.T) {
+	for _, d := range []Decision{DecisionAllow, DecisionBlock, DecisionError, DecisionCancelled} {
+		for _, c := range []Coverage{CoverageComplete, CoverageIncomplete, CoverageNotStarted} {
+			got := Verdict{Decision: d, Inspection: c}.Forwarded()
+			if want := d == DecisionAllow && c == CoverageComplete; got != want {
+				t.Errorf("Forwarded(%s,%s) = %v", d, c, got)
+			}
+		}
+	}
+}
+
+func TestValidateRejectsContractViolations(t *testing.T) {
+	ok := Verdict{Decision: DecisionAllow, Inspection: CoverageComplete, Reason: ReasonPassed, Mode: ModeBlock}
+	mustValid(t, ok)
+	bad := map[string]Verdict{
+		"allow incomplete":           {Decision: DecisionAllow, Inspection: CoverageIncomplete, Reason: ReasonPassed, Mode: ModeBlock},
+		"allow without mode":         {Decision: DecisionAllow, Inspection: CoverageComplete, Reason: ReasonPassed},
+		"allow with status":          {Decision: DecisionAllow, Inspection: CoverageComplete, Reason: ReasonPassed, Mode: ModeBlock, HTTPStatus: 200},
+		"would_block in block allow": {Decision: DecisionAllow, Inspection: CoverageComplete, Reason: ReasonSignatureMatch, Mode: ModeBlock, WouldBlock: true},
+		"allow with reject reason":   {Decision: DecisionAllow, Inspection: CoverageComplete, Reason: ReasonInvalidInput, Mode: ModeBlock},
+		"signature block in detect":  {Decision: DecisionBlock, Inspection: CoverageComplete, Reason: ReasonSignatureMatch, Mode: ModeDetectOnly, WouldBlock: true, HTTPStatus: 403},
+		"reject wrong status":        {Decision: DecisionBlock, Inspection: CoverageIncomplete, Reason: ReasonInvalidInput, Mode: ModeBlock, HTTPStatus: 403},
+		"error with 4xx":             {Decision: DecisionError, Inspection: CoverageIncomplete, Reason: ReasonEngineError, HTTPStatus: 400},
+		"error complete":             {Decision: DecisionError, Inspection: CoverageComplete, Reason: ReasonEngineError, HTTPStatus: 503},
+		"cancelled with status":      {Decision: DecisionCancelled, Inspection: CoverageIncomplete, Reason: ReasonClientCancelled, HTTPStatus: 499},
+		"unknown reason":             {Decision: DecisionBlock, Inspection: CoverageIncomplete, Reason: "weird", HTTPStatus: 400},
+		"unknown decision":           {Decision: "maybe", Inspection: CoverageComplete, Reason: ReasonPassed, Mode: ModeBlock},
+		"bad rule id":                {Decision: DecisionAllow, Inspection: CoverageComplete, Reason: ReasonPassed, Mode: ModeBlock, Matches: []RuleMatch{{RuleID: 0}}},
+	}
+	for name, v := range bad {
+		if v.Validate() == nil {
+			t.Errorf("%s: Validate accepted %+v", name, v)
+		}
+	}
+}
+
+func TestBoundMatches(t *testing.T) {
+	long := strings.Repeat("a", 300)
+	in := make([]RuleMatch, 0, 120)
+	in = append(in, RuleMatch{RuleID: 0, Category: "dropped"})
+	for i := 1; i <= 119; i++ {
+		in = append(in, RuleMatch{RuleID: i, Category: long, TargetName: long})
+	}
+	out := BoundMatches(in)
+	if len(out) != MaxRuleMatches || out[0].RuleID != 1 {
+		t.Fatalf("len=%d first=%d", len(out), out[0].RuleID)
+	}
+	if len(out[0].Category) != 64 || len(out[0].TargetName) != 256 || !strings.HasSuffix(out[0].TargetName, "~") {
+		t.Fatalf("bounds not applied: %d %d", len(out[0].Category), len(out[0].TargetName))
+	}
+	if validateMatches(out) != nil {
+		t.Fatal("bounded matches fail validation")
+	}
+}
+
+// The Go enums must equal the event schema enums so every verdict can be
+// emitted as a valid event (docs/06 section 3).
+func TestEnumsMatchEventSchema(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "specs", "security-event.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Enum []any `json:"enum"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(b, &schema); err != nil {
+		t.Fatal(err)
+	}
+	enum := func(field string) []string {
+		var out []string
+		for _, v := range schema.Properties[field].Enum {
+			if s, ok := v.(string); ok {
+				out = append(out, s)
+			}
+		}
+		sort.Strings(out)
+		return out
+	}
+	sorted := func(vs ...string) []string { sort.Strings(vs); return vs }
+
+	var reasons []string
+	for _, r := range enum("reason_code") {
+		if !KnownReason(ReasonCode(r)) {
+			t.Errorf("schema reason_code %q unknown to Go", r)
+		}
+		reasons = append(reasons, r)
+	}
+	all := []ReasonCode{ReasonPassed, ReasonSignatureMatch, ReasonBodyTooLarge, ReasonInvalidInput, ReasonUnsupportedMedia,
+		ReasonUnknownSite, ReasonMethodNotAllowed, ReasonRateLimited, ReasonEngineError, ReasonTimeout, ReasonOverloaded,
+		ReasonPolicyUnavailable, ReasonProtocolError, ReasonClientCancelled}
+	var goReasons []string
+	for _, r := range all {
+		goReasons = append(goReasons, string(r))
+	}
+	if !reflect.DeepEqual(sorted(goReasons...), reasons) {
+		t.Errorf("reason codes differ:\n go     %v\n schema %v", sorted(goReasons...), reasons)
+	}
+	checks := map[string][]string{
+		"decision":   {string(DecisionAllow), string(DecisionBlock), string(DecisionError), string(DecisionCancelled)},
+		"inspection": {string(CoverageComplete), string(CoverageIncomplete), string(CoverageNotStarted)},
+		"mode":       {string(ModeDetectOnly), string(ModeBlock)},
+	}
+	for field, goVals := range checks {
+		if got := enum(field); !reflect.DeepEqual(sorted(goVals...), got) {
+			t.Errorf("%s enums differ: go %v schema %v", field, sorted(goVals...), got)
+		}
+	}
+}
+
+func TestTruncateKeepsUTF8Valid(t *testing.T) {
+	name := "ARGS:" + strings.Repeat("가", 100) // 3-byte runes
+	out := BoundMatches([]RuleMatch{{RuleID: 1, TargetName: name}})
+	if !utf8.ValidString(out[0].TargetName) || len(out[0].TargetName) > 256 {
+		t.Fatalf("truncated name invalid or too long: %d bytes", len(out[0].TargetName))
+	}
+}
+
+func TestInvalidModeKeepsFailureReasons(t *testing.T) {
+	tx, _ := newTxMode(&fakeInspector{}, Mode("monitor"))
+	tx.Cancel()
+	if v := tx.Close(); v.Decision != DecisionCancelled || v.Mode != "" {
+		t.Fatalf("cancel with invalid mode = %+v", v)
+	}
+	tx, _ = newTxMode(&fakeInspector{}, Mode("monitor"))
+	tx.Fail(ReasonPolicyUnavailable)
+	if v := tx.Close(); v.Reason != ReasonPolicyUnavailable {
+		t.Fatalf("fail with invalid mode = %+v", v)
 	}
 }

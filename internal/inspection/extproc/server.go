@@ -43,6 +43,8 @@ type Server struct {
 
 // Config holds the engine settings the adapter enforces per stream.
 type Config struct {
+	// Mode is the policy mode until per-request policy snapshots arrive (S1-04).
+	Mode   inspection.Mode
 	Limits inspection.Limits
 	// ProxyGeneration is the proxy configuration generation this engine
 	// serves. Streams from routes of any other generation, or without a route
@@ -70,7 +72,7 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 		routeErr = fmt.Errorf("%w: proxy generation %d, engine serves %d", errRouteIdentity, route.ProxyGeneration, s.cfg.ProxyGeneration)
 	}
 
-	tx := inspection.NewTransaction(s.insp, s.cfg.Limits, func(v inspection.Verdict) {
+	tx := inspection.NewTransaction(s.insp, inspection.Settings{Mode: s.cfg.Mode, Limits: s.cfg.Limits}, func(v inspection.Verdict) {
 		s.log.LogAttrs(context.Background(), slog.LevelInfo, "request finalized",
 			slog.String("request_id", requestID),
 			slog.String("proxy_request_id", proxyRequestID),
@@ -78,6 +80,9 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 			slog.String("route_id", route.RouteID),
 			slog.Uint64("proxy_generation", route.ProxyGeneration),
 			slog.String("decision", string(v.Decision)),
+			slog.String("mode", string(v.Mode)),
+			slog.Bool("would_block", v.WouldBlock),
+			slog.Int("matched_rules", len(v.Matches)),
 			slog.String("inspection", string(v.Inspection)),
 			slog.String("reason_code", string(v.Reason)),
 			slog.Int("http_status", v.HTTPStatus),

@@ -58,7 +58,7 @@ func (i Inspector) InspectHeaders(_ context.Context, req *inspection.Request) (i
 	}
 	for _, h := range req.Headers {
 		if bytes.Contains(h.Value, HeaderBlockMarker) {
-			return inspection.PhaseResult{Block: true, Reason: inspection.ReasonSignatureMatch}, nil
+			return inspection.PhaseResult{Outcome: inspection.OutcomeSignature, Matches: []inspection.RuleMatch{{RuleID: 1, Category: "s0_marker", TargetName: "S0_MARKER"}}}, nil
 		}
 	}
 	return inspection.PhaseResult{}, nil
@@ -72,7 +72,7 @@ func (i Inspector) InspectBody(_ context.Context, _ *inspection.Request, body []
 		return inspection.PhaseResult{}, ErrInjected
 	}
 	if bytes.Contains(body, BodyBlockMarker) {
-		return inspection.PhaseResult{Block: true, Reason: inspection.ReasonSignatureMatch}, nil
+		return inspection.PhaseResult{Outcome: inspection.OutcomeSignature, Matches: []inspection.RuleMatch{{RuleID: 1, Category: "s0_marker", TargetName: "S0_MARKER"}}}, nil
 	}
 	return inspection.PhaseResult{}, nil
 }

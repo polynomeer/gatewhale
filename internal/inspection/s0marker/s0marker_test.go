@@ -18,16 +18,16 @@ func TestMarkers(t *testing.T) {
 		return &inspection.Request{Headers: []inspection.Header{{Name: ":path", Value: []byte(v)}}}
 	}
 
-	if r, err := insp.InspectHeaders(ctx, req("/ok")); err != nil || r.Block {
+	if r, err := insp.InspectHeaders(ctx, req("/ok")); err != nil || r.Outcome != inspection.OutcomePass {
 		t.Fatalf("clean headers: %+v %v", r, err)
 	}
-	if r, _ := insp.InspectHeaders(ctx, req("/?q=GW-S0-BLOCK-HEADER")); !r.Block {
+	if r, _ := insp.InspectHeaders(ctx, req("/?q=GW-S0-BLOCK-HEADER")); r.Outcome != inspection.OutcomeSignature {
 		t.Fatal("header block marker not detected")
 	}
 	if _, err := insp.InspectHeaders(ctx, req("/?q=GW-S0-ERROR-HEADER")); err == nil {
 		t.Fatal("header error marker not detected")
 	}
-	if r, _ := insp.InspectBody(ctx, req("/"), []byte("aaGW-S0-BLOCK-BODY")); !r.Block {
+	if r, _ := insp.InspectBody(ctx, req("/"), []byte("aaGW-S0-BLOCK-BODY")); r.Outcome != inspection.OutcomeSignature {
 		t.Fatal("body block marker not detected")
 	}
 	if _, err := insp.InspectBody(ctx, req("/"), []byte("GW-S0-ERROR-BODY")); err == nil {

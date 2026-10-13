@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 )
 
@@ -45,10 +44,26 @@ func (r *Request) Get(name string) ([]byte, bool) {
 	return nil, false
 }
 
+// Outcome is an inspector's finding for one phase.
+type Outcome int
+
+const (
+	// OutcomePass means nothing in this phase prevents forwarding.
+	OutcomePass Outcome = iota
+	// OutcomeSignature is an attack signature. It blocks in block mode and
+	// becomes would_block in detect-only mode.
+	OutcomeSignature
+	// OutcomeReject is malformed, unsupported, or over-limit input. It is
+	// refused in every mode (INV07); Reason must be a rejection reason.
+	OutcomeReject
+)
+
 // PhaseResult is an inspector's answer for one phase.
 type PhaseResult struct {
-	Block  bool
-	Reason ReasonCode
+	Outcome Outcome
+	// Reason is required for OutcomeReject and ignored otherwise.
+	Reason  ReasonCode
+	Matches []RuleMatch
 }
 
 // Inspector runs the detection phases. Returning an error means inspection
@@ -103,28 +118,37 @@ type Limits struct {
 	MaxBodyBytes int64 // 0 means DefaultMaxBodyBytes
 }
 
+// Settings are the per-request policy settings the transaction enforces.
+// They are pinned when the transaction starts and never change during it.
+type Settings struct {
+	Mode   Mode
+	Limits Limits
+}
+
 // Transaction is the lifecycle of one request. It is owned by a single
 // goroutine (the ext_proc stream) and is not safe for concurrent use.
 type Transaction struct {
-	insp    Inspector
-	limits  Limits
-	onClose func(Verdict)
+	insp     Inspector
+	settings Settings
+	onClose  func(Verdict)
 
-	state     State
-	req       Request
-	verdict   Verdict
-	final     bool
-	bodyBytes int64
+	state      State
+	req        Request
+	verdict    Verdict
+	final      bool
+	bodyBytes  int64
+	wouldBlock bool
+	matches    []RuleMatch
 }
 
 // NewTransaction starts a transaction. onClose runs exactly once from Close
 // with the final verdict; it is where resources are released and the event
 // is emitted.
-func NewTransaction(insp Inspector, limits Limits, onClose func(Verdict)) *Transaction {
-	if limits.MaxBodyBytes <= 0 {
-		limits.MaxBodyBytes = DefaultMaxBodyBytes
+func NewTransaction(insp Inspector, settings Settings, onClose func(Verdict)) *Transaction {
+	if settings.Limits.MaxBodyBytes <= 0 {
+		settings.Limits.MaxBodyBytes = DefaultMaxBodyBytes
 	}
-	return &Transaction{insp: insp, limits: limits, onClose: onClose, state: StateNew}
+	return &Transaction{insp: insp, settings: settings, onClose: onClose, state: StateNew}
 }
 
 // State returns the current lifecycle state.
@@ -146,20 +170,25 @@ func (t *Transaction) Headers(ctx context.Context, req Request, endOfStream bool
 	t.state = StateHeaders
 	t.req = req
 
+	if m := t.settings.Mode; m != ModeDetectOnly && m != ModeBlock {
+		// No valid policy mode means no policy to judge with.
+		return t.finish(StateError, errorVerdict(ReasonPolicyUnavailable, "", CoverageIncomplete, 0)), nil
+	}
+
 	// Request trailers are unsupported whether or not they arrive as a
 	// separate message; a declared Trailer header is rejected up front so
 	// no inspector or mode can let trailer content reach the origin.
 	if _, declared := t.req.Get("trailer"); declared {
-		return t.finish(StateBlock, blockVerdict(ReasonInvalidInput, http.StatusBadRequest, CoverageIncomplete, 0)), nil
+		return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
 	}
 
 	res, err := t.insp.InspectHeaders(ctx, &t.req)
 	if err != nil {
-		return t.finish(StateError, errorVerdict(ReasonEngineError, CoverageIncomplete, 0)), nil
+		return t.finish(StateError, errorVerdict(ReasonEngineError, t.mode(), CoverageIncomplete, 0)), nil
 	}
-	if res.Block {
-		// An early header block is block+incomplete by definition.
-		return t.finish(StateBlock, blockVerdict(res.Reason, http.StatusForbidden, CoverageIncomplete, 0)), nil
+	// An early header block or rejection is incomplete by definition.
+	if step, done := t.apply(res, CoverageIncomplete); done {
+		return step, nil
 	}
 	if endOfStream {
 		return t.inspectBody(ctx, nil), nil
@@ -176,11 +205,11 @@ func (t *Transaction) Body(ctx context.Context, body []byte, endOfStream bool) (
 		return t.protocolError("request body in state %s", t.state)
 	}
 	t.bodyBytes = int64(len(body))
-	if t.bodyBytes > t.limits.MaxBodyBytes {
-		return t.finish(StateBlock, blockVerdict(ReasonBodyTooLarge, http.StatusRequestEntityTooLarge, CoverageIncomplete, t.bodyBytes)), nil
+	if t.bodyBytes > t.settings.Limits.MaxBodyBytes {
+		return t.reject(ReasonBodyTooLarge, CoverageIncomplete), nil
 	}
 	if !endOfStream {
-		return t.finish(StateBlock, blockVerdict(ReasonInvalidInput, http.StatusBadRequest, CoverageIncomplete, t.bodyBytes)), nil
+		return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
 	}
 	return t.inspectBody(ctx, body), nil
 }
@@ -191,7 +220,7 @@ func (t *Transaction) Trailers() (Step, error) {
 	if t.state != StateWaitBody {
 		return t.protocolError("request trailers in state %s", t.state)
 	}
-	return t.finish(StateBlock, blockVerdict(ReasonInvalidInput, http.StatusBadRequest, CoverageIncomplete, t.bodyBytes)), nil
+	return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
 }
 
 // Cancel records that the client or proxy went away before a verdict.
@@ -200,7 +229,7 @@ func (t *Transaction) Cancel() {
 	if t.final {
 		return
 	}
-	t.finish(StateCancelled, cancelledVerdict(t.coverage(), t.bodyBytes))
+	t.finish(StateCancelled, cancelledVerdict(t.mode(), t.coverage(), t.bodyBytes))
 }
 
 // Fail records an error before a verdict, for example a stream that ended
@@ -209,7 +238,7 @@ func (t *Transaction) Fail(reason ReasonCode) {
 	if t.final {
 		return
 	}
-	t.finish(StateError, errorVerdict(reason, t.coverage(), t.bodyBytes))
+	t.finish(StateError, errorVerdict(reason, t.mode(), t.coverage(), t.bodyBytes))
 }
 
 // Close is the single finalize path. It decides a fail-closed verdict if
@@ -233,22 +262,57 @@ func (t *Transaction) inspectBody(ctx context.Context, body []byte) Step {
 	t.state = StateInspectBody
 	res, err := t.insp.InspectBody(ctx, &t.req, body)
 	if err != nil {
-		return t.finish(StateError, errorVerdict(ReasonEngineError, CoverageIncomplete, t.bodyBytes))
+		return t.finish(StateError, errorVerdict(ReasonEngineError, t.mode(), CoverageIncomplete, t.bodyBytes))
 	}
-	if res.Block {
-		return t.finish(StateBlock, blockVerdict(res.Reason, http.StatusForbidden, CoverageComplete, t.bodyBytes))
+	if step, done := t.apply(res, CoverageComplete); done {
+		return step
 	}
-	t.state = StateAllow
-	t.verdict = allowVerdict(t.bodyBytes)
-	t.final = true
-	return Step{Final: true, Verdict: t.verdict}
+	return t.finish(StateAllow, allowVerdict(t.settings.Mode, t.wouldBlock, t.bodyBytes, t.matches))
 }
 
+// apply folds one phase result into the transaction. It finishes the request
+// for a rejection in any mode, and for a signature in block mode; in
+// detect-only a signature only sets would_block (INV07).
+func (t *Transaction) apply(res PhaseResult, coverage Coverage) (Step, bool) {
+	t.matches = BoundMatches(append(t.matches, res.Matches...))
+	switch res.Outcome {
+	case OutcomePass:
+		return Step{}, false
+	case OutcomeSignature:
+		t.wouldBlock = true
+		if t.settings.Mode == ModeDetectOnly {
+			return Step{}, false
+		}
+		return t.finish(StateBlock, signatureBlockVerdict(coverage, t.bodyBytes, t.matches)), true
+	case OutcomeReject:
+		if _, ok := rejectStatus[res.Reason]; !ok {
+			// An inspector that rejects without a rejection reason is
+			// broken; refuse rather than guess a status.
+			return t.finish(StateError, errorVerdict(ReasonEngineError, t.mode(), CoverageIncomplete, t.bodyBytes)), true
+		}
+		return t.reject(res.Reason, CoverageIncomplete), true
+	default:
+		return t.finish(StateError, errorVerdict(ReasonEngineError, t.mode(), CoverageIncomplete, t.bodyBytes)), true
+	}
+}
+
+// reject refuses the request in every mode. Signature matches seen so far are
+// kept for the event.
+func (t *Transaction) reject(reason ReasonCode, coverage Coverage) Step {
+	return t.finish(StateBlock, rejectVerdict(reason, t.mode(), coverage, t.bodyBytes, t.matches))
+}
+
+// finish records the final verdict. A verdict that violates the contract is
+// replaced by an engine error so nothing invalid is ever forwarded or logged.
 func (t *Transaction) finish(s State, v Verdict) Step {
+	if err := v.Validate(); err != nil {
+		s = StateError
+		v = errorVerdict(ReasonEngineError, t.mode(), CoverageIncomplete, t.bodyBytes)
+	}
 	t.state = s
 	t.verdict = v
 	t.final = true
-	return Step{Respond: true, Final: true, Verdict: v}
+	return Step{Respond: !v.Forwarded(), Final: true, Verdict: v}
 }
 
 func (t *Transaction) protocolError(format string, args ...any) (Step, error) {
@@ -261,4 +325,13 @@ func (t *Transaction) coverage() Coverage {
 		return CoverageNotStarted
 	}
 	return CoverageIncomplete
+}
+
+// mode returns the pinned policy mode, or no mode when the settings carry an
+// invalid one, so failure verdicts stay valid and keep their reason.
+func (t *Transaction) mode() Mode {
+	if m := t.settings.Mode; m == ModeDetectOnly || m == ModeBlock {
+		return m
+	}
+	return ""
 }

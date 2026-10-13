@@ -62,6 +62,9 @@ func run(args []string) error {
 	}
 	srv := grpc.NewServer(grpc.MaxRecvMsgSize(maxRecvMsgSize))
 	extprocv3.RegisterExternalProcessorServer(srv, extproc.NewServer(insp, extproc.Config{
+		// S0 and S1 run without policy snapshots; the s0-marker inspector is
+		// exercised in block mode. S1-04 moves the mode into the policy.
+		Mode:            inspection.ModeBlock,
 		Limits:          inspection.Limits{MaxBodyBytes: inspection.DefaultMaxBodyBytes},
 		ProxyGeneration: *proxyGeneration,
 	}, log))
