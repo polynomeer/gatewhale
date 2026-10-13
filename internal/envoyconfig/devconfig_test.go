@@ -32,7 +32,8 @@ func TestDevEnvoyConfigKeepsFailClosedSettings(t *testing.T) {
 		}
 	}
 	forbidden := map[string]string{
-		"failure_mode_allow true": `(?m)^\s+failure_mode_allow: true\s*$`,
+		// Any spelling, including flow-style per-route ExtProcPerRoute overrides.
+		"failure_mode_allow true": `failure_mode_allow\s*:\s*true`,
 		"BUFFERED_PARTIAL":        `BUFFERED_PARTIAL`,
 		"clear_route_cache":       `clear_route_cache`,
 		"prefix_rewrite":          `prefix_rewrite|regex_rewrite|host_rewrite`,
@@ -40,6 +41,14 @@ func TestDevEnvoyConfigKeepsFailClosedSettings(t *testing.T) {
 	for name, pattern := range forbidden {
 		if regexp.MustCompile(pattern).Match(b) {
 			t.Errorf("deploy/dev/envoy.yaml contains forbidden %s", name)
+		}
+	}
+
+	// Per-route ExtProcPerRoute overrides may only carry the route identity
+	// (ADR011): processing_mode and grpc_service appear once, in the filter.
+	for _, key := range []string{"processing_mode", "grpc_service"} {
+		if n := len(regexp.MustCompile(key+`\s*:`).FindAll(b, -1)); n != 1 {
+			t.Errorf("deploy/dev/envoy.yaml has %d %s entries, want only the filter-level one", n, key)
 		}
 	}
 }

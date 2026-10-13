@@ -220,6 +220,9 @@ type engineLine struct {
 	HTTPStatus     int    `json:"http_status"`
 	BodyBytesSeen  int64  `json:"body_bytes_seen"`
 	BodyMode       string `json:"protocol_config_body_mode"`
+	SiteID         string `json:"site_id"`
+	RouteID        string `json:"route_id"`
+	Generation     uint64 `json:"proxy_generation"`
 }
 
 type accessLine struct {

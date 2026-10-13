@@ -1,6 +1,7 @@
 # 전체 Envoy 설정이 아닌 필터 조각입니다. 선택 버전에서 validate해야 합니다.
 # 리스너, 클러스터, TLS, 라우트, 버퍼와 타이머 및 메타데이터 설정이 별도로 필요합니다.
 # HTTP 1.1 연결 관리자에는 http_protocol_options.enable_trailers: true가 필요합니다(docs/04 1절).
+# 검사하는 라우트마다 ExtProcPerRoute로 사이트와 라우트 및 프록시 세대를 보내야 합니다(ADR011). 없으면 503입니다.
 name: envoy.filters.http.ext_proc
 typed_config:
   "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor

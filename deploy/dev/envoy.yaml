@@ -5,8 +5,9 @@
 # - ext_proc holds the request until the final verdict: request body BUFFERED,
 #   no failure_mode_allow, no observability or mode override.
 # - No path/host rewrite and no route cache clearing after policy selection.
-# - Routes carry trusted metadata (site_id, route_id, proxy_generation);
-#   delivery to the engine is verified in S0-08.
+# - Every inspected route attaches site_id, route_id, and proxy_generation
+#   to the ext_proc stream as gRPC metadata (ADR011); the engine refuses
+#   streams without them or from another generation.
 # - Access logs carry no path, query, header values, or body. The only
 #   exception is the test-only X-Gatewhale-Test-Id, truncated to 64 bytes.
 
@@ -82,14 +83,35 @@ static_resources:
                     - name: site_dev_app
                       domains: ["app.gatewhale.test"]
                       routes:
+                        # S0 fixtures (dev only): a route from another proxy
+                        # generation and a route without an identity. The engine
+                        # must refuse both (S0-08, INV03).
+                        - name: s0_fixture_generation_mismatch
+                          match: { path: "/__s0/generation-mismatch" }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_proc:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExtProcPerRoute
+                              overrides:
+                                grpc_initial_metadata:
+                                  - { key: x-gatewhale-site-id, value: 00000000-0000-4000-8000-000000000001 }
+                                  - { key: x-gatewhale-route-id, value: 00000000-0000-4000-8000-000000000101 }
+                                  - { key: x-gatewhale-proxy-generation, value: "2" }
+                          route: { cluster: origin, timeout: 15s }
+                        - name: s0_fixture_no_identity
+                          match: { path: "/__s0/no-identity" }
+                          route: { cluster: origin, timeout: 15s }
                         - name: dev_app_root
                           match: { prefix: "/" }
-                          metadata:
-                            filter_metadata:
-                              gatewhale:
-                                site_id: 00000000-0000-4000-8000-000000000001
-                                route_id: 00000000-0000-4000-8000-000000000101
-                                proxy_generation: 1
+                          # Trusted route identity, delivered to the engine as gRPC
+                          # stream metadata (ADR011). Clients cannot set it.
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_proc:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExtProcPerRoute
+                              overrides:
+                                grpc_initial_metadata:
+                                  - { key: x-gatewhale-site-id, value: 00000000-0000-4000-8000-000000000001 }
+                                  - { key: x-gatewhale-route-id, value: 00000000-0000-4000-8000-000000000101 }
+                                  - { key: x-gatewhale-proxy-generation, value: "1" }
                           route:
                             cluster: origin
                             timeout: 15s

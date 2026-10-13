@@ -20,8 +20,18 @@ type Header struct {
 	Value []byte
 }
 
+// RouteIdentity is the trusted route selection made by the proxy: the site and
+// route the request matched and the proxy configuration generation. It comes
+// from proxy route configuration, never from client headers (INV03).
+type RouteIdentity struct {
+	SiteID          string
+	RouteID         string
+	ProxyGeneration uint64
+}
+
 // Request is the inspection input assembled from proxy messages.
 type Request struct {
+	Route   RouteIdentity
 	Headers []Header
 }
 

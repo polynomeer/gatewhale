@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"time"
@@ -32,17 +33,26 @@ const RequestIDHeader = "x-gatewhale-request-id"
 type Server struct {
 	extprocv3.UnimplementedExternalProcessorServer
 
-	insp   inspection.Inspector
-	limits inspection.Limits
-	log    *slog.Logger
+	insp inspection.Inspector
+	cfg  Config
+	log  *slog.Logger
 	// OnClose, when set, observes every finalized transaction. Tests use it
 	// to check that finalize runs exactly once.
 	OnClose func(requestID string, v inspection.Verdict)
 }
 
-// NewServer returns a server that inspects with insp under limits.
-func NewServer(insp inspection.Inspector, limits inspection.Limits, log *slog.Logger) *Server {
-	return &Server{insp: insp, limits: limits, log: log}
+// Config holds the engine settings the adapter enforces per stream.
+type Config struct {
+	Limits inspection.Limits
+	// ProxyGeneration is the proxy configuration generation this engine
+	// serves. Streams from routes of any other generation, or without a route
+	// identity, are refused (INV03). Zero refuses every stream.
+	ProxyGeneration uint64
+}
+
+// NewServer returns a server that inspects with insp under cfg.
+func NewServer(insp inspection.Inspector, cfg Config, log *slog.Logger) *Server {
+	return &Server{insp: insp, cfg: cfg, log: log}
 }
 
 // Process handles one request stream. The stream is served by this
@@ -55,11 +65,18 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 	// does not adopt client-supplied IDs (deploy/dev/envoy.yaml), so it is safe
 	// to log for correlating engine, proxy, and origin records.
 	var proxyRequestID string
+	route, routeErr := routeIdentityFrom(ctx)
+	if routeErr == nil && route.ProxyGeneration != s.cfg.ProxyGeneration {
+		routeErr = fmt.Errorf("%w: proxy generation %d, engine serves %d", errRouteIdentity, route.ProxyGeneration, s.cfg.ProxyGeneration)
+	}
 
-	tx := inspection.NewTransaction(s.insp, s.limits, func(v inspection.Verdict) {
+	tx := inspection.NewTransaction(s.insp, s.cfg.Limits, func(v inspection.Verdict) {
 		s.log.LogAttrs(context.Background(), slog.LevelInfo, "request finalized",
 			slog.String("request_id", requestID),
 			slog.String("proxy_request_id", proxyRequestID),
+			slog.String("site_id", route.SiteID),
+			slog.String("route_id", route.RouteID),
+			slog.Uint64("proxy_generation", route.ProxyGeneration),
 			slog.String("decision", string(v.Decision)),
 			slog.String("inspection", string(v.Inspection)),
 			slog.String("reason_code", string(v.Reason)),
@@ -98,7 +115,7 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 				slog.String("protocol_config_body_mode", protocolConfigMode(msg)),
 			)
 		}
-		resp, stage, err := s.handle(ctx, tx, requestID, msg)
+		resp, stage, err := s.handle(ctx, tx, requestID, route, routeErr, msg)
 		if err != nil {
 			s.log.LogAttrs(ctx, slog.LevelWarn, "ext_proc protocol error",
 				slog.String("request_id", requestID),
@@ -119,16 +136,25 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 	}
 }
 
-func (s *Server) handle(ctx context.Context, tx *inspection.Transaction, requestID string, msg *extprocv3.ProcessingRequest) (*extprocv3.ProcessingResponse, string, error) {
+func (s *Server) handle(ctx context.Context, tx *inspection.Transaction, requestID string, route inspection.RouteIdentity, routeErr error, msg *extprocv3.ProcessingRequest) (*extprocv3.ProcessingResponse, string, error) {
 	if tx.State() == inspection.StateNew {
 		if resp, err := s.checkProxyMode(ctx, tx, requestID, msg); resp != nil || err != nil {
 			return resp, "proxy_mode", err
+		}
+		if routeErr != nil && msg.GetRequestHeaders() != nil {
+			// Without a trusted route identity of the served generation no
+			// policy can be selected; refuse rather than inspect with a guess.
+			tx.Fail(inspection.ReasonPolicyUnavailable)
+			s.log.LogAttrs(ctx, slog.LevelWarn, "route identity rejected",
+				slog.String("request_id", requestID),
+				slog.String("error", routeErr.Error()))
+			return immediate(tx.Verdict(), requestID), "route_identity", nil
 		}
 	}
 	switch r := msg.GetRequest().(type) {
 	case *extprocv3.ProcessingRequest_RequestHeaders:
 		h := r.RequestHeaders
-		step, err := tx.Headers(ctx, inspection.Request{Headers: convertHeaders(h.GetHeaders())}, h.GetEndOfStream())
+		step, err := tx.Headers(ctx, inspection.Request{Route: route, Headers: convertHeaders(h.GetHeaders())}, h.GetEndOfStream())
 		if err != nil {
 			return nil, "request_headers", err
 		}

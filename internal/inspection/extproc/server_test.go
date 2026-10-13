@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
@@ -63,7 +64,7 @@ func startServer(t *testing.T) (extprocv3.ExternalProcessorClient, *closedLog, *
 	log := slog.New(slog.NewJSONHandler(lockedWriter{&logMu, logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	cl := &closedLog{verdicts: map[string][]inspection.Verdict{}, ch: make(chan string, 16)}
-	srv := NewServer(s0marker.Inspector{}, inspection.Limits{MaxBodyBytes: 1 << 20}, log)
+	srv := NewServer(s0marker.Inspector{}, Config{Limits: inspection.Limits{MaxBodyBytes: 1 << 20}, ProxyGeneration: 1}, log)
 	srv.OnClose = cl.record
 
 	lis := bufconn.Listen(1 << 20)
@@ -124,9 +125,21 @@ func trailersMsg() *extprocv3.ProcessingRequest {
 	}}
 }
 
+// validRoute is the route identity Envoy attaches for a generation-1 route.
+var validRoute = []string{
+	MetaSiteID, "00000000-0000-4000-8000-000000000001",
+	MetaRouteID, "00000000-0000-4000-8000-000000000101",
+	MetaProxyGeneration, "1",
+}
+
 func open(t *testing.T, c extprocv3.ExternalProcessorClient) extprocv3.ExternalProcessor_ProcessClient {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	return openWithMetadata(t, c, validRoute...)
+}
+
+func openWithMetadata(t *testing.T, c extprocv3.ExternalProcessorClient, kv ...string) extprocv3.ExternalProcessor_ProcessClient {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), kv...), 5*time.Second)
 	t.Cleanup(cancel)
 	s, err := c.Process(ctx)
 	if err != nil {
@@ -305,7 +318,7 @@ func TestEOFWithoutVerdictIsNotAllow(t *testing.T) {
 
 func TestClientCancelFinalizesOnce(t *testing.T) {
 	c, cl, _ := startServer(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(context.Background(), validRoute...))
 	s, err := c.Process(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -435,5 +448,45 @@ func TestProxyRequestIDLoggedOnlyWhenUUIDShaped(t *testing.T) {
 	}
 	if !strings.Contains(out, `"proxy_request_id":"invalid"`) || !strings.Contains(out, envoyID) {
 		t.Fatalf("expected an invalid marker and the Envoy UUID in logs:\n%s", out)
+	}
+}
+
+func TestRouteIdentityRequired(t *testing.T) {
+	site, route := "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000101"
+	cases := map[string][]string{
+		"missing":             nil,
+		"missing generation":  {MetaSiteID, site, MetaRouteID, route},
+		"generation mismatch": {MetaSiteID, site, MetaRouteID, route, MetaProxyGeneration, "2"},
+		"zero generation":     {MetaSiteID, site, MetaRouteID, route, MetaProxyGeneration, "0"},
+		"malformed site":      {MetaSiteID, "site-1", MetaRouteID, route, MetaProxyGeneration, "1"},
+		"duplicate route":     {MetaSiteID, site, MetaRouteID, route, MetaRouteID, route, MetaProxyGeneration, "1"},
+	}
+	for name, kv := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, cl, _ := startServer(t)
+			s := openWithMetadata(t, c, kv...)
+			assertImmediate(t, exchange(t, s, headersMsg("/api", true)), 503)
+			s.CloseSend()
+			v := cl.waitClosed(t)
+			if len(v) != 1 || v[0].Forwarded() || v[0].Reason != inspection.ReasonPolicyUnavailable {
+				t.Fatalf("verdicts = %+v", v)
+			}
+		})
+	}
+}
+
+func TestRouteIdentityIgnoresRequestHeaders(t *testing.T) {
+	c, cl, logs := startServer(t)
+	s := open(t, c)
+	spoof := "11111111-1111-4111-8111-111111111111"
+	resp := exchange(t, s, headersMsg("/api", true, MetaSiteID, spoof, MetaRouteID, spoof, MetaProxyGeneration, "1"))
+	if resp.GetRequestHeaders() == nil {
+		t.Fatalf("response = %v, want CONTINUE", resp)
+	}
+	s.CloseSend()
+	cl.waitClosed(t)
+	out := logs.String()
+	if strings.Contains(out, spoof) || !strings.Contains(out, `"site_id":"00000000-0000-4000-8000-000000000001"`) {
+		t.Fatalf("engine used request headers for route identity:\n%s", out)
 	}
 }

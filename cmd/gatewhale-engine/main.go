@@ -36,6 +36,7 @@ func run(args []string) error {
 	profile := fs.String("profile", "", "runtime profile: development or production (required)")
 	inspectorName := fs.String("inspector", "", "inspector implementation (required; S0 provides only s0-marker)")
 	logLevel := fs.String("log-level", "info", "debug, info, warn, or error")
+	proxyGeneration := fs.Uint64("proxy-generation", 0, "proxy configuration generation this engine serves (required)")
 	allowCrash := fs.Bool("s0-allow-crash", false, "development only: let s0-marker crash markers terminate the process (T14)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -51,13 +52,19 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *proxyGeneration == 0 {
+		return errors.New("-proxy-generation is required")
+	}
 
 	l, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return err
 	}
 	srv := grpc.NewServer(grpc.MaxRecvMsgSize(maxRecvMsgSize))
-	extprocv3.RegisterExternalProcessorServer(srv, extproc.NewServer(insp, inspection.Limits{MaxBodyBytes: inspection.DefaultMaxBodyBytes}, log))
+	extprocv3.RegisterExternalProcessorServer(srv, extproc.NewServer(insp, extproc.Config{
+		Limits:          inspection.Limits{MaxBodyBytes: inspection.DefaultMaxBodyBytes},
+		ProxyGeneration: *proxyGeneration,
+	}, log))
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

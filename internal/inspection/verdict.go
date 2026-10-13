@@ -26,13 +26,14 @@ const (
 type ReasonCode string
 
 const (
-	ReasonPassed          ReasonCode = "passed"
-	ReasonSignatureMatch  ReasonCode = "signature_match"
-	ReasonBodyTooLarge    ReasonCode = "body_too_large"
-	ReasonInvalidInput    ReasonCode = "invalid_input"
-	ReasonEngineError     ReasonCode = "engine_error"
-	ReasonProtocolError   ReasonCode = "protocol_error"
-	ReasonClientCancelled ReasonCode = "client_cancelled"
+	ReasonPassed            ReasonCode = "passed"
+	ReasonSignatureMatch    ReasonCode = "signature_match"
+	ReasonBodyTooLarge      ReasonCode = "body_too_large"
+	ReasonInvalidInput      ReasonCode = "invalid_input"
+	ReasonEngineError       ReasonCode = "engine_error"
+	ReasonPolicyUnavailable ReasonCode = "policy_unavailable"
+	ReasonProtocolError     ReasonCode = "protocol_error"
+	ReasonClientCancelled   ReasonCode = "client_cancelled"
 )
 
 // Verdict is the final, immutable result of one request transaction.
