@@ -1,0 +1,19 @@
+# GateWhale dependency lock. Format: specs/versions.lock.example.yaml.
+# status stays "unverified" until the stage tests listed in docs/work_plan.md
+# pass against these exact versions. null means not selected yet.
+schema_version: 1
+status: unverified
+go_toolchain: go1.26.0
+envoy_version: v1.39.4
+envoy_build_commit: 72315c132d462e5126e492ab2a71057565dbc87a
+envoy_image_digest: docker.io/envoyproxy/envoy@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
+envoy_api_module: github.com/envoyproxy/go-control-plane/envoy@v1.39.0
+envoy_api_commit: c7c7b0d009e6006844a31715ddeef62ed5c79c0a
+grpc_go_module: google.golang.org/grpc@v1.82.0
+coraza_module_version: null
+crs_commit: null
+crs_tree_sha256: null
+go_ftw_version: null
+postgres_image_digest: null
+validated_at: null
+validation_report_sha256: null

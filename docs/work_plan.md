@@ -47,9 +47,10 @@ Claude Code에서 `/next-task`를 실행하면 아래 절차를 수행합니다.
   - 범위: go.mod, 13번 문서 1절의 디렉터리, `make fmt vet test check`, 검사 패키지의 관리와 DB import 금지 검사입니다.
   - 완료: `make check`가 통과합니다.
   - 증거: `make check` 통과, 검사 패키지에 storage import를 넣은 음성 시험에서 check-imports가 exit 1로 거부했습니다. 스키마 검사는 JSON 형식 검사까지이며 JSON Schema 검증은 S3-01에서 추가합니다.
-- [ ] S0-02 Envoy 이미지와 ext_proc 프로토콜 모듈 버전을 고정합니다.
+- [x] S0-02 Envoy 이미지와 ext_proc 프로토콜 모듈 버전을 고정합니다.
   - 범위: deploy/versions.lock.yaml, ADR001 갱신, 선택 버전의 ExternalProcessor 필드 존재 확인입니다.
   - 완료: 이미지 digest와 모듈 버전이 null 없이 기록되고 status는 시험 전까지 unverified입니다. OQ01 일부입니다.
+  - 증거: Envoy v1.39.4 index digest와 go-control-plane/envoy v1.39.0(API commit c7c7b0d)을 deploy/versions.lock.yaml에 기록했습니다. 예제 조각을 고정 타입으로 읽는 시험이 통과하고 두 음성 변형은 실패합니다. `make check` 통과, 전체 설정 validate와 통합 시험은 미실행입니다. docs/adr/001-envoy-ext-proc.md입니다.
 - [ ] S0-03 기록용 원본 서버를 만듭니다.
   - 범위: tests/origin에서 request_id별 헤더 수신 시각, 본문 바이트, 본문 해시, 핸들러 실행 횟수를 따로 기록하고 조회 API를 제공합니다.
   - 완료: 헤더 수신과 핸들러 실행을 분리 기록하는 단위 시험이 통과합니다.

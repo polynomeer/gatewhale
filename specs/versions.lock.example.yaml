@@ -1,8 +1,12 @@
 schema_version: 1
 status: unverified
 go_toolchain: null
+envoy_version: null
+envoy_build_commit: null
 envoy_image_digest: null
+envoy_api_module: null
 envoy_api_commit: null
+grpc_go_module: null
 coraza_module_version: null
 crs_commit: null
 crs_tree_sha256: null
