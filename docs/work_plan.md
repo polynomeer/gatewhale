@@ -14,6 +14,8 @@
 
 ## 2 자동 실행 절차
 
+자동 실행은 저장소 루트에서 `claude --permission-mode auto`로 시작한 뒤 `/next-task loop`를 입력합니다. auto 모드는 프로젝트 .claude/settings.json으로 켤 수 없으므로 실행 옵션이나 사용자 설정에서 지정합니다. 프로젝트 설정은 허용 명령과 푸시 확인 및 비밀 파일 읽기 금지와 gofmt 훅을 제공합니다. 한 작업만 실행하려면 인자 없이 `/next-task`를 입력합니다.
+
 Claude Code에서 `/next-task`를 실행하면 아래 절차를 수행합니다. 절차의 원문은 .claude/skills/next-task/SKILL.md입니다.
 
 1. 이 문서에서 의존이 충족된 첫 번째 미완료 작업을 고릅니다. 차단 기록이 있으면 먼저 보고하고 멈춥니다.
