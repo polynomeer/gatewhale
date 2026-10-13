@@ -71,7 +71,7 @@ func vars(t *testing.T, tx types.Transaction) plugintypes.TransactionVariables {
 	return st.Variables()
 }
 
-func inboundScore(t *testing.T, tx types.Transaction) int {
+func testInboundScore(t *testing.T, tx types.Transaction) int {
 	t.Helper()
 	v := vars(t, tx).TX().Get("blocking_inbound_anomaly_score")
 	if len(v) != 1 {
@@ -121,7 +121,7 @@ func TestBodylessAttackBlocksInPhase2(t *testing.T) {
 	if it == nil || it.RuleID != 949110 || it.Action != "deny" || it.Status != 403 {
 		t.Fatalf("phase 2 interruption = %+v, want rule 949110 deny 403", it)
 	}
-	if s := inboundScore(t, tx); s < 5 {
+	if s := testInboundScore(t, tx); s < 5 {
 		t.Fatalf("inbound anomaly score = %d, want >= 5", s)
 	}
 }
@@ -136,7 +136,7 @@ func TestCleanRequestPasses(t *testing.T) {
 	if it, err := tx.ProcessRequestBody(); it != nil || err != nil {
 		t.Fatalf("phase 2 = %+v, %v", it, err)
 	}
-	if s := inboundScore(t, tx); s != 0 {
+	if s := testInboundScore(t, tx); s != 0 {
 		t.Fatalf("inbound anomaly score = %d, want 0", s)
 	}
 }
@@ -255,7 +255,7 @@ func TestDetectionOnlyScoresWithoutInterrupting(t *testing.T) {
 	if it != nil || err != nil || tx.IsInterrupted() {
 		t.Fatalf("DetectionOnly interrupted: %+v %v", it, err)
 	}
-	if s := inboundScore(t, tx); s < 5 {
+	if s := testInboundScore(t, tx); s < 5 {
 		t.Fatalf("inbound anomaly score = %d, want >= 5", s)
 	}
 }

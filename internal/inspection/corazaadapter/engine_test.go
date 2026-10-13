@@ -2,8 +2,11 @@ package corazaadapter
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/corazawaf/coraza/v3/types"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
 )
@@ -325,5 +328,85 @@ func TestParanoiaLevelReachesCRS(t *testing.T) {
 	}
 	if has(pl1, 942430) || !has(pl2, 942430) {
 		t.Fatalf("rule 942430 at PL1=%v PL2=%v, want only at PL2", has(pl1, 942430), has(pl2, 942430))
+	}
+}
+
+// The same attack under both policy modes: identical findings, and only the
+// forwarding decision differs (docs/05 section 3; the unit precondition for
+// T31). Input rejections stay rejections in both modes.
+func TestModesShareFindingsAndDifferOnlyInForwarding(t *testing.T) {
+	e := newEngine(t, 1<<20)
+	run := func(mode inspection.Mode, req *inspection.Request, body []byte) inspection.Verdict {
+		tx := inspection.NewTransaction(e, settings(mode), nil)
+		step, err := tx.Headers(bg, *req, body == nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !step.Final {
+			tx.Body(bg, body, true)
+		}
+		v := tx.Close()
+		if err := v.Validate(); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		return v
+	}
+
+	attack := httpReq("POST", "/api", "content-type", "application/json", "content-length", "20")
+	body := []byte(`{"q":"1' OR '1'='1"}`)
+	blocked := run(inspection.ModeBlock, attack, body)
+	detected := run(inspection.ModeDetectOnly, attack, body)
+	if blocked.Decision != inspection.DecisionBlock || blocked.HTTPStatus != 403 || !blocked.WouldBlock {
+		t.Fatalf("block mode = %+v", blocked)
+	}
+	if !detected.Forwarded() || !detected.WouldBlock || detected.Reason != inspection.ReasonSignatureMatch {
+		t.Fatalf("detect-only = %+v", detected)
+	}
+	if blocked.Inspection != inspection.CoverageComplete || detected.Inspection != inspection.CoverageComplete {
+		t.Fatalf("coverage block=%s detect=%s, want complete for both", blocked.Inspection, detected.Inspection)
+	}
+	if fmt.Sprint(blocked.Matches) != fmt.Sprint(detected.Matches) || len(blocked.Matches) == 0 {
+		t.Fatalf("matches differ:\n block  %+v\n detect %+v", blocked.Matches, detected.Matches)
+	}
+
+	clean := run(inspection.ModeDetectOnly, httpReq("GET", "/search?q=whale"), nil)
+	if !clean.Forwarded() || clean.WouldBlock || clean.Reason != inspection.ReasonPassed {
+		t.Fatalf("clean detect-only = %+v", clean)
+	}
+	malformed := run(inspection.ModeDetectOnly, httpReq("POST", "/api", "content-type", "application/json"), []byte(`{"q":`))
+	if malformed.Forwarded() || malformed.Reason != inspection.ReasonInvalidInput {
+		t.Fatalf("malformed JSON in detect-only = %+v", malformed)
+	}
+}
+
+// A signature needs the blocking evaluation interruption and a score at the
+// threshold together; any disagreement fails closed.
+func TestScoreAndInterruptionMustAgree(t *testing.T) {
+	e := newEngine(t, 1<<20)
+	phase2 := func(path string) *request {
+		r := e.NewRequest().(*request)
+		t.Cleanup(func() { r.Close() })
+		req := httpReq("GET", path)
+		if _, err := r.InspectHeaders(bg, req); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.tx.ProcessRequestBody(); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	clean := phase2("/search?q=whale")
+	if _, err := clean.verdictFromScore(&types.Interruption{RuleID: 949110, Action: "deny", Status: 403}, nil, nil); err == nil {
+		t.Error("interruption without a score at the threshold was accepted")
+	}
+	if _, err := clean.verdictFromScore(&types.Interruption{RuleID: 920100, Action: "deny", Status: 403}, nil, nil); err == nil {
+		t.Error("interruption by a non-evaluation rule was accepted")
+	}
+	attack := phase2("/search?q=" + sqli)
+	if _, err := attack.verdictFromScore(nil, nil, nil); err == nil {
+		t.Error("score at the threshold without an interruption was accepted")
+	}
+	if res, err := attack.verdictFromScore(attack.tx.Interruption(), nil, nil); err != nil || res.Outcome != inspection.OutcomeSignature {
+		t.Errorf("agreeing score and interruption = %+v, %v", res, err)
 	}
 }

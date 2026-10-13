@@ -32,7 +32,8 @@ type Config struct {
 // Engine is an immutable Coraza WAF with the embedded CRS. It is safe for
 // concurrent use; each request gets its own transaction.
 type Engine struct {
-	waf coraza.WAF
+	waf       coraza.WAF
+	threshold int
 }
 
 // GateWhale-generated rule IDs use 10000-19999, outside the CRS ranges.
@@ -86,7 +87,7 @@ SecAction "id:900110,phase:1,pass,t:none,nolog,setvar:tx.inbound_anomaly_score_t
 	if err != nil {
 		return nil, fmt.Errorf("corazaadapter: compile WAF: %w", err)
 	}
-	return &Engine{waf: waf}, nil
+	return &Engine{waf: waf, threshold: cfg.InboundThreshold}, nil
 }
 
 // NewRequest starts a per-request inspector. The Coraza transaction is
@@ -157,10 +158,12 @@ func (r *request) InspectHeaders(_ context.Context, req *inspection.Request) (in
 	if limited(vars) {
 		return reject(inspection.ReasonInvalidInput, matches(tx)), nil
 	}
-	if it != nil {
-		return r.interrupted(it), nil
+	if it == nil {
+		// CRS adds score in phase 1 but evaluates blocking in phase 2, so a
+		// score at the threshold without an interruption is expected here.
+		return inspection.PhaseResult{Outcome: inspection.OutcomePass}, nil
 	}
-	return inspection.PhaseResult{Outcome: inspection.OutcomePass}, nil
+	return r.verdictFromScore(it, vars, nil)
 }
 
 // InspectBody runs phase 2 on the complete body. It never reports a pass
@@ -170,6 +173,13 @@ func (r *request) InspectBody(_ context.Context, _ *inspection.Request, body []b
 	tx := r.tx
 	if tx == nil || r.closed {
 		return inspection.PhaseResult{}, errNoTransaction
+	}
+	if tx.IsInterrupted() {
+		// Coraza skips every rule after an interruption, so the body would
+		// not be inspected. Phase-1 blocking is off with the CRS settings in
+		// use; if it ever fires, refuse instead of reporting a complete
+		// inspection (INV02).
+		return inspection.PhaseResult{}, errors.New("corazaadapter: body phase after a header interruption")
 	}
 	if len(body) > 0 {
 		if r.processor == "" {
@@ -183,7 +193,7 @@ func (r *request) InspectBody(_ context.Context, _ *inspection.Request, body []b
 			if it.Status == http.StatusRequestEntityTooLarge {
 				return inspection.PhaseResult{Outcome: inspection.OutcomeReject, Reason: inspection.ReasonBodyTooLarge}, nil
 			}
-			return r.interrupted(it), nil
+			return r.verdictFromScore(it, nil, nil)
 		}
 		if n != len(body) {
 			return inspection.PhaseResult{}, fmt.Errorf("corazaadapter: engine accepted %d of %d body bytes", n, len(body))
@@ -211,10 +221,7 @@ func (r *request) InspectBody(_ context.Context, _ *inspection.Request, body []b
 			return reject(inspection.ReasonInvalidInput, matches(tx)), nil
 		}
 	}
-	if it != nil {
-		return r.interrupted(it), nil
-	}
-	return inspection.PhaseResult{Outcome: inspection.OutcomePass, Matches: matches(tx)}, nil
+	return r.verdictFromScore(it, vars, matches(tx))
 }
 
 // Close finalizes the Coraza transaction once: ProcessLogging, then Close.
@@ -232,10 +239,55 @@ func (r *request) Close() error {
 	return err
 }
 
-// interrupted maps a Coraza interruption to a signature finding. With CRS in
-// anomaly scoring mode the disruptive rule is the blocking evaluation.
-func (r *request) interrupted(_ *types.Interruption) inspection.PhaseResult {
-	return inspection.PhaseResult{Outcome: inspection.OutcomeSignature, Matches: matches(r.tx)}
+// CRS blocking evaluation rules: 949110 checks the inbound anomaly score in
+// phase 2, 949111 is the optional phase-1 early blocking variant.
+var blockingEvaluationRules = map[int]bool{949110: true, 949111: true}
+
+// verdictFromScore classifies the end of a phase from the CRS inbound anomaly
+// score, not from how many rules matched (docs/05 section 3). At the end of
+// phase 2 the score and the interruption must agree: a signature
+// requires both the blocking evaluation interruption and a score at the
+// threshold; any disagreement between the two, or an interruption from
+// another rule, is an engine error, never a pass. Coraza runs in On mode for
+// both policy modes so parsing and limits are identical; the domain decides
+// whether a signature blocks or only sets would_block (ADR002).
+func (r *request) verdictFromScore(it *types.Interruption, vars plugintypes.TransactionVariables, passMatches []inspection.RuleMatch) (inspection.PhaseResult, error) {
+	if vars == nil {
+		v, err := variables(r.tx)
+		if err != nil {
+			return inspection.PhaseResult{}, err
+		}
+		vars = v
+	}
+	score, err := inboundScore(vars)
+	if err != nil {
+		return inspection.PhaseResult{}, err
+	}
+	reached := score >= r.engine.threshold
+	switch {
+	case it == nil && !reached:
+		return inspection.PhaseResult{Outcome: inspection.OutcomePass, Matches: passMatches}, nil
+	case it != nil && reached && blockingEvaluationRules[it.RuleID]:
+		return inspection.PhaseResult{Outcome: inspection.OutcomeSignature, Matches: matches(r.tx)}, nil
+	case it != nil && !blockingEvaluationRules[it.RuleID]:
+		return inspection.PhaseResult{}, fmt.Errorf("corazaadapter: unsupported interruption by rule %d", it.RuleID)
+	default:
+		return inspection.PhaseResult{}, fmt.Errorf("corazaadapter: interruption=%v but inbound score %d vs threshold %d", it != nil, score, r.engine.threshold)
+	}
+}
+
+// inboundScore reads TX:blocking_inbound_anomaly_score. CRS initializes it
+// to 0 in phase 1, so an absent or malformed value is an engine error.
+func inboundScore(vars plugintypes.TransactionVariables) (int, error) {
+	v := vars.TX().Get("blocking_inbound_anomaly_score")
+	if len(v) != 1 {
+		return 0, fmt.Errorf("corazaadapter: blocking_inbound_anomaly_score has %d values", len(v))
+	}
+	n, err := strconv.Atoi(v[0])
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("corazaadapter: blocking_inbound_anomaly_score %q", v[0])
+	}
+	return n, nil
 }
 
 func reject(reason inspection.ReasonCode, ms []inspection.RuleMatch) inspection.PhaseResult {
