@@ -43,9 +43,10 @@ Claude Code에서 `/next-task`를 실행하면 아래 절차를 수행합니다.
 
 목표는 선택한 Envoy 구성과 Go ext_proc 서비스로 INV01을 구현할 수 있음을 실제 통합 환경에서 증명하는 것입니다. 통과 기준은 T01 T03 T04 T13 T14이며 OQ01부터 OQ03을 해소합니다. 관리 UI와 정책 DB는 포함하지 않습니다.
 
-- [ ] S0-01 Go 모듈과 저장소 골격 및 Makefile을 만듭니다.
+- [x] S0-01 Go 모듈과 저장소 골격 및 Makefile을 만듭니다.
   - 범위: go.mod, 13번 문서 1절의 디렉터리, `make fmt vet test check`, 검사 패키지의 관리와 DB import 금지 검사입니다.
   - 완료: `make check`가 통과합니다.
+  - 증거: `make check` 통과, 검사 패키지에 storage import를 넣은 음성 시험에서 check-imports가 exit 1로 거부했습니다. 스키마 검사는 JSON 형식 검사까지이며 JSON Schema 검증은 S3-01에서 추가합니다.
 - [ ] S0-02 Envoy 이미지와 ext_proc 프로토콜 모듈 버전을 고정합니다.
   - 범위: deploy/versions.lock.yaml, ADR001 갱신, 선택 버전의 ExternalProcessor 필드 존재 확인입니다.
   - 완료: 이미지 digest와 모듈 버전이 null 없이 기록되고 status는 시험 전까지 unverified입니다. OQ01 일부입니다.
