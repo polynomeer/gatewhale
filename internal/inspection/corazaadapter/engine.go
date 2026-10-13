@@ -375,9 +375,13 @@ func category(tags []string) (string, bool) {
 }
 
 // safeKey is the field-name shape kept verbatim in events. Keys are chosen
-// by the client, so anything else (spaces, markup, very long or binary
-// names that could carry payloads or secrets) is withheld.
-var safeKey = regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,64}$`)
+// by the client, so anything else (spaces, markup, long names) is withheld.
+// Names with more than maxKeyDigits digits are withheld too: API keys,
+// tokens, and user identifiers used as object keys are digit-heavy, while
+// field names rarely are (INV08).
+var safeKey = regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,32}$`)
+
+const maxKeyDigits = 4
 
 // withheldKey replaces a client-chosen key that is not safe to record.
 const withheldKey = "*"
@@ -386,8 +390,18 @@ func targetName(variable, key string) string {
 	if key == "" {
 		return variable
 	}
-	if !safeKey.MatchString(key) {
+	if !safeKey.MatchString(key) || countDigits(key) > maxKeyDigits {
 		key = withheldKey
 	}
 	return variable + ":" + key
+}
+
+func countDigits(s string) int {
+	n := 0
+	for _, c := range s {
+		if c >= '0' && c <= '9' {
+			n++
+		}
+	}
+	return n
 }

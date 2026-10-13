@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,8 +11,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"syscall"
+	"time"
 
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"google.golang.org/grpc"
@@ -21,6 +24,7 @@ import (
 	"github.com/polynomeer/gatewhale/internal/inspection/extproc"
 	"github.com/polynomeer/gatewhale/internal/inspection/s0marker"
 	"github.com/polynomeer/gatewhale/internal/policy"
+	"github.com/polynomeer/gatewhale/internal/telemetry"
 )
 
 // maxRecvMsgSize is the gRPC receive cap from docs/04 section 6. It must stay
@@ -41,6 +45,7 @@ func run(args []string) error {
 	inspectorName := fs.String("inspector", "", "inspector implementation (required): coraza-crs, or s0-marker for development tests")
 	logLevel := fs.String("log-level", "info", "debug, info, warn, or error")
 	proxyGeneration := fs.Uint64("proxy-generation", 0, "proxy configuration generation this engine serves (required)")
+	nodeID := fs.String("node-id", "", "UUID of this data node, recorded in security events (required)")
 	policyDir := fs.String("policy-dir", "", "directory of policy JSON files loaded at start (required)")
 	allowCrash := fs.Bool("s0-allow-crash", false, "development only: let s0-marker crash markers terminate the process (T14)")
 	if err := fs.Parse(args); err != nil {
@@ -60,6 +65,9 @@ func run(args []string) error {
 	if *proxyGeneration == 0 {
 		return errors.New("-proxy-generation is required")
 	}
+	if !uuidPattern.MatchString(*nodeID) {
+		return errors.New("-node-id must be a lowercase UUID")
+	}
 	// Without a valid local policy the engine does not start, so the proxy
 	// never sees a ready engine without one (docs/03 section 5, T20).
 	snap, err := loadPolicies(*policyDir, factory)
@@ -76,8 +84,31 @@ func run(args []string) error {
 		return err
 	}
 	srv := grpc.NewServer(grpc.MaxRecvMsgSize(maxRecvMsgSize))
-	extprocv3.RegisterExternalProcessorServer(srv, extproc.NewServer(policies, extproc.Config{
+	// Security events go to stdout as JSON lines, separate from the
+	// diagnostic log on stderr. The queue never blocks inspection.
+	events := telemetry.NewQueue(telemetry.DefaultQueueEvents, telemetry.DefaultQueueBytes)
+	drainCtx, stopDrain := context.WithCancel(context.Background())
+	drained := make(chan struct{})
+	go func() {
+		events.Drain(drainCtx, os.Stdout)
+		close(drained)
+	}()
+	defer func() {
+		stopDrain()
+		// Bound the final flush so a blocked stdout cannot hold the process.
+		select {
+		case <-drained:
+		case <-time.After(drainTimeout):
+			log.Error("security event flush timed out", slog.Int("events_left", events.Len()))
+		}
+		logDrops(log, events.Dropped())
+	}()
+	// Until metrics exist (S5-01), losses are reported on the diagnostic log.
+	go reportDrops(drainCtx, log, events)
+
+	extprocv3.RegisterExternalProcessorServer(srv, extproc.NewServer(policies, events, extproc.Config{
 		ProxyGeneration: *proxyGeneration,
+		NodeID:          *nodeID,
 	}, log))
 
 	stop := make(chan os.Signal, 1)
@@ -91,6 +122,47 @@ func run(args []string) error {
 		slog.String("profile", *profile), slog.String("inspector", *inspectorName))
 	return srv.Serve(l)
 }
+
+// drainTimeout bounds the final security event flush at shutdown.
+const drainTimeout = 5 * time.Second
+
+// dropReportInterval is how often changed event loss counters are logged.
+const dropReportInterval = time.Minute
+
+func reportDrops(ctx context.Context, log *slog.Logger, q *telemetry.Queue) {
+	t := time.NewTicker(dropReportInterval)
+	defer t.Stop()
+	var last uint64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			d := q.Dropped()
+			var total uint64
+			for _, n := range d {
+				total += n
+			}
+			if total != last {
+				logDrops(log, d)
+				last = total
+			}
+		}
+	}
+}
+
+func logDrops(log *slog.Logger, d map[string]uint64) {
+	if len(d) == 0 {
+		return
+	}
+	attrs := make([]any, 0, len(d))
+	for reason, n := range d {
+		attrs = append(attrs, slog.Uint64(reason, n))
+	}
+	log.Warn("security events dropped", slog.Group("dropped", attrs...))
+}
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // loadPolicies reads every *.json file in dir, in name order, into one
 // snapshot. Any invalid file fails the whole load.

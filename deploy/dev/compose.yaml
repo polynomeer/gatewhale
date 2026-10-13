@@ -22,7 +22,7 @@ services:
     image: gatewhale/engine:dev
     # T14 crash markers exit the process; restart so later tests can run.
     restart: on-failure
-    command: ["-listen", "0.0.0.0:9000", "-profile", "development", "-inspector", "s0-marker", "-s0-allow-crash", "-proxy-generation", "1", "-policy-dir", "/etc/gatewhale/policies", "-log-level", "debug"]
+    command: ["-listen", "0.0.0.0:9000", "-profile", "development", "-inspector", "s0-marker", "-s0-allow-crash", "-proxy-generation", "1", "-node-id", "00000000-0000-4000-8000-0000000000d1", "-policy-dir", "/etc/gatewhale/policies", "-log-level", "debug"]
     volumes:
       - ./policies:/etc/gatewhale/policies:ro
     networks: [inspect]

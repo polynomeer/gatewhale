@@ -24,6 +24,7 @@ import (
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/policy"
+	"github.com/polynomeer/gatewhale/internal/telemetry"
 )
 
 // RequestIDHeader is the header GateWhale sets on local replies so clients
@@ -35,6 +36,7 @@ type Server struct {
 	extprocv3.UnimplementedExternalProcessorServer
 
 	policies *policy.Store
+	events   *telemetry.Queue
 	cfg      Config
 	log      *slog.Logger
 	// OnClose, when set, observes every finalized transaction. Tests use it
@@ -48,12 +50,14 @@ type Config struct {
 	// serves. Streams from routes of any other generation, or without a route
 	// identity, are refused (INV03). Zero refuses every stream.
 	ProxyGeneration uint64
+	// NodeID identifies this data node in security events.
+	NodeID string
 }
 
 // NewServer returns a server that judges each request with the policy the
 // store holds when the request starts.
-func NewServer(policies *policy.Store, cfg Config, log *slog.Logger) *Server {
-	return &Server{policies: policies, cfg: cfg, log: log}
+func NewServer(policies *policy.Store, events *telemetry.Queue, cfg Config, log *slog.Logger) *Server {
+	return &Server{policies: policies, events: events, cfg: cfg, log: log}
 }
 
 // Process handles one request stream. The stream is served by this
@@ -125,6 +129,11 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 			slog.Int64("body_bytes_seen", v.BodyBytesSeen),
 			slog.Duration("duration", time.Since(started)),
 		)
+		s.emit(telemetry.EventInput{
+			RequestID: requestID, NodeID: s.cfg.NodeID,
+			SiteID: route.SiteID, RouteID: route.RouteID, PolicyHash: policyHash,
+			Verdict: v, Started: started, Finished: time.Now(),
+		})
 		if s.OnClose != nil {
 			s.OnClose(requestID, v)
 		}
@@ -355,4 +364,18 @@ func isUUIDShaped(v []byte) bool {
 		}
 	}
 	return true
+}
+
+// emit builds the request's single security event and queues it without
+// blocking. It runs from the finalize path after the inspector has been
+// released, so a failure here never skips cleanup.
+func (s *Server) emit(in telemetry.EventInput) {
+	ev, err := telemetry.NewEvent(in)
+	if err != nil {
+		s.events.Count(telemetry.DropBuild)
+		s.log.LogAttrs(context.Background(), slog.LevelError, "security event not built",
+			slog.String("request_id", in.RequestID), slog.String("error", err.Error()))
+		return
+	}
+	s.events.Enqueue(ev)
 }

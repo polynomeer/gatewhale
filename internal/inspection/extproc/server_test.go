@@ -5,6 +5,7 @@
 package extproc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -28,9 +29,13 @@ import (
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/s0marker"
 	"github.com/polynomeer/gatewhale/internal/policy"
+	"github.com/polynomeer/gatewhale/internal/telemetry"
 )
 
+const testNodeID = "00000000-0000-4000-8000-0000000000aa"
+
 type closedLog struct {
+	events   *telemetry.Queue
 	mu       sync.Mutex
 	verdicts map[string][]inspection.Verdict
 	ch       chan string
@@ -99,7 +104,9 @@ func startServerWith(t *testing.T, st *policy.Store) (extprocv3.ExternalProcesso
 	log := slog.New(slog.NewJSONHandler(lockedWriter{&logMu, logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	cl := &closedLog{verdicts: map[string][]inspection.Verdict{}, ch: make(chan string, 16)}
-	srv := NewServer(st, Config{ProxyGeneration: 1}, log)
+	events := telemetry.NewQueue(0, 0)
+	srv := NewServer(st, events, Config{ProxyGeneration: 1, NodeID: testNodeID}, log)
+	cl.events = events
 	srv.OnClose = cl.record
 
 	lis := bufconn.Listen(1 << 20)
@@ -582,5 +589,48 @@ func TestDetectOnlyPolicyAndLeaseRelease(t *testing.T) {
 			t.Fatalf("lease not released: %d active refs", active)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Every finalized request queues exactly one security event, including
+// requests refused before a policy applied, and the event carries no request
+// content (INV08).
+func TestOneSecurityEventPerRequest(t *testing.T) {
+	c, cl, _ := startServer(t)
+
+	s := open(t, c)
+	exchange(t, s, headersMsg("/api?token=abc123", false, "authorization", "Bearer s3cr3t"))
+	exchange(t, s, bodyMsg(`{"password":"hunter2"}`, true))
+	s.CloseSend()
+	cl.waitClosed(t)
+
+	s = openWithMetadata(t, c) // no route identity
+	exchange(t, s, headersMsg("/api", true))
+	s.CloseSend()
+	cl.waitClosed(t)
+
+	if n := cl.events.Len(); n != 2 {
+		t.Fatalf("queued %d events for 2 requests", n)
+	}
+	var out bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cl.events.Drain(ctx, &out)
+	text := out.String()
+	for _, leak := range []string{"abc123", "s3cr3t", "hunter2", "/api", "password"} {
+		if strings.Contains(text, leak) {
+			t.Fatalf("event output contains %q:\n%s", leak, text)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	var first, second map[string]any
+	json.Unmarshal([]byte(lines[0]), &first)
+	json.Unmarshal([]byte(lines[1]), &second)
+	// Priority order: the refused request's event drains first.
+	if first["reason_code"] != "policy_unavailable" || first["site_id"] != nil {
+		t.Fatalf("refused event = %s", lines[0])
+	}
+	if second["decision"] != "allow" || second["node_id"] != testNodeID || second["policy_version_id"] == nil {
+		t.Fatalf("allowed event = %s", lines[1])
 	}
 }

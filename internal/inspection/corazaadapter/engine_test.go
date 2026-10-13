@@ -410,3 +410,29 @@ func TestScoreAndInterruptionMustAgree(t *testing.T) {
 		t.Errorf("agreeing score and interruption = %+v, %v", res, err)
 	}
 }
+
+// Client-chosen keys that look like tokens or identifiers never reach match
+// targets, with real CRS findings (INV08).
+func TestTokenLikeKeysWithheld(t *testing.T) {
+	e := newEngine(t, 1<<20)
+	keys := []string{
+		"tk_fake_51Habcdefghijklmnopqrstuvwxyz0123", // long
+		"user_12345678", // digit-heavy
+		"a1b2c3d4e5",    // digit-heavy
+	}
+	for _, key := range keys {
+		body := []byte(`{"` + key + `":"1' OR '1'='1"}`)
+		res, err := inspect(t, e, httpReq("POST", "/api", "content-type", "application/json", "content-length", "40"), body)
+		if err != nil || res.Outcome != inspection.OutcomeSignature {
+			t.Fatalf("%s: result = %+v, %v", key, res, err)
+		}
+		for _, m := range res.Matches {
+			if strings.Contains(m.TargetName, key) {
+				t.Fatalf("token-like key %q kept in %+v", key, m)
+			}
+		}
+	}
+	if got := targetName("ARGS", "json.order.item_2"); got != "ARGS:json.order.item_2" {
+		t.Fatalf("ordinary field name withheld: %s", got)
+	}
+}
