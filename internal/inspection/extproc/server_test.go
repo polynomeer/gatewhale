@@ -1,0 +1,400 @@
+// These tests exercise the engine side of the ext_proc contract over an
+// in-memory gRPC connection. They are preconditions for T01, T03, T04, T13 and
+// T14 but do not prove origin non-delivery; only the Envoy integration tests
+// (work plan S0-06, S0-07) can.
+package extproc
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	extprocfilterv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_proc/v3"
+	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+
+	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/internal/inspection/s0marker"
+)
+
+type closedLog struct {
+	mu       sync.Mutex
+	verdicts map[string][]inspection.Verdict
+	ch       chan string
+}
+
+func (c *closedLog) record(id string, v inspection.Verdict) {
+	c.mu.Lock()
+	c.verdicts[id] = append(c.verdicts[id], v)
+	c.mu.Unlock()
+	c.ch <- id
+}
+
+// waitClosed returns the verdicts of the next finalized transaction.
+func (c *closedLog) waitClosed(t *testing.T) []inspection.Verdict {
+	t.Helper()
+	select {
+	case id := <-c.ch:
+		time.Sleep(20 * time.Millisecond) // catch an erroneous second finalize
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return append([]inspection.Verdict(nil), c.verdicts[id]...)
+	case <-time.After(3 * time.Second):
+		t.Fatal("transaction was not finalized")
+		return nil
+	}
+}
+
+func startServer(t *testing.T) (extprocv3.ExternalProcessorClient, *closedLog, *strings.Builder) {
+	t.Helper()
+	logs := &strings.Builder{}
+	var logMu sync.Mutex
+	log := slog.New(slog.NewJSONHandler(lockedWriter{&logMu, logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	cl := &closedLog{verdicts: map[string][]inspection.Verdict{}, ch: make(chan string, 16)}
+	srv := NewServer(s0marker.Inspector{}, inspection.Limits{MaxBodyBytes: 1 << 20}, log)
+	srv.OnClose = cl.record
+
+	lis := bufconn.Listen(1 << 20)
+	gs := grpc.NewServer()
+	extprocv3.RegisterExternalProcessorServer(gs, srv)
+	go gs.Serve(lis)
+	t.Cleanup(gs.Stop)
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return extprocv3.NewExternalProcessorClient(conn), cl, logs
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+func headersMsg(path string, eos bool, extra ...string) *extprocv3.ProcessingRequest {
+	hv := []*corev3.HeaderValue{
+		{Key: ":method", RawValue: []byte("POST")},
+		{Key: ":path", RawValue: []byte(path)},
+		{Key: ":authority", RawValue: []byte("app.example.test")},
+	}
+	for i := 0; i+1 < len(extra); i += 2 {
+		hv = append(hv, &corev3.HeaderValue{Key: extra[i], RawValue: []byte(extra[i+1])})
+	}
+	return &extprocv3.ProcessingRequest{Request: &extprocv3.ProcessingRequest_RequestHeaders{
+		RequestHeaders: &extprocv3.HttpHeaders{Headers: &corev3.HeaderMap{Headers: hv}, EndOfStream: eos},
+	}}
+}
+
+func bodyMsg(body string, eos bool) *extprocv3.ProcessingRequest {
+	return &extprocv3.ProcessingRequest{Request: &extprocv3.ProcessingRequest_RequestBody{
+		RequestBody: &extprocv3.HttpBody{Body: []byte(body), EndOfStream: eos},
+	}}
+}
+
+func trailersMsg() *extprocv3.ProcessingRequest {
+	return &extprocv3.ProcessingRequest{Request: &extprocv3.ProcessingRequest_RequestTrailers{
+		RequestTrailers: &extprocv3.HttpTrailers{Trailers: &corev3.HeaderMap{}},
+	}}
+}
+
+func open(t *testing.T, c extprocv3.ExternalProcessorClient) extprocv3.ExternalProcessor_ProcessClient {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	s, err := c.Process(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func exchange(t *testing.T, s extprocv3.ExternalProcessor_ProcessClient, msg *extprocv3.ProcessingRequest) *extprocv3.ProcessingResponse {
+	t.Helper()
+	if err := s.Send(msg); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func assertImmediate(t *testing.T, resp *extprocv3.ProcessingResponse, code int) {
+	t.Helper()
+	ir := resp.GetImmediateResponse()
+	if ir == nil {
+		t.Fatalf("response = %v, want immediate response %d", resp, code)
+	}
+	if int(ir.GetStatus().GetCode()) != code {
+		t.Fatalf("immediate status = %d, want %d", ir.GetStatus().GetCode(), code)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(ir.GetBody(), &body); err != nil {
+		t.Fatalf("reply body: %v", err)
+	}
+	if len(body["request_id"]) != 32 || len(body) != 2 {
+		t.Fatalf("reply body = %v, want only a generic error and the internal request_id", body)
+	}
+}
+
+func TestHeadersOnlyRequestAllowedOnHeaderAnswer(t *testing.T) {
+	c, cl, _ := startServer(t)
+	s := open(t, c)
+	resp := exchange(t, s, headersMsg("/api/orders", true))
+	if resp.GetRequestHeaders() == nil {
+		t.Fatalf("response = %v, want headers CONTINUE", resp)
+	}
+	s.CloseSend()
+	v := cl.waitClosed(t)
+	if len(v) != 1 || !v[0].Forwarded() {
+		t.Fatalf("verdicts = %+v, want one complete allow", v)
+	}
+}
+
+func TestBodyAllowed(t *testing.T) {
+	c, cl, _ := startServer(t)
+	s := open(t, c)
+	if resp := exchange(t, s, headersMsg("/api", false)); resp.GetRequestHeaders() == nil {
+		t.Fatalf("headers response = %v", resp)
+	}
+	if resp := exchange(t, s, bodyMsg(`{"a":1}`, true)); resp.GetRequestBody() == nil {
+		t.Fatalf("body response = %v, want body CONTINUE", resp)
+	}
+	s.CloseSend()
+	if v := cl.waitClosed(t); len(v) != 1 || !v[0].Forwarded() || v[0].BodyBytesSeen != 7 {
+		t.Fatalf("verdicts = %+v", v)
+	}
+}
+
+func TestHeaderMarkerRepliesImmediate403(t *testing.T) {
+	c, cl, _ := startServer(t)
+	s := open(t, c)
+	assertImmediate(t, exchange(t, s, headersMsg("/api?q="+string(s0marker.HeaderBlockMarker), false)), 403)
+	s.CloseSend()
+	if v := cl.waitClosed(t); len(v) != 1 || v[0].Decision != inspection.DecisionBlock || v[0].Inspection != inspection.CoverageIncomplete {
+		t.Fatalf("verdicts = %+v", v)
+	}
+}
+
+func TestBodyTailMarkerRepliesImmediate403(t *testing.T) {
+	c, cl, _ := startServer(t)
+	s := open(t, c)
+	exchange(t, s, headersMsg("/api", false))
+	body := strings.Repeat("a", 512<<10) + string(s0marker.BodyBlockMarker)
+	assertImmediate(t, exchange(t, s, bodyMsg(body, true)), 403)
+	s.CloseSend()
+	if v := cl.waitClosed(t); len(v) != 1 || v[0].Decision != inspection.DecisionBlock || v[0].Inspection != inspection.CoverageComplete {
+		t.Fatalf("verdicts = %+v", v)
+	}
+}
+
+func TestTrailersReplyImmediate400(t *testing.T) {
+	t.Run("trailers without body", func(t *testing.T) {
+		c, cl, _ := startServer(t)
+		s := open(t, c)
+		exchange(t, s, headersMsg("/api", false))
+		assertImmediate(t, exchange(t, s, trailersMsg()), 400)
+		s.CloseSend()
+		if v := cl.waitClosed(t); v[0].Forwarded() {
+			t.Fatalf("verdict = %+v", v[0])
+		}
+	})
+	t.Run("body followed by trailers", func(t *testing.T) {
+		c, cl, _ := startServer(t)
+		s := open(t, c)
+		exchange(t, s, headersMsg("/api", false))
+		assertImmediate(t, exchange(t, s, bodyMsg("abc", false)), 400)
+		s.CloseSend()
+		if v := cl.waitClosed(t); v[0].Forwarded() {
+			t.Fatalf("verdict = %+v", v[0])
+		}
+	})
+}
+
+func TestInspectorErrorsReplyImmediate503(t *testing.T) {
+	t.Run("header phase", func(t *testing.T) {
+		c, _, _ := startServer(t)
+		s := open(t, c)
+		assertImmediate(t, exchange(t, s, headersMsg("/api", true, "x-probe", string(s0marker.HeaderErrorMarker))), 503)
+	})
+	t.Run("body phase", func(t *testing.T) {
+		c, cl, _ := startServer(t)
+		s := open(t, c)
+		exchange(t, s, headersMsg("/api", false))
+		assertImmediate(t, exchange(t, s, bodyMsg(string(s0marker.BodyErrorMarker), true)), 503)
+		s.CloseSend()
+		if v := cl.waitClosed(t); v[0].Decision != inspection.DecisionError || v[0].Reason != inspection.ReasonEngineError {
+			t.Fatalf("verdict = %+v", v[0])
+		}
+	})
+}
+
+func TestProtocolErrorsEndStream(t *testing.T) {
+	cases := map[string][]*extprocv3.ProcessingRequest{
+		"body before headers": {bodyMsg("x", true)},
+		"duplicate headers":   {headersMsg("/a", false), headersMsg("/a", false)},
+		"response headers": {{Request: &extprocv3.ProcessingRequest_ResponseHeaders{
+			ResponseHeaders: &extprocv3.HttpHeaders{},
+		}}},
+	}
+	for name, msgs := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, cl, _ := startServer(t)
+			s := open(t, c)
+			for i, m := range msgs {
+				if err := s.Send(m); err != nil {
+					t.Fatal(err)
+				}
+				resp, err := s.Recv()
+				if i < len(msgs)-1 {
+					if err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if status.Code(err) != codes.InvalidArgument {
+					t.Fatalf("resp=%v err=%v, want InvalidArgument stream error", resp, err)
+				}
+			}
+			v := cl.waitClosed(t)
+			if len(v) != 1 || v[0].Forwarded() || v[0].Reason != inspection.ReasonProtocolError {
+				t.Fatalf("verdicts = %+v", v)
+			}
+		})
+	}
+}
+
+func TestEOFWithoutVerdictIsNotAllow(t *testing.T) {
+	c, cl, _ := startServer(t)
+	s := open(t, c)
+	exchange(t, s, headersMsg("/api", false))
+	s.CloseSend()
+	v := cl.waitClosed(t)
+	if len(v) != 1 || v[0].Forwarded() || v[0].Decision == inspection.DecisionAllow {
+		t.Fatalf("verdicts = %+v", v)
+	}
+}
+
+func TestClientCancelFinalizesOnce(t *testing.T) {
+	c, cl, _ := startServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s, err := c.Process(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange(t, s, headersMsg("/api", false))
+	cancel()
+	v := cl.waitClosed(t)
+	if len(v) != 1 || v[0].Decision != inspection.DecisionCancelled {
+		t.Fatalf("verdicts = %+v", v)
+	}
+}
+
+func TestLogsCarryNoHeaderOrBodyContent(t *testing.T) {
+	c, cl, logs := startServer(t)
+	const secret = "Bearer s3cr3t-token-value"
+	s := open(t, c)
+	exchange(t, s, headersMsg("/api?token=abc123", false, "authorization", secret))
+	exchange(t, s, bodyMsg(`{"password":"hunter2"}`, true))
+	s.CloseSend()
+	cl.waitClosed(t)
+	out := logs.String()
+	for _, leak := range []string{"s3cr3t", "abc123", "hunter2", "/api"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("log output contains %q:\n%s", leak, out)
+		}
+	}
+	if !strings.Contains(out, `"stage":"request_body"`) {
+		t.Fatalf("expected stage logs, got:\n%s", out)
+	}
+}
+
+func withProtocolConfig(m *extprocv3.ProcessingRequest, mode extprocfilterv3.ProcessingMode_BodySendMode) *extprocv3.ProcessingRequest {
+	m.ProtocolConfig = &extprocv3.ProtocolConfiguration{RequestBodyMode: mode}
+	return m
+}
+
+func TestProxyBodyModeMustBeBuffered(t *testing.T) {
+	for _, mode := range []extprocfilterv3.ProcessingMode_BodySendMode{
+		extprocfilterv3.ProcessingMode_NONE,
+		extprocfilterv3.ProcessingMode_STREAMED,
+		extprocfilterv3.ProcessingMode_BUFFERED_PARTIAL,
+		extprocfilterv3.ProcessingMode_FULL_DUPLEX_STREAMED,
+	} {
+		t.Run(mode.String(), func(t *testing.T) {
+			c, cl, _ := startServer(t)
+			s := open(t, c)
+			assertImmediate(t, exchange(t, s, withProtocolConfig(headersMsg("/api", false), mode)), 503)
+			s.CloseSend()
+			if v := cl.waitClosed(t); len(v) != 1 || v[0].Decision != inspection.DecisionError {
+				t.Fatalf("verdicts = %+v", v)
+			}
+		})
+	}
+
+	c, cl, _ := startServer(t)
+	s := open(t, c)
+	if resp := exchange(t, s, withProtocolConfig(headersMsg("/api", true), extprocfilterv3.ProcessingMode_BUFFERED)); resp.GetRequestHeaders() == nil {
+		t.Fatalf("BUFFERED response = %v, want headers CONTINUE", resp)
+	}
+	s.CloseSend()
+	if v := cl.waitClosed(t); !v[0].Forwarded() {
+		t.Fatalf("verdict = %+v", v[0])
+	}
+}
+
+func TestObservabilityModeRefused(t *testing.T) {
+	c, cl, _ := startServer(t)
+	s := open(t, c)
+	m := headersMsg("/api", true)
+	m.ObservabilityMode = true
+	if err := s.Send(m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Recv(); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("err = %v, want InvalidArgument", err)
+	}
+	if v := cl.waitClosed(t); v[0].Forwarded() || v[0].Reason != inspection.ReasonProtocolError {
+		t.Fatalf("verdict = %+v", v[0])
+	}
+}
+
+func TestBodyOverEngineLimitReplies413(t *testing.T) {
+	c, cl, _ := startServer(t)
+	s := open(t, c)
+	exchange(t, s, headersMsg("/api", false))
+	assertImmediate(t, exchange(t, s, bodyMsg(strings.Repeat("a", 1<<20+1), true)), 413)
+	s.CloseSend()
+	if v := cl.waitClosed(t); v[0].Reason != inspection.ReasonBodyTooLarge || v[0].Forwarded() {
+		t.Fatalf("verdict = %+v", v[0])
+	}
+}
+
+func TestDeclaredTrailerHeaderReplies400(t *testing.T) {
+	c, _, _ := startServer(t)
+	s := open(t, c)
+	assertImmediate(t, exchange(t, s, headersMsg("/api", false, "trailer", "x-sig")), 400)
+}

@@ -1,0 +1,225 @@
+// Package extproc adapts Envoy's external processing gRPC protocol to the
+// inspection domain. It answers each proxy message exactly once, never
+// forwards before the final verdict, and keeps Envoy protobuf types out of
+// the domain package.
+package extproc
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"time"
+
+	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	extprocfilterv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_proc/v3"
+	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/polynomeer/gatewhale/internal/inspection"
+)
+
+// RequestIDHeader is the header GateWhale sets on local replies so clients
+// can quote the internal request ID. Client-supplied IDs are never adopted.
+const RequestIDHeader = "x-gatewhale-request-id"
+
+// Server implements the ext_proc ExternalProcessor service.
+type Server struct {
+	extprocv3.UnimplementedExternalProcessorServer
+
+	insp   inspection.Inspector
+	limits inspection.Limits
+	log    *slog.Logger
+	// OnClose, when set, observes every finalized transaction. Tests use it
+	// to check that finalize runs exactly once.
+	OnClose func(requestID string, v inspection.Verdict)
+}
+
+// NewServer returns a server that inspects with insp under limits.
+func NewServer(insp inspection.Inspector, limits inspection.Limits, log *slog.Logger) *Server {
+	return &Server{insp: insp, limits: limits, log: log}
+}
+
+// Process handles one request stream. The stream is served by this
+// goroutine only, so the transaction is never mutated concurrently.
+func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error {
+	ctx := stream.Context()
+	requestID := newRequestID()
+	started := time.Now()
+
+	tx := inspection.NewTransaction(s.insp, s.limits, func(v inspection.Verdict) {
+		s.log.LogAttrs(context.Background(), slog.LevelInfo, "request finalized",
+			slog.String("request_id", requestID),
+			slog.String("decision", string(v.Decision)),
+			slog.String("inspection", string(v.Inspection)),
+			slog.String("reason_code", string(v.Reason)),
+			slog.Int("http_status", v.HTTPStatus),
+			slog.Int64("body_bytes_seen", v.BodyBytesSeen),
+			slog.Duration("duration", time.Since(started)),
+		)
+		if s.OnClose != nil {
+			s.OnClose(requestID, v)
+		}
+	})
+	defer tx.Close()
+
+	for {
+		msg, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			// The proxy closed the stream. Without a final verdict this is
+			// never an allow.
+			tx.Fail(inspection.ReasonProtocolError)
+			return nil
+		}
+		if err != nil {
+			if ctx.Err() != nil || status.Code(err) == codes.Canceled {
+				tx.Cancel()
+				return nil
+			}
+			tx.Fail(inspection.ReasonProtocolError)
+			return err
+		}
+
+		resp, stage, err := s.handle(ctx, tx, requestID, msg)
+		if err != nil {
+			s.log.LogAttrs(ctx, slog.LevelWarn, "ext_proc protocol error",
+				slog.String("request_id", requestID),
+				slog.String("stage", stage),
+				slog.String("state", tx.State().String()),
+			)
+			return status.Error(codes.InvalidArgument, "ext_proc protocol violation")
+		}
+		s.log.LogAttrs(ctx, slog.LevelDebug, "ext_proc message",
+			slog.String("request_id", requestID),
+			slog.String("stage", stage),
+			slog.String("state", tx.State().String()),
+		)
+		if err := stream.Send(resp); err != nil {
+			tx.Cancel()
+			return nil
+		}
+	}
+}
+
+func (s *Server) handle(ctx context.Context, tx *inspection.Transaction, requestID string, msg *extprocv3.ProcessingRequest) (*extprocv3.ProcessingResponse, string, error) {
+	if tx.State() == inspection.StateNew {
+		if resp, err := s.checkProxyMode(ctx, tx, requestID, msg); resp != nil || err != nil {
+			return resp, "proxy_mode", err
+		}
+	}
+	switch r := msg.GetRequest().(type) {
+	case *extprocv3.ProcessingRequest_RequestHeaders:
+		h := r.RequestHeaders
+		step, err := tx.Headers(ctx, inspection.Request{Headers: convertHeaders(h.GetHeaders())}, h.GetEndOfStream())
+		if err != nil {
+			return nil, "request_headers", err
+		}
+		if step.Respond {
+			return immediate(step.Verdict, requestID), "request_headers", nil
+		}
+		return &extprocv3.ProcessingResponse{Response: &extprocv3.ProcessingResponse_RequestHeaders{
+			RequestHeaders: &extprocv3.HeadersResponse{Response: &extprocv3.CommonResponse{}},
+		}}, "request_headers", nil
+
+	case *extprocv3.ProcessingRequest_RequestBody:
+		b := r.RequestBody
+		step, err := tx.Body(ctx, b.GetBody(), b.GetEndOfStream())
+		if err != nil {
+			return nil, "request_body", err
+		}
+		if step.Respond {
+			return immediate(step.Verdict, requestID), "request_body", nil
+		}
+		return &extprocv3.ProcessingResponse{Response: &extprocv3.ProcessingResponse_RequestBody{
+			RequestBody: &extprocv3.BodyResponse{Response: &extprocv3.CommonResponse{}},
+		}}, "request_body", nil
+
+	case *extprocv3.ProcessingRequest_RequestTrailers:
+		step, err := tx.Trailers()
+		if err != nil {
+			return nil, "request_trailers", err
+		}
+		return immediate(step.Verdict, requestID), "request_trailers", nil
+
+	default:
+		// Response phases are configured as SKIP/NONE; anything else is
+		// unknown. Neither may reach a forwarding decision.
+		tx.Fail(inspection.ReasonProtocolError)
+		return nil, "unexpected", inspection.ErrProtocol
+	}
+}
+
+// immediate builds the local reply for a non-forwarded verdict. The body is
+// a generic message with the internal request ID only; rule details, scores,
+// and versions are never returned (docs/09 section 6).
+func immediate(v inspection.Verdict, requestID string) *extprocv3.ProcessingResponse {
+	msg := "request rejected"
+	switch v.Decision {
+	case inspection.DecisionBlock:
+		msg = "request blocked"
+	case inspection.DecisionError:
+		msg = "request could not be inspected"
+	}
+	body, _ := json.Marshal(map[string]string{"error": msg, "request_id": requestID})
+	return &extprocv3.ProcessingResponse{Response: &extprocv3.ProcessingResponse_ImmediateResponse{
+		ImmediateResponse: &extprocv3.ImmediateResponse{
+			Status: &typev3.HttpStatus{Code: typev3.StatusCode(v.HTTPStatus)},
+			Headers: &extprocv3.HeaderMutation{SetHeaders: []*corev3.HeaderValueOption{
+				{Header: &corev3.HeaderValue{Key: "content-type", RawValue: []byte("application/json")}},
+				{Header: &corev3.HeaderValue{Key: RequestIDHeader, RawValue: []byte(requestID)}},
+			}},
+			Body:    body,
+			Details: "gatewhale_" + string(v.Reason),
+		},
+	}}
+}
+
+func convertHeaders(m *corev3.HeaderMap) []inspection.Header {
+	out := make([]inspection.Header, 0, len(m.GetHeaders()))
+	for _, h := range m.GetHeaders() {
+		v := h.GetRawValue()
+		if v == nil {
+			v = []byte(h.GetValue())
+		}
+		out = append(out, inspection.Header{Name: h.GetKey(), Value: v})
+	}
+	return out
+}
+
+func newRequestID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic("gatewhale: crypto/rand failed: " + err.Error())
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// checkProxyMode refuses streams from a proxy whose ext_proc filter is not
+// configured to hold the request until the final verdict. Envoy reports its
+// body mode in protocol_config on the first message; anything but BUFFERED
+// could forward body bytes, and observability mode never waits for answers,
+// so neither may be served (INV01). Whether the pinned Envoy always sends
+// protocol_config is confirmed by the S0 integration tests before the check
+// becomes mandatory.
+func (s *Server) checkProxyMode(ctx context.Context, tx *inspection.Transaction, requestID string, msg *extprocv3.ProcessingRequest) (*extprocv3.ProcessingResponse, error) {
+	if msg.GetObservabilityMode() {
+		tx.Fail(inspection.ReasonProtocolError)
+		s.log.LogAttrs(ctx, slog.LevelError, "proxy ext_proc filter runs in observability mode; refusing stream",
+			slog.String("request_id", requestID))
+		return nil, inspection.ErrProtocol
+	}
+	pc := msg.GetProtocolConfig()
+	if pc == nil || pc.GetRequestBodyMode() == extprocfilterv3.ProcessingMode_BUFFERED {
+		return nil, nil
+	}
+	tx.Fail(inspection.ReasonEngineError)
+	s.log.LogAttrs(ctx, slog.LevelError, "proxy ext_proc request_body_mode is not BUFFERED; refusing request",
+		slog.String("request_id", requestID),
+		slog.String("request_body_mode", pc.GetRequestBodyMode().String()))
+	return immediate(tx.Verdict(), requestID), nil
+}

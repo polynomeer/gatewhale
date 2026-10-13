@@ -55,14 +55,15 @@ Claude Code에서 `/next-task`를 실행하면 아래 절차를 수행합니다.
   - 범위: tests/origin에서 request_id별 헤더 수신 시각, 본문 바이트, 본문 해시, 핸들러 실행 횟수를 따로 기록하고 조회 API를 제공합니다.
   - 완료: 헤더 수신과 핸들러 실행을 분리 기록하는 단위 시험이 통과합니다.
   - 증거: tests/origin 단위 시험 6개가 race 검사와 함께 통과했습니다. 헤더만 도착하고 본문이 끊긴 요청은 headers_received 1, handler_completed 0으로 기록되고 파싱 전 원시 바이트와 연결 수도 따로 집계됩니다. `make check` 통과입니다.
-- [ ] S0-04 최소 ext_proc 검사 서비스를 만듭니다.
+- [x] S0-04 최소 ext_proc 검사 서비스를 만듭니다.
   - 범위: cmd/gatewhale-engine, 요청 상태 기계 NEW부터 CLOSED, 메시지당 응답 한 번, 중복과 미지 메시지의 프로토콜 오류, 트레일러 거부, S0 전용 고정 차단 표식입니다.
   - 완료: 인메모리 gRPC 단위 시험이 통과합니다. 차단 표식은 운영 프로필에서 비활성입니다.
+  - 증거: inspection 상태 기계와 extproc 어댑터 단위 시험이 race 검사와 함께 통과했습니다. 프로토콜 위반, EOF, 취소, 엔진 오류는 모두 비전달 판정이고 finalize는 한 번만 실행됩니다. Trailer 선언 헤더, 1 MiB 엔진 본문 상한, BUFFERED 외 프록시 모드와 관찰 모드 거부를 포함합니다. invariant-reviewer 지적 4건을 반영했습니다. bufconn 시험이며 T01 T03 T04 T13 T14 원본 미도달은 미실행입니다.
 - [ ] S0-05 개발용 Docker Compose와 전체 Envoy 설정을 만듭니다.
   - 범위: deploy/dev의 Envoy, 엔진, 원본 구성, 외부 미노출 내부 네트워크, 라우트 메타데이터 site_id route_id proxy_generation, 버퍼와 타이머 상한입니다.
   - 완료: 고정 이미지에서 Envoy 설정 validate가 통과합니다.
 - [ ] S0-06 통합 시험 하네스와 T01 T03 T04를 작성합니다.
-  - 범위: `integration` 빌드 태그, Compose 기동과 정리, 원본 기록 대조입니다.
+  - 범위: `integration` 빌드 태그, Compose 기동과 정리, 원본 기록 대조입니다. 고정 Envoy가 첫 메시지에 protocol_config를 항상 보내는지 확인하고, 보내면 엔진에서 필수로 바꿉니다.
   - 완료: 정상 요청은 원본이 한 번 수신하고 차단 요청은 원본 헤더와 본문 수신이 모두 0입니다. INV01과 OQ02입니다.
 - [ ] S0-07 T13 트레일러와 T14 엔진 장애 시험을 작성합니다.
   - 범위: 무본문 트레일러, 본문 후 트레일러, 엔진 미기동, 중간 종료입니다.
