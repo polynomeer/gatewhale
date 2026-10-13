@@ -46,6 +46,9 @@ static_resources:
                   headers_with_underscores_action: REJECT_REQUEST
                 http_protocol_options:
                   allow_chunked_length: false
+                  # Surface HTTP/1.1 request trailers to ext_proc so they are rejected
+                  # (T13). The default drops them silently and forwards the body.
+                  enable_trailers: true
                 http2_protocol_options:
                   max_concurrent_streams: 100
                 # Path handling is fixed before routing so policy selection and

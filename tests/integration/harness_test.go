@@ -290,9 +290,20 @@ type outcome struct {
 // run sends one request and gathers the origin, proxy, and engine evidence.
 func run(t *testing.T, testName, caseName string, p protocol, o sendOpts) outcome {
 	t.Helper()
+	return runWith(t, testName, caseName, string(p), func(testID string) int {
+		status, _ := send(t, p, testID, o)
+		return status
+	})
+}
+
+// runWith sends one request with do and gathers the origin, proxy, and engine
+// evidence. do returns the HTTP status, or statusReset when the proxy reset
+// the stream or closed the connection without a response.
+func runWith(t *testing.T, testName, caseName, proto string, do func(testID string) int) outcome {
+	t.Helper()
 	testID := fmt.Sprintf("%s-%s-%d", testName, strings.NewReplacer(" ", "_", "/", "", ".", "").Replace(caseName), time.Now().UnixNano())
 	before := stats(t)
-	status, _ := send(t, p, testID, o)
+	status := do(testID)
 	// Give a wrongly forwarded request time to land before reading counters.
 	time.Sleep(300 * time.Millisecond)
 	out := outcome{status: status, rec: record(t, testID), before: before, after: stats(t)}
@@ -303,7 +314,7 @@ func run(t *testing.T, testName, caseName string, p protocol, o sendOpts) outcom
 	out.engine = engineVerdict(t, out.access.RequestID)
 
 	rows = append(rows, evidence{
-		Test: testName, Case: caseName, TestID: testID, Protocol: string(p), Status: status,
+		Test: testName, Case: caseName, TestID: testID, Protocol: proto, Status: status,
 		OriginRecord:   out.rec,
 		RawBytesDelta:  out.after.RawBytesRead - before.RawBytesRead,
 		ParsedDelta:    out.after.RequestsParsed - before.RequestsParsed,
@@ -344,16 +355,30 @@ func assertDelivered(t *testing.T, o outcome, body []byte) {
 	}
 }
 
+// statusReset marks a request the proxy answered with a stream reset or a
+// closed connection instead of an HTTP status.
+const statusReset = -1
+
+// anyServerError accepts any 5xx or a reset as the expected outcome.
+const anyServerError = 0
+
 func assertNotDelivered(t *testing.T, o outcome, wantStatus int) {
 	t.Helper()
-	if o.status != wantStatus {
-		t.Fatalf("status = %d, want %d", o.status, wantStatus)
-	}
+	// Delivery is checked before the status so a failure always says whether
+	// the origin was reached.
 	if o.rec != nil {
 		t.Fatalf("origin recorded the request: %+v", o.rec)
 	}
 	if d := o.after.RawBytesRead - o.before.RawBytesRead; d != 0 {
 		t.Fatalf("origin read %d raw bytes during a blocked request", d)
+	}
+	switch {
+	case wantStatus == anyServerError:
+		if o.status != statusReset && (o.status < 500 || o.status > 599) {
+			t.Fatalf("status = %d, want 5xx or reset", o.status)
+		}
+	case o.status != wantStatus:
+		t.Fatalf("status = %d, want %d", o.status, wantStatus)
 	}
 	if d := o.after.RequestsParsed - o.before.RequestsParsed; d != 0 {
 		t.Fatalf("origin parsed %d requests during a blocked request", d)

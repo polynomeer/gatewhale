@@ -36,6 +36,7 @@ func run(args []string) error {
 	profile := fs.String("profile", "", "runtime profile: development or production (required)")
 	inspectorName := fs.String("inspector", "", "inspector implementation (required; S0 provides only s0-marker)")
 	logLevel := fs.String("log-level", "info", "debug, info, warn, or error")
+	allowCrash := fs.Bool("s0-allow-crash", false, "development only: let s0-marker crash markers terminate the process (T14)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -46,7 +47,7 @@ func run(args []string) error {
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
-	insp, err := selectInspector(*profile, *inspectorName)
+	insp, err := selectInspector(*profile, *inspectorName, *allowCrash)
 	if err != nil {
 		return err
 	}
@@ -73,11 +74,14 @@ func run(args []string) error {
 // selectInspector refuses to start without an explicit inspector, so the
 // engine can never run as an allow-everything service, and refuses
 // test-only inspectors in the production profile.
-func selectInspector(profile, name string) (inspection.Inspector, error) {
+func selectInspector(profile, name string, allowCrash bool) (inspection.Inspector, error) {
 	switch profile {
 	case "development", "production":
 	default:
 		return nil, fmt.Errorf("-profile must be development or production, got %q", profile)
+	}
+	if allowCrash && (profile != "development" || name != "s0-marker") {
+		return nil, errors.New("-s0-allow-crash is only valid with -profile development and -inspector s0-marker")
 	}
 	switch name {
 	case "":
@@ -86,7 +90,7 @@ func selectInspector(profile, name string) (inspection.Inspector, error) {
 		if profile == "production" {
 			return nil, errors.New("s0-marker is a test-only inspector and is refused in the production profile")
 		}
-		return s0marker.Inspector{}, nil
+		return s0marker.Inspector{AllowCrash: allowCrash}, nil
 	default:
 		return nil, fmt.Errorf("unknown inspector %q", name)
 	}

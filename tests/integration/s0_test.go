@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -37,7 +38,16 @@ func TestBodiesDeliveredIntact(t *testing.T) {
 				name += " chunked"
 			}
 			t.Run(name, func(t *testing.T) {
-				o := run(t, "ALLOW", "large body "+name, p, sendOpts{method: http.MethodPost, path: "/t02", body: body, chunked: chunked})
+				opts := sendOpts{method: http.MethodPost, path: "/t02", body: body, chunked: chunked}
+				o := run(t, "ALLOW", "large body "+name, p, opts)
+				// Near-limit bodies can exceed the 200 ms per-message budget on
+				// Docker Desktop (seen once in ~75 runs). That fails closed (504, no
+				// delivery) and is a tuning item for S2-05, so it gets one recorded
+				// retry rather than a silently longer timeout.
+				if o.status == http.StatusGatewayTimeout && o.rec == nil && strings.Contains(o.access.ResponseCodeDetails, "per-message_timeout") {
+					t.Logf("per-message timeout on an allowed body (fail closed, no delivery); retrying once")
+					o = run(t, "ALLOW", "large body retry "+name, p, opts)
+				}
 				assertDelivered(t, o, body)
 			})
 		}

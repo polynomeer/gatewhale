@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
 )
@@ -16,22 +17,41 @@ import (
 // Markers recognized by the inspector. Header markers match any header value
 // including the :path pseudo header; body markers match anywhere in the
 // fully buffered body, so a marker at the end proves the whole body was
-// inspected before forwarding.
+// inspected before forwarding. Crash markers terminate the engine process
+// mid-stream so T14 can observe a real engine death.
 var (
 	HeaderBlockMarker = []byte("GW-S0-BLOCK-HEADER")
 	HeaderErrorMarker = []byte("GW-S0-ERROR-HEADER")
 	BodyBlockMarker   = []byte("GW-S0-BLOCK-BODY")
 	BodyErrorMarker   = []byte("GW-S0-ERROR-BODY")
+	HeaderCrashMarker = []byte("GW-S0-CRASH-HEADER")
+	BodyCrashMarker   = []byte("GW-S0-CRASH-BODY")
 )
+
+// exit terminates the process on a crash marker; tests replace it.
+var exit = os.Exit
+
+// crashExitCode is the exit status used for injected crashes.
+const crashExitCode = 70
 
 // ErrInjected is returned when an error marker is present.
 var ErrInjected = errors.New("s0marker: injected engine error")
 
 // Inspector implements inspection.Inspector.
-type Inspector struct{}
+type Inspector struct {
+	// AllowCrash enables the crash markers. It is off unless the engine is
+	// started with -s0-allow-crash, so a development engine cannot be killed
+	// by a query string by default. An injected crash skips the transaction
+	// finalize path on purpose: it is a deliberate INV06 exception that
+	// simulates process death for T14.
+	AllowCrash bool
+}
 
-func (Inspector) InspectHeaders(_ context.Context, req *inspection.Request) (inspection.PhaseResult, error) {
+func (i Inspector) InspectHeaders(_ context.Context, req *inspection.Request) (inspection.PhaseResult, error) {
 	for _, h := range req.Headers {
+		if i.AllowCrash && bytes.Contains(h.Value, HeaderCrashMarker) {
+			exit(crashExitCode)
+		}
 		if bytes.Contains(h.Value, HeaderErrorMarker) {
 			return inspection.PhaseResult{}, ErrInjected
 		}
@@ -44,7 +64,10 @@ func (Inspector) InspectHeaders(_ context.Context, req *inspection.Request) (ins
 	return inspection.PhaseResult{}, nil
 }
 
-func (Inspector) InspectBody(_ context.Context, _ *inspection.Request, body []byte) (inspection.PhaseResult, error) {
+func (i Inspector) InspectBody(_ context.Context, _ *inspection.Request, body []byte) (inspection.PhaseResult, error) {
+	if i.AllowCrash && bytes.Contains(body, BodyCrashMarker) {
+		exit(crashExitCode)
+	}
 	if bytes.Contains(body, BodyErrorMarker) {
 		return inspection.PhaseResult{}, ErrInjected
 	}

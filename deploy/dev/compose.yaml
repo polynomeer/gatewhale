@@ -20,7 +20,9 @@ services:
       context: ../..
       dockerfile: deploy/dev/Dockerfile.engine
     image: gatewhale/engine:dev
-    command: ["-listen", "0.0.0.0:9000", "-profile", "development", "-inspector", "s0-marker", "-log-level", "debug"]
+    # T14 crash markers exit the process; restart so later tests can run.
+    restart: on-failure
+    command: ["-listen", "0.0.0.0:9000", "-profile", "development", "-inspector", "s0-marker", "-s0-allow-crash", "-log-level", "debug"]
     networks: [inspect]
 
   origin:
