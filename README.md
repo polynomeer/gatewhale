@@ -28,6 +28,7 @@ GateWhale은 Envoy와 Go 검사 서비스 및 Coraza와 OWASP CRS를 사용하�
 | docs/13_implementation_guide.md | 저장소 구조와 작업 순서 및 초기 지시입니다 |
 | docs/14_decisions_and_risks.md | 설계 결정 10개와 검증 과제입니다 |
 | docs/15_references.md | 공식 기술 자료와 적용 범위입니다 |
+| docs/work_plan.md | 커밋 단위 작업 계획과 진행 기록입니다 |
 
 ## 명세와 예제
 
