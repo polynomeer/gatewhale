@@ -75,9 +75,10 @@ Claude Code에서 `/next-task`를 실행하면 아래 절차를 수행합니다.
   - 범위: 클라이언트가 보낸 동일 이름 헤더 무시, proxy_generation 불일치 거부입니다.
   - 완료: 위조와 세대 불일치 시험이 통과하거나 대안을 ADR로 확정합니다. OQ03입니다.
   - 증거: 라우트별 ExtProcPerRoute gRPC 초기 메타데이터로 식별자를 전달하도록 ADR011에서 확정했습니다. `make test-integration` 3회 연속 통과이며 HTTP/1.1과 h2c에서 클라이언트가 같은 이름의 헤더로 다른 사이트, 라우트, 세대를 보내도 엔진은 라우트 설정 식별자와 세대 1로 판정했습니다. 세대 불일치와 식별자 없는 고정 경로는 503 policy_unavailable이며 원본 수신이 0입니다. 엔진 단위 시험과 설정 가드 시험을 포함해 `make check` 통과입니다.
-- [ ] S0-09 S0 시험 보고서를 작성하고 단계를 종료합니다.
+- [x] S0-09 S0 시험 보고서를 작성하고 단계를 종료합니다.
   - 범위: reports/s0_test_report.md, versions.lock status 갱신, 남은 위험과 다음 작업입니다.
   - 완료: 사람 검토를 위해 멈춥니다.
+  - 증거: reports/s0_test_report.md와 reports/s0/s0-evidence.json입니다. 커밋 db3f669에서 `make test-integration` 최종 실행이 결과 44개 모두 통과했고 차단 및 오류 사례 27건의 원본 원시 바이트 증가 합계가 0입니다. versions.lock status를 s0_verified로 바꿨습니다. 사람 검토를 기다립니다.
 
 S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 성공으로 표시하지 않습니다. 대안 필터 구성을 시험하고 ADR001을 갱신한 뒤 같은 시험을 다시 수행합니다.
 
