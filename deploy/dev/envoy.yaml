@@ -1,0 +1,162 @@
+# GateWhale S0 development proxy for Envoy v1.39.4 (deploy/versions.lock.yaml).
+# Development only: plain HTTP on a loopback-published port.
+#
+# Invariants this file carries (docs/04):
+# - ext_proc holds the request until the final verdict: request body BUFFERED,
+#   no failure_mode_allow, no observability or mode override.
+# - No path/host rewrite and no route cache clearing after policy selection.
+# - Routes carry trusted metadata (site_id, route_id, proxy_generation);
+#   delivery to the engine is verified in S0-08.
+# - Access logs carry no path, query, header values, or body. The only
+#   exception is the test-only X-Gatewhale-Test-Id, truncated to 64 bytes.
+
+admin:
+  # Separate from the public listener and reachable only inside the container.
+  address:
+    socket_address: { address: 127.0.0.1, port_value: 9901 }
+
+static_resources:
+  listeners:
+    - name: public_http
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 10000 }
+      # Hard per-connection buffer limit. With BUFFERED ext_proc this bounds
+      # the buffered request body (1 MiB, docs/04 section 6).
+      per_connection_buffer_limit_bytes: 1048576
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: public_http
+                # Front proxy: trust only the TCP peer address, so client-supplied
+                # X-Forwarded-For and X-Request-Id are treated as external.
+                use_remote_address: true
+                codec_type: AUTO
+                # Envoy generates the request ID; client-supplied IDs are not adopted.
+                generate_request_id: true
+                preserve_external_request_id: false
+                # Whole-request receive deadline and idle limit (docs/04 section 6).
+                request_timeout: 10s
+                stream_idle_timeout: 5s
+                request_headers_timeout: 5s
+                max_request_headers_kb: 32
+                common_http_protocol_options:
+                  max_headers_count: 100
+                  headers_with_underscores_action: REJECT_REQUEST
+                http_protocol_options:
+                  allow_chunked_length: false
+                http2_protocol_options:
+                  max_concurrent_streams: 100
+                # Path handling is fixed before routing so policy selection and
+                # the origin see the same path. Encoded slashes are rejected.
+                normalize_path: true
+                merge_slashes: false
+                path_with_escaped_slashes_action: REJECT_REQUEST
+                strip_any_host_port: true
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                      log_format:
+                        json_format:
+                          start_time: "%START_TIME%"
+                          request_id: "%REQ(X-REQUEST-ID)%"
+                          test_id: "%REQ(X-GATEWHALE-TEST-ID):64%"
+                          protocol: "%PROTOCOL%"
+                          method: "%REQ(:METHOD)%"
+                          route_name: "%ROUTE_NAME%"
+                          response_code: "%RESPONSE_CODE%"
+                          response_code_details: "%RESPONSE_CODE_DETAILS%"
+                          response_flags: "%RESPONSE_FLAGS%"
+                          upstream_host: "%UPSTREAM_HOST%"
+                          bytes_received: "%BYTES_RECEIVED%"
+                          bytes_sent: "%BYTES_SENT%"
+                          duration_ms: "%DURATION%"
+                route_config:
+                  name: gatewhale_routes
+                  virtual_hosts:
+                    - name: site_dev_app
+                      domains: ["app.gatewhale.test"]
+                      routes:
+                        - name: dev_app_root
+                          match: { prefix: "/" }
+                          metadata:
+                            filter_metadata:
+                              gatewhale:
+                                site_id: 00000000-0000-4000-8000-000000000001
+                                route_id: 00000000-0000-4000-8000-000000000101
+                                proxy_generation: 1
+                          route:
+                            cluster: origin
+                            timeout: 15s
+                    # Unregistered hosts are refused without reaching the engine
+                    # or the origin (FR01: 421 unknown_site).
+                    - name: unknown_site
+                      domains: ["*"]
+                      routes:
+                        - match: { prefix: "/" }
+                          # direct_response never forwards, so inspection is skipped
+                          # rather than recorded as an allow for unprotected traffic.
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_proc:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExtProcPerRoute
+                              disabled: true
+                          direct_response:
+                            status: 421
+                            body: { inline_string: "{\"error\":\"unknown site\"}" }
+                http_filters:
+                  - name: envoy.filters.http.ext_proc
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
+                      grpc_service:
+                        envoy_grpc:
+                          cluster_name: gatewhale_engine
+                          # Matches the engine receive cap (docs/04 section 6).
+                          max_receive_message_length: 2097152
+                      failure_mode_allow: false
+                      observability_mode: false
+                      allow_mode_override: false
+                      disable_immediate_response: false
+                      message_timeout: 0.200s
+                      processing_mode:
+                        request_header_mode: SEND
+                        request_body_mode: BUFFERED
+                        request_trailer_mode: SEND
+                        response_header_mode: SKIP
+                        response_body_mode: NONE
+                        response_trailer_mode: SKIP
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+    - name: gatewhale_engine
+      type: STRICT_DNS
+      connect_timeout: 1s
+      lb_policy: ROUND_ROBIN
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {}
+      load_assignment:
+        cluster_name: gatewhale_engine
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: engine, port_value: 9000 }
+
+    - name: origin
+      type: STRICT_DNS
+      connect_timeout: 1s
+      lb_policy: ROUND_ROBIN
+      per_connection_buffer_limit_bytes: 1048576
+      load_assignment:
+        cluster_name: origin
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: origin, port_value: 8080 }

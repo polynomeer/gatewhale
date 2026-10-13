@@ -1,0 +1,5 @@
+# Test-only recording origin. Static binary built by `make build-linux`.
+FROM scratch
+COPY bin/linux/recording-origin /recording-origin
+USER 65532:65532
+ENTRYPOINT ["/recording-origin"]

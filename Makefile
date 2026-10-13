@@ -1,7 +1,12 @@
 GO ?= go
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate dev-up dev-down dev-logs
+
+ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
+COMPOSE = docker compose -f deploy/dev/compose.yaml
+# Container binaries target the local Docker host architecture.
+LINUX_ARCH ?= $(shell $(GO) env GOARCH)
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -25,3 +30,19 @@ check-specs: ## Check that specs and examples are well-formed
 	@./scripts/check-specs.sh
 
 check: fmt-check vet check-imports check-specs test ## Run all pre-commit checks
+
+build-linux: ## Build static Linux binaries for the dev containers
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) $(GO) build -trimpath -o bin/linux/gatewhale-engine ./cmd/gatewhale-engine
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) $(GO) build -trimpath -o bin/linux/recording-origin ./tests/origin/cmd/recording-origin
+
+envoy-validate: ## Validate the dev Envoy config with the pinned image
+	docker run --rm -v "$(CURDIR)/deploy/dev/envoy.yaml:/etc/envoy/envoy.yaml:ro" $(ENVOY_IMAGE) --mode validate -c /etc/envoy/envoy.yaml
+
+dev-up: build-linux ## Start the S0 dev stack (Envoy, engine, recording origin)
+	$(COMPOSE) up -d --build --wait
+
+dev-down: ## Stop the dev stack and remove its containers and networks
+	$(COMPOSE) down --remove-orphans
+
+dev-logs: ## Show dev stack logs
+	$(COMPOSE) logs --no-color

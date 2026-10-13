@@ -1,0 +1,5 @@
+# Static binary built on the host by `make build-linux`; no base image.
+FROM scratch
+COPY bin/linux/gatewhale-engine /gatewhale-engine
+USER 65532:65532
+ENTRYPOINT ["/gatewhale-engine"]
