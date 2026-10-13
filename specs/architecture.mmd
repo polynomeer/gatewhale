@@ -1,0 +1,16 @@
+flowchart TD
+    C["클라이언트"] --> E["Envoy"]
+    subgraph D["데이터 노드"]
+      E <-->|"로컬 gRPC"| W["Go 검사 서비스"]
+      W --> R["Coraza와 CRS"]
+      A["노드 에이전트"] -->|"정책 참조 교체"| W
+    end
+    E -->|"최종 허용 이후"| O["원본 서버"]
+    subgraph M["관리 영역"]
+      U["관리 API"] --> P["PostgreSQL"]
+      P --> B["검증과 배포 작업자"]
+    end
+    B -->|"서명 번들"| A
+    A -->|"실제 적용 ACK"| U
+    E --> L["로그와 메트릭"]
+    W --> L

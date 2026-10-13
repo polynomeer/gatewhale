@@ -1,0 +1,31 @@
+# GateWhale 노드 제어 계약
+
+이 계약은 v0.1의 내부 프로토콜입니다. 모든 엔드포인트는 노드 전용 mTLS를 요구합니다. 인증서 주체와 node_id가 다르면 403이며 인증 자체에 실패하면 TLS 연결을 종료합니다. 외부 관리 API와 별도 리스너 및 네트워크 경계를 사용합니다.
+
+## 1 목표 상태 조회
+
+GET `/internal/v1/nodes/{node_id}/desired`는 200 JSON을 반환합니다. 최상위 필드는 generation인 0 이상의 정수와 commands 배열입니다. 각 command는 delivery_id, deployment_id, site_id, policy_id, version_id, phase, bundle_digest, bundle_path, proxy_generation, deadline_at을 포함합니다. 모든 ID는 UUID, digest는 소문자 SHA 256, deadline_at은 UTC RFC3339입니다. phase는 prepare 또는 activate입니다.
+
+generation은 노드별 단조 증가하며 노드는 마지막 적용값보다 낮은 목표 상태를 거부합니다. 롤백도 새로운 generation을 사용합니다. 한 응답의 명령은 최대 100개이며 응답 크기는 1 MiB를 넘기지 않습니다. 빈 commands는 작업 없음입니다. 연결 실패 시 1초부터 최대 30초까지 지수 백오프와 지터를 사용합니다. 배포 활성화 기한을 넘기면 제어 서버는 실패로 표시합니다.
+
+prepare와 activate는 서로 다른 delivery_id를 사용합니다. 제어 서버는 준비 ACK를 받은 뒤 해당 노드와 같은 버전 및 digest를 지정한 activate 명령을 보냅니다. 노드가 시작 후 받은 최신 desired의 generation과 함께 명령을 디스크에 기록하므로 프로세스 재시작 후 낮은 세대의 명령을 재적용하지 않습니다.
+
+## 2 번들 다운로드
+
+GET `/internal/v1/bundles/{digest}`는 해당 노드에 허용된 번들을 application/octet-stream으로 제공합니다. Content Length는 최대 32 MiB를 넘지 않아야 하며 노드는 스트리밍 수신 중에도 한도를 적용합니다. 압축 해제 총량은 128 MiB, 파일 수는 10000개로 제한하는 초기 설정입니다. 해시와 서명 검증을 통과하기 전 파일을 활성 디렉터리에 배치하지 않습니다.
+
+manifest.json은 schema_version, policy_version_id, content_hash, engine_version, crs_commit, proxy_generation, files, key_id를 포함합니다. files의 각 항목은 path, size_bytes, sha256입니다. manifest.sig는 manifest.json의 정확한 UTF 8 바이트에 대한 Ed25519 서명으로 제안합니다. 압축 경로에는 절대 경로와 상위 이동 및 심볼릭 링크를 허용하지 않습니다. 알고리즘 변경은 번들 스키마 버전과 ADR로 관리합니다.
+
+## 3 적용 확인
+
+POST `/internal/v1/nodes/{node_id}/acks`의 JSON은 delivery_id, deployment_id, phase, version_id, bundle_digest, proxy_generation, reason_code를 포함합니다. phase는 prepared, active, rejected입니다. 성공에서는 reason_code를 null로, 실패에서는 compile_failed, invalid_signature, incompatible_generation, deadline_exceeded, self_test_failed 중 하나로 설정합니다.
+
+응답은 204입니다. 동일 delivery_id의 정확히 같은 payload는 204이고 다른 payload는 409입니다. 알 수 없는 명령이나 노드 및 사이트 관계는 404입니다. 제어 서버는 prepared를 active로 해석하지 않고 실제 active ACK와 node_policy_state 갱신을 한 트랜잭션으로 수행합니다.
+
+ACK는 단순 타이머 종료가 아니라 실제 메모리 참조 교체 이후에 보냅니다. 노드가 활성화 직후 종료되어 ACK가 누락되면 재기동 자체 시험과 heartbeat에서 실제 상태를 보고하고 제어 서버가 확인 명령으로 조정합니다. 무조건 활성화 명령을 반복해서 성공으로 처리하지 않습니다.
+
+## 4 상태 보고
+
+POST `/internal/v1/nodes/{node_id}/heartbeat`는 ready, proxy_generation, active_versions, active_jobs, queue_depth, rss_bytes를 포함합니다. active_versions는 policy_id, version_id, bundle_digest, content_hash로 구성한 배열입니다. 초기 주기는 5초, 최대 배열 크기는 1000입니다. 응답은 204이고 last_seen_at은 제어 서버 수신 시각입니다.
+
+ready=true 보고만으로 데이터 노드의 준비 상태를 신뢰하지 않습니다. 로컬 헬스 검사와 로드밸런서 상태 및 실제 합성 요청을 함께 확인합니다. 노드 API에는 사용자 요청 원문을 전송하지 않습니다.

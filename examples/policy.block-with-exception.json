@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "site_id": "00000001-0000-4000-8000-000000000001",
+  "route_id": "00000002-0000-4000-8000-000000000001",
+  "mode": "block",
+  "failure_mode": "fail_closed",
+  "crs": {
+    "paranoia_level": 1,
+    "inbound_threshold": 5
+  },
+  "limits": {
+    "body_bytes": 1048576,
+    "json_depth": 32,
+    "json_keys": 1000,
+    "field_count": 1000,
+    "field_name_bytes": 256,
+    "field_value_bytes": 65536,
+    "multipart_parts": 32,
+    "multipart_header_bytes": 8192
+  },
+  "allowed_methods": [
+    "GET",
+    "POST"
+  ],
+  "content_types": [
+    "application/json",
+    "application/x-www-form-urlencoded",
+    "multipart/form-data"
+  ],
+  "exceptions": [
+    {
+      "id": "00000009-0000-4000-8000-000000000001",
+      "exact_path": "/api/articles",
+      "method": "POST",
+      "rule_id": 941100,
+      "target": {
+        "collection": "ARGS",
+        "name": "content"
+      },
+      "reason": "검토한 게시글 본문 HTML 오탐에 한정한 예제입니다.",
+      "owner": "example-operator",
+      "expires_at": "2026-10-17T00:00:00Z"
+    }
+  ]
+}

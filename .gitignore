@@ -1,0 +1,26 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Go build and test output
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+/tmp/
+
+# Local secrets and environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Test evidence produced by local runs (commit curated reports under reports/ instead)
+/tests/**/out/
+
+# Claude Code local-only settings
+.claude/settings.local.json

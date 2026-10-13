@@ -1,0 +1,20 @@
+# 전체 Envoy 설정이 아닌 필터 조각입니다. 선택 버전에서 validate해야 합니다.
+# 리스너, 클러스터, TLS, 라우트, 버퍼와 타이머 및 메타데이터 설정이 별도로 필요합니다.
+name: envoy.filters.http.ext_proc
+typed_config:
+  "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
+  grpc_service:
+    envoy_grpc:
+      cluster_name: gatewhale_engine
+  failure_mode_allow: false
+  observability_mode: false
+  allow_mode_override: false
+  disable_immediate_response: false
+  message_timeout: 0.200s
+  processing_mode:
+    request_header_mode: SEND
+    request_body_mode: BUFFERED
+    request_trailer_mode: SEND
+    response_header_mode: SKIP
+    response_body_mode: NONE
+    response_trailer_mode: SKIP

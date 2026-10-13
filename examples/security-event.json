@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "event_id": "00000008-0000-4000-8000-000000000001",
+  "request_id": "gw-example-request-001",
+  "occurred_at": "2026-10-03T06:00:00Z",
+  "node_id": "00000006-0000-4000-8000-000000000001",
+  "site_id": "00000001-0000-4000-8000-000000000001",
+  "route_id": "00000002-0000-4000-8000-000000000001",
+  "policy_version_id": "00000004-0000-4000-8000-000000000001",
+  "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "decision": "block",
+  "inspection": "complete",
+  "reason_code": "signature_match",
+  "mode": "block",
+  "would_block": true,
+  "body_bytes_seen": 128,
+  "inspection_ms": 2.8,
+  "matched_rules": [
+    {
+      "rule_id": 941100,
+      "category": "xss",
+      "target_name": "ARGS:content"
+    }
+  ]
+}

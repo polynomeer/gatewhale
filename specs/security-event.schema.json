@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gatewhale.example/schemas/security-event-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "node_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "site_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "route_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "policy_version_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "policy_hash": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "block",
+        "error",
+        "cancelled"
+      ]
+    },
+    "inspection": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "incomplete",
+        "not_started"
+      ]
+    },
+    "reason_code": {
+      "type": "string",
+      "enum": [
+        "passed",
+        "signature_match",
+        "body_too_large",
+        "invalid_input",
+        "unsupported_media",
+        "unknown_site",
+        "method_not_allowed",
+        "rate_limited",
+        "engine_error",
+        "timeout",
+        "overloaded",
+        "policy_unavailable",
+        "protocol_error",
+        "client_cancelled"
+      ]
+    },
+    "mode": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "detect_only",
+        "block",
+        null
+      ]
+    },
+    "would_block": {
+      "type": "boolean"
+    },
+    "body_bytes_seen": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "inspection_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "matched_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rule_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "target_name": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "rule_id",
+          "category",
+          "target_name"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 100
+    }
+  },
+  "required": [
+    "schema_version",
+    "event_id",
+    "request_id",
+    "occurred_at",
+    "node_id",
+    "site_id",
+    "route_id",
+    "policy_version_id",
+    "policy_hash",
+    "decision",
+    "inspection",
+    "reason_code",
+    "mode",
+    "would_block",
+    "body_bytes_seen",
+    "inspection_ms",
+    "matched_rules"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "decision": {
+            "const": "allow"
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "then": {
+        "properties": {
+          "inspection": {
+            "const": "complete"
+          },
+          "site_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "route_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "policy_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "policy_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "detect_only",
+              "block"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "would_block": {
+            "const": true
+          },
+          "decision": {
+            "const": "allow"
+          }
+        },
+        "required": [
+          "would_block",
+          "decision"
+        ]
+      },
+      "then": {
+        "properties": {
+          "mode": {
+            "const": "detect_only"
+          },
+          "reason_code": {
+            "const": "signature_match"
+          }
+        }
+      }
+    }
+  ]
+}

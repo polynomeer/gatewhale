@@ -1,0 +1,2243 @@
+openapi: 3.1.0
+info:
+  title: GateWhale 관리 API
+  version: 0.1.0
+  description: 구현 전 계약입니다. 의미 검증과 권한 및 상태 전이는 본문 설계를 함께 적용합니다.
+servers:
+- url: https://gatewhale.example
+  description: 설명용 도메인이며 실제 서비스 주소가 아닙니다.
+security:
+- bearerAuth: []
+paths:
+  /v1/sites:
+    get:
+      operationId: listSites
+      summary: 접근 가능한 사이트 목록입니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 4096
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SitePage'
+    post:
+      operationId: createSite
+      summary: 초기 사이트 명세를 생성합니다.
+      description: 설치 owner만 수행합니다. 원본 참조는 운영자가 승인한 목록에서 선택하고 실제 프록시 세대 배포는 별도 운영
+        절차입니다.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '201':
+          description: 리소스를 생성했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+          headers:
+            Location:
+              description: 조회할 리소스 경로입니다.
+              schema:
+                type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SiteCreate'
+  /v1/sites/{site_id}:
+    get:
+      operationId: getSite
+      summary: 사이트를 조회합니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: site_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+  /v1/sites/{site_id}/policies:
+    get:
+      operationId: listPolicies
+      summary: 사이트의 정책 목록입니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: site_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 4096
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPage'
+    post:
+      operationId: createPolicy
+      summary: 라우트 정책을 생성합니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: site_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '201':
+          description: 리소스를 생성했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+          headers:
+            Location:
+              description: 조회할 리소스 경로입니다.
+              schema:
+                type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyCreate'
+  /v1/policies/{policy_id}:
+    get:
+      operationId: getPolicy
+      summary: 정책을 조회합니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: policy_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+  /v1/policies/{policy_id}/versions:
+    get:
+      operationId: listVersions
+      summary: 버전 목록입니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: policy_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 4096
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyVersionPage'
+    post:
+      operationId: createVersion
+      summary: 불변 버전을 생성합니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: policy_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '201':
+          description: 리소스를 생성했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyVersion'
+          headers:
+            Location:
+              description: 조회할 리소스 경로입니다.
+              schema:
+                type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionCreate'
+  /v1/policy-versions/{version_id}:
+    get:
+      operationId: getVersion
+      summary: 버전과 해시를 조회합니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyVersion'
+  /v1/policy-versions/{version_id}/validations:
+    post:
+      operationId: startValidation
+      summary: 버전 검증을 시작합니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '202':
+          description: 작업을 접수했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Validation'
+          headers:
+            Location:
+              description: 조회할 리소스 경로입니다.
+              schema:
+                type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidationCreate'
+  /v1/validations/{validation_id}:
+    get:
+      operationId: getValidation
+      summary: 검증 결과를 조회합니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: validation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Validation'
+  /v1/deployments:
+    post:
+      operationId: createDeployment
+      summary: 정책을 배포합니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '202':
+          description: 작업을 접수했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deployment'
+          headers:
+            Location:
+              description: 조회할 리소스 경로입니다.
+              schema:
+                type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeploymentCreate'
+  /v1/deployments/{deployment_id}:
+    get:
+      operationId: getDeployment
+      summary: 노드별 적용 상태입니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: deployment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deployment'
+  /v1/deployments/{deployment_id}/rollback:
+    post:
+      operationId: rollbackDeployment
+      summary: 이전 정상 버전으로 새 배포를 만듭니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: deployment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '202':
+          description: 작업을 접수했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deployment'
+          headers:
+            Location:
+              description: 조회할 리소스 경로입니다.
+              schema:
+                type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RollbackCreate'
+  /v1/security-events:
+    get:
+      operationId: listSecurityEvents
+      summary: 보안 이벤트를 조회합니다.
+      description: 기간은 7일 이내이고 보존 기간 안이어야 합니다. occurred_at과 event_id 역순 커서를 사용합니다.
+      parameters:
+      - name: site_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - name: decision
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - allow
+          - block
+          - error
+          - cancelled
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 4096
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityEventPage'
+  /v1/nodes:
+    get:
+      operationId: listNodes
+      summary: 권한 범위의 노드 상태입니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: site_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 4096
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodePage'
+  /v1/audit-events:
+    get:
+      operationId: listAuditEvents
+      summary: 관리 감사 기록입니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: site_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 4096
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventPage'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 주체와 메서드 및 경로별 24시간 유지합니다. 동일 키의 다른 본문은 409입니다.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+  schemas:
+    Problem:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+        detail:
+          type: string
+        request_id:
+          type: string
+        validation_errors:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              path:
+                type: string
+              code:
+                type: string
+            required:
+            - path
+            - code
+          minItems: 0
+          maxItems: 100
+      required:
+      - type
+      - title
+      - status
+      - code
+      - detail
+      - request_id
+    PolicyContent:
+      type: object
+      additionalProperties: false
+      properties:
+        schema_version:
+          const: 1
+        site_id:
+          type: string
+          format: uuid
+        route_id:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum:
+          - detect_only
+          - block
+        failure_mode:
+          const: fail_closed
+        crs:
+          type: object
+          additionalProperties: false
+          properties:
+            paranoia_level:
+              type: integer
+              minimum: 1
+              maximum: 2
+            inbound_threshold:
+              type: integer
+              minimum: 5
+              maximum: 5
+          required:
+          - paranoia_level
+          - inbound_threshold
+        limits:
+          type: object
+          additionalProperties: false
+          properties:
+            body_bytes:
+              type: integer
+              minimum: 1
+              maximum: 1048576
+            json_depth:
+              type: integer
+              minimum: 1
+              maximum: 32
+            json_keys:
+              type: integer
+              minimum: 1
+              maximum: 1000
+            field_count:
+              type: integer
+              minimum: 1
+              maximum: 1000
+            field_name_bytes:
+              type: integer
+              minimum: 1
+              maximum: 256
+            field_value_bytes:
+              type: integer
+              minimum: 1
+              maximum: 65536
+            multipart_parts:
+              type: integer
+              minimum: 1
+              maximum: 32
+            multipart_header_bytes:
+              type: integer
+              minimum: 1
+              maximum: 8192
+          required:
+          - body_bytes
+          - json_depth
+          - json_keys
+          - field_count
+          - field_name_bytes
+          - field_value_bytes
+          - multipart_parts
+          - multipart_header_bytes
+        allowed_methods:
+          type: array
+          items:
+            type: string
+            enum:
+            - GET
+            - HEAD
+            - POST
+            - PUT
+            - PATCH
+            - DELETE
+            - OPTIONS
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+        content_types:
+          type: array
+          items:
+            type: string
+            enum:
+            - application/json
+            - application/x-www-form-urlencoded
+            - multipart/form-data
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+        exceptions:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              id:
+                type: string
+                format: uuid
+              exact_path:
+                type: string
+                pattern: ^/[^?#]*$
+                maxLength: 8192
+              method:
+                type: string
+                enum:
+                - GET
+                - HEAD
+                - POST
+                - PUT
+                - PATCH
+                - DELETE
+                - OPTIONS
+              rule_id:
+                type: integer
+                minimum: 900000
+                maximum: 999999
+              target:
+                type: object
+                additionalProperties: false
+                properties:
+                  collection:
+                    type: string
+                    enum:
+                    - ARGS
+                    - ARGS_GET
+                    - ARGS_POST
+                    - REQUEST_HEADERS
+                    - REQUEST_COOKIES
+                  name:
+                    type: string
+                    minLength: 1
+                    maxLength: 128
+                required:
+                - collection
+                - name
+              reason:
+                type: string
+                minLength: 10
+                maxLength: 1000
+              owner:
+                type: string
+                minLength: 1
+                maxLength: 128
+              expires_at:
+                type: string
+                format: date-time
+            required:
+            - id
+            - exact_path
+            - method
+            - rule_id
+            - target
+            - reason
+            - owner
+            - expires_at
+          minItems: 0
+          maxItems: 100
+      required:
+      - schema_version
+      - site_id
+      - route_id
+      - mode
+      - failure_mode
+      - crs
+      - limits
+      - allowed_methods
+      - content_types
+      - exceptions
+      description: GateWhale v0.1 정책입니다. 참조 소속과 규칙 존재 및 UTC 만료와 필드 매핑은 서버 의미 검증이 추가로
+        필요합니다.
+    SecurityEvent:
+      type: object
+      additionalProperties: false
+      properties:
+        schema_version:
+          const: 1
+        event_id:
+          type: string
+          format: uuid
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        occurred_at:
+          type: string
+          format: date-time
+        node_id:
+          type: string
+          format: uuid
+        site_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        route_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        policy_version_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        policy_hash:
+          type:
+          - string
+          - 'null'
+          pattern: ^[a-f0-9]{64}$
+        decision:
+          type: string
+          enum:
+          - allow
+          - block
+          - error
+          - cancelled
+        inspection:
+          type: string
+          enum:
+          - complete
+          - incomplete
+          - not_started
+        reason_code:
+          type: string
+          enum:
+          - passed
+          - signature_match
+          - body_too_large
+          - invalid_input
+          - unsupported_media
+          - unknown_site
+          - method_not_allowed
+          - rate_limited
+          - engine_error
+          - timeout
+          - overloaded
+          - policy_unavailable
+          - protocol_error
+          - client_cancelled
+        mode:
+          type:
+          - string
+          - 'null'
+          enum:
+          - detect_only
+          - block
+          - null
+        would_block:
+          type: boolean
+        body_bytes_seen:
+          type: integer
+          minimum: 0
+        inspection_ms:
+          type: number
+          minimum: 0
+        matched_rules:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              rule_id:
+                type: integer
+                minimum: 1
+              category:
+                type: string
+                maxLength: 64
+              target_name:
+                type: string
+                maxLength: 256
+            required:
+            - rule_id
+            - category
+            - target_name
+          minItems: 0
+          maxItems: 100
+      required:
+      - schema_version
+      - event_id
+      - request_id
+      - occurred_at
+      - node_id
+      - site_id
+      - route_id
+      - policy_version_id
+      - policy_hash
+      - decision
+      - inspection
+      - reason_code
+      - mode
+      - would_block
+      - body_bytes_seen
+      - inspection_ms
+      - matched_rules
+      allOf:
+      - if:
+          properties:
+            decision:
+              const: allow
+          required:
+          - decision
+        then:
+          properties:
+            inspection:
+              const: complete
+            site_id:
+              type: string
+              format: uuid
+            route_id:
+              type: string
+              format: uuid
+            policy_version_id:
+              type: string
+              format: uuid
+            policy_hash:
+              type: string
+              pattern: ^[a-f0-9]{64}$
+            mode:
+              type: string
+              enum:
+              - detect_only
+              - block
+      - if:
+          properties:
+            would_block:
+              const: true
+            decision:
+              const: allow
+          required:
+          - would_block
+          - decision
+        then:
+          properties:
+            mode:
+              const: detect_only
+            reason_code:
+              const: signature_match
+    RouteInput:
+      type: object
+      additionalProperties: false
+      properties:
+        path_type:
+          type: string
+          enum:
+          - exact
+          - segment_prefix
+        path_value:
+          type: string
+          pattern: ^/[^?#]*$
+          maxLength: 8192
+        origin_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+      required:
+      - path_type
+      - path_value
+      - origin_ref
+    Route:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        path_type:
+          type: string
+          enum:
+          - exact
+          - segment_prefix
+        path_value:
+          type: string
+          pattern: ^/[^?#]*$
+          maxLength: 8192
+        origin_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+      required:
+      - id
+      - site_id
+      - path_type
+      - path_value
+      - origin_ref
+    SiteCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        hostname:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9.-]*[a-z0-9]$
+          maxLength: 253
+        proxy_generation:
+          type: integer
+          minimum: 1
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteInput'
+          minItems: 1
+          maxItems: 100
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+      required:
+      - name
+      - hostname
+      - proxy_generation
+      - routes
+      - reason
+    Site:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        hostname:
+          type: string
+        proxy_generation:
+          type: integer
+          minimum: 1
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Route'
+          minItems: 1
+          maxItems: 100
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - name
+      - hostname
+      - proxy_generation
+      - routes
+      - created_at
+    PolicyCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        route_id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+      required:
+      - name
+      - route_id
+      - reason
+    Policy:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        route_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - site_id
+      - route_id
+      - name
+      - created_at
+    VersionCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        content:
+          $ref: '#/components/schemas/PolicyContent'
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+      required:
+      - content
+      - reason
+    PolicyVersion:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        policy_id:
+          type: string
+          format: uuid
+        version_no:
+          type: integer
+          minimum: 1
+        content:
+          $ref: '#/components/schemas/PolicyContent'
+        content_hash:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        created_at:
+          type: string
+          format: date-time
+        created_by:
+          type: string
+      required:
+      - id
+      - site_id
+      - policy_id
+      - version_no
+      - content
+      - content_hash
+      - created_at
+      - created_by
+    ValidationCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+      required:
+      - reason
+    Validation:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        version_id:
+          type: string
+          format: uuid
+        content_hash:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - passed
+          - failed
+        report_hash:
+          type:
+          - string
+          - 'null'
+          pattern: ^[a-f0-9]{64}$
+        checks:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+              status:
+                type: string
+                enum:
+                - pending
+                - passed
+                - failed
+                - skipped
+              code:
+                type: string
+            required:
+            - name
+            - status
+            - code
+          minItems: 0
+          maxItems: 500
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - version_id
+      - content_hash
+      - status
+      - report_hash
+      - checks
+      - created_at
+    DeploymentCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        site_id:
+          type: string
+          format: uuid
+        policy_id:
+          type: string
+          format: uuid
+        version_id:
+          type: string
+          format: uuid
+        validation_id:
+          type: string
+          format: uuid
+        target_node_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+          maxItems: 1000
+          uniqueItems: true
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+      required:
+      - site_id
+      - policy_id
+      - version_id
+      - validation_id
+      - target_node_ids
+      - reason
+    RollbackCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        target_version_id:
+          type: string
+          format: uuid
+        validation_id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+      required:
+      - target_version_id
+      - validation_id
+      - reason
+    NodeAck:
+      type: object
+      additionalProperties: false
+      properties:
+        node_id:
+          type: string
+          format: uuid
+        desired_version_id:
+          type: string
+          format: uuid
+        active_version_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        phase:
+          type: string
+          enum:
+          - pending
+          - prepared
+          - active
+          - rejected
+        reason_code:
+          type:
+          - string
+          - 'null'
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - node_id
+      - desired_version_id
+      - active_version_id
+      - phase
+      - reason_code
+      - updated_at
+    Deployment:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        policy_id:
+          type: string
+          format: uuid
+        version_id:
+          type: string
+          format: uuid
+        validation_id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+          - rollout
+          - rollback
+        rollback_of:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        state:
+          type: string
+          enum:
+          - CREATED
+          - PREPARING
+          - CANARY
+          - ROLLING_OUT
+          - SUCCEEDED
+          - FAILED
+          - CANCELLED
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeAck'
+          minItems: 1
+          maxItems: 1000
+        created_at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+      required:
+      - id
+      - site_id
+      - policy_id
+      - version_id
+      - validation_id
+      - kind
+      - rollback_of
+      - state
+      - nodes
+      - created_at
+      - reason
+    Node:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        proxy_generation:
+          type: integer
+          minimum: 1
+        last_seen_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        ready:
+          type: boolean
+        assigned_site_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 0
+          maxItems: 1000
+        active_versions:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              policy_id:
+                type: string
+                format: uuid
+              version_id:
+                type: string
+                format: uuid
+              content_hash:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+            required:
+            - policy_id
+            - version_id
+            - content_hash
+          minItems: 0
+          maxItems: 1000
+      required:
+      - id
+      - name
+      - proxy_generation
+      - last_seen_at
+      - ready
+      - assigned_site_ids
+      - active_versions
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        occurred_at:
+          type: string
+          format: date-time
+        actor:
+          type: string
+        action:
+          type: string
+        resource_id:
+          type: string
+          format: uuid
+        request_id:
+          type: string
+        reason:
+          type: string
+      required:
+      - id
+      - site_id
+      - occurred_at
+      - actor
+      - action
+      - resource_id
+      - request_id
+      - reason
+    SitePage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Site'
+          minItems: 0
+          maxItems: 200
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 4096
+      required:
+      - items
+      - next_cursor
+    PolicyPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Policy'
+          minItems: 0
+          maxItems: 200
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 4096
+      required:
+      - items
+      - next_cursor
+    PolicyVersionPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyVersion'
+          minItems: 0
+          maxItems: 200
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 4096
+      required:
+      - items
+      - next_cursor
+    SecurityEventPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityEvent'
+          minItems: 0
+          maxItems: 200
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 4096
+      required:
+      - items
+      - next_cursor
+    NodePage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Node'
+          minItems: 0
+          maxItems: 200
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 4096
+      required:
+      - items
+      - next_cursor
+    AuditEventPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+          minItems: 0
+          maxItems: 200
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 4096
+      required:
+      - items
+      - next_cursor
