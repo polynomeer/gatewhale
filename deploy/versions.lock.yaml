@@ -1,7 +1,8 @@
 # GateWhale dependency lock. Format: specs/versions.lock.example.yaml.
 # status records the highest stage whose exit tests passed against these exact
-# versions (s0_verified: Envoy, Go, and the ext_proc API; Coraza, CRS, go-ftw,
-# and PostgreSQL are still unselected). null means not selected yet.
+# versions. s0_verified covers Envoy, Go, and the ext_proc API; Coraza and CRS
+# are selected (S1-01) but not stage-verified until S1 closes. go-ftw and
+# PostgreSQL are still unselected. null means not selected yet.
 schema_version: 1
 status: s0_verified
 go_toolchain: go1.26.0
@@ -11,9 +12,9 @@ envoy_image_digest: docker.io/envoyproxy/envoy@sha256:74bd4eb5629708d3fadca1a5e6
 envoy_api_module: github.com/envoyproxy/go-control-plane/envoy@v1.39.0
 envoy_api_commit: c7c7b0d009e6006844a31715ddeef62ed5c79c0a
 grpc_go_module: google.golang.org/grpc@v1.82.0
-coraza_module_version: null
-crs_commit: null
-crs_tree_sha256: null
+coraza_module_version: github.com/corazawaf/coraza/v3@v3.8.1
+crs_commit: b9818c3718bc75b99403aed6c4b23773004c5412
+crs_tree_sha256: f30036d8e23493abde7b49488502388921cec8a2aca538e1ddeb0b8df6b8ebd5
 go_ftw_version: null
 postgres_image_digest: null
 validated_at: 2026-10-13T05:13:49Z

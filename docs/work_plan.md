@@ -86,7 +86,8 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
 
 통과 기준은 T01부터 T04와 T16 및 T31입니다.
 
-- [ ] S1-01 Coraza v3 모듈과 CRS commit을 고정하고 API 적합성 시험을 작성합니다. ADR002를 갱신합니다.
+- [x] S1-01 Coraza v3 모듈과 CRS commit을 고정하고 API 적합성 시험을 작성합니다. ADR002를 갱신합니다.
+  - 증거: Coraza v3.8.1과 CRS v4.25.2(commit b9818c37, 서명 태그 확인)를 고정하고 CRS를 third_party/coreruleset에 원본 그대로 넣었습니다. 적합성 시험 7개가 통과했고 규칙 파일 변조 시 트리 해시 시험이 실패합니다. CRS만으로는 JSON 처리기가 선택되지 않고 잘린 JSON에도 중단이 없음을 관측해 ADR002와 어댑터 과제로 기록했습니다. `make check` 통과, 의존성 갱신 후 `make test-integration` 결과 44개 통과입니다. docs/adr/002-coraza-crs.md입니다.
 - [ ] S1-02 Envoy protobuf와 분리된 판정 도메인 타입을 정의합니다. decision, inspection, reason_code, would_block입니다.
 - [ ] S1-03 Coraza 어댑터의 트랜잭션 수명과 단일 finalize 경로를 구현합니다. WriteRequestBody의 interruption과 바이트 수 및 error를 모두 확인합니다.
 - [ ] S1-04 파일에서 읽는 불변 정책 스냅샷과 참조 계수를 구현합니다. 요청 시작 시 고정하고 종료 시 정확히 한 번 해제합니다.
