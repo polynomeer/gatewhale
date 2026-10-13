@@ -1,10 +1,10 @@
 # GateWhale dependency lock. Format: specs/versions.lock.example.yaml.
 # status records the highest stage whose exit tests passed against these exact
-# versions. s0_verified covers Envoy, Go, and the ext_proc API; Coraza and CRS
-# are selected (S1-01) but not stage-verified until S1 closes. go-ftw and
+# versions. s1_verified covers Envoy, Go, the ext_proc API, Coraza, and CRS
+# (validation_report_sha256 is reports/s1_test_report.md). go-ftw and
 # PostgreSQL are still unselected. null means not selected yet.
 schema_version: 1
-status: s0_verified
+status: s1_verified
 go_toolchain: go1.26.0
 envoy_version: v1.39.4
 envoy_build_commit: 72315c132d462e5126e492ab2a71057565dbc87a
@@ -17,5 +17,5 @@ crs_commit: b9818c3718bc75b99403aed6c4b23773004c5412
 crs_tree_sha256: f30036d8e23493abde7b49488502388921cec8a2aca538e1ddeb0b8df6b8ebd5
 go_ftw_version: null
 postgres_image_digest: null
-validated_at: 2026-10-13T05:13:49Z
-validation_report_sha256: fdbdc548ec5f7f113179b6e4019f7580eab5877cb483ee037ea3b922138302c3
+validated_at: 2026-10-13T15:14:30Z
+validation_report_sha256: 5bbffe77b22198124576821b67cc2db4867ea5034d29d2207bddf9fabb6c187a

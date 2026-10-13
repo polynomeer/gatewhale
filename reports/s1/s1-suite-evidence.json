@@ -1,0 +1,676 @@
+[
+  {
+    "test": "OQ03",
+    "case": "spoofed identity headers HTTP/1.1",
+    "test_id": "OQ03-spoofed_identity_headers_HTTP11-1791904381528064000",
+    "protocol": "HTTP/1.1",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 0,
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "ad886154-b3b8-47e3-b18c-cb9860cbc79f"
+      ]
+    },
+    "origin_raw_bytes_delta": 523,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "ad886154-b3b8-47e3-b18c-cb9860cbc79f",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "ad886154-b3b8-47e3-b18c-cb9860cbc79f",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "passed",
+      "http_status": 0,
+      "body_bytes_seen": 0,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "OQ03",
+    "case": "spoofed identity headers HTTP/2.0",
+    "test_id": "OQ03-spoofed_identity_headers_HTTP20-1791904382903398000",
+    "protocol": "HTTP/2.0",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 0,
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "fb192ea1-8bd9-4c16-97f9-21dbe0a63d8d"
+      ]
+    },
+    "origin_raw_bytes_delta": 523,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "fb192ea1-8bd9-4c16-97f9-21dbe0a63d8d",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "fb192ea1-8bd9-4c16-97f9-21dbe0a63d8d",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "passed",
+      "http_status": 0,
+      "body_bytes_seen": 0,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "OQ03",
+    "case": "route from another proxy generation",
+    "test_id": "OQ03-route_from_another_proxy_generation-1791904384362018000",
+    "protocol": "HTTP/1.1",
+    "status": 503,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "648f1cff-317b-4e52-aa64-47bfa44fba87",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "648f1cff-317b-4e52-aa64-47bfa44fba87",
+      "decision": "error",
+      "inspection": "not_started",
+      "reason_code": "policy_unavailable",
+      "http_status": 503,
+      "body_bytes_seen": 0,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 2
+    },
+    "proxy_response_code_details": "gatewhale_policy_unavailable"
+  },
+  {
+    "test": "OQ03",
+    "case": "route without identity",
+    "test_id": "OQ03-route_without_identity-1791904385279394000",
+    "protocol": "HTTP/1.1",
+    "status": 503,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "29819edd-ec62-462e-a831-8fb0bc85028d",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "29819edd-ec62-462e-a831-8fb0bc85028d",
+      "decision": "error",
+      "inspection": "not_started",
+      "reason_code": "policy_unavailable",
+      "http_status": 503,
+      "body_bytes_seen": 0,
+      "protocol_config_body_mode": "",
+      "site_id": "",
+      "route_id": "",
+      "proxy_generation": 0
+    },
+    "proxy_response_code_details": "gatewhale_policy_unavailable"
+  },
+  {
+    "test": "S1T01",
+    "case": "GET h1",
+    "test_id": "S1T01-GET_h1-1791904386420784000",
+    "protocol": "HTTP/1.1",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 0,
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "812fa65a-48fc-486a-a553-7beb76cdc9f5"
+      ]
+    },
+    "origin_raw_bytes_delta": 366,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "812fa65a-48fc-486a-a553-7beb76cdc9f5",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "812fa65a-48fc-486a-a553-7beb76cdc9f5",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "passed",
+      "http_status": 0,
+      "body_bytes_seen": 0,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "S1T01",
+    "case": "GET h2",
+    "test_id": "S1T01-GET_h2-1791904388300914000",
+    "protocol": "HTTP/2.0",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 0,
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "afd27b39-e3a0-42c2-9ffa-5c16b4844988"
+      ]
+    },
+    "origin_raw_bytes_delta": 366,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "afd27b39-e3a0-42c2-9ffa-5c16b4844988",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "afd27b39-e3a0-42c2-9ffa-5c16b4844988",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "passed",
+      "http_status": 0,
+      "body_bytes_seen": 0,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "S1T01",
+    "case": "JSON h1",
+    "test_id": "S1T01-JSON_h1-1791904390325119000",
+    "protocol": "HTTP/1.1",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 24,
+      "body_sha256": "f3b251948eba3d0441ae5e5f272ba8c10a4775990626a5dd71e150aa90479cb4",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "98617e7a-cc10-458d-b0a3-d0d340d02dfa"
+      ]
+    },
+    "origin_raw_bytes_delta": 431,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "98617e7a-cc10-458d-b0a3-d0d340d02dfa",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "98617e7a-cc10-458d-b0a3-d0d340d02dfa",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "passed",
+      "http_status": 0,
+      "body_bytes_seen": 24,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "S1T01",
+    "case": "form h2",
+    "test_id": "S1T01-form_h2-1791904392940097000",
+    "protocol": "HTTP/2.0",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 16,
+      "body_sha256": "dc164ff49041605e8b26817cad800b6e829a7ccc96c5cb608c35c5beb0854edf",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "e70a9498-cab9-4cbc-8615-7c8942633385"
+      ]
+    },
+    "origin_raw_bytes_delta": 440,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "e70a9498-cab9-4cbc-8615-7c8942633385",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "e70a9498-cab9-4cbc-8615-7c8942633385",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "passed",
+      "http_status": 0,
+      "body_bytes_seen": 16,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "S1BODY",
+    "case": "HTTP/1.1 chunked=false",
+    "test_id": "S1BODY-HTTP11_chunked=false-1791904394381419000",
+    "protocol": "HTTP/1.1",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 8197,
+      "body_sha256": "c7861ccf8be8dccdc4b819c018de239b1ddab2b5e028629ac015ce1c51f07e9b",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "365eec0d-e968-40fa-b9db-3270b2263266"
+      ]
+    },
+    "origin_raw_bytes_delta": 8639,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "365eec0d-e968-40fa-b9db-3270b2263266",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "365eec0d-e968-40fa-b9db-3270b2263266",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "passed",
+      "http_status": 0,
+      "body_bytes_seen": 8197,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "S1BODY",
+    "case": "HTTP/1.1 chunked=true",
+    "test_id": "S1BODY-HTTP11_chunked=true-1791904395218108000",
+    "protocol": "HTTP/1.1",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 8197,
+      "body_sha256": "c7861ccf8be8dccdc4b819c018de239b1ddab2b5e028629ac015ce1c51f07e9b",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "c2636245-1db0-4e86-883e-12a61e3f5588"
+      ]
+    },
+    "origin_raw_bytes_delta": 8657,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "c2636245-1db0-4e86-883e-12a61e3f5588",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "c2636245-1db0-4e86-883e-12a61e3f5588",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "passed",
+      "http_status": 0,
+      "body_bytes_seen": 8197,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "S1BODY",
+    "case": "HTTP/2.0 chunked=false",
+    "test_id": "S1BODY-HTTP20_chunked=false-1791904396115658000",
+    "protocol": "HTTP/2.0",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 8197,
+      "body_sha256": "c7861ccf8be8dccdc4b819c018de239b1ddab2b5e028629ac015ce1c51f07e9b",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "9ce6698c-83b3-4d70-b40d-5f8beb1ad64f"
+      ]
+    },
+    "origin_raw_bytes_delta": 8639,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "9ce6698c-83b3-4d70-b40d-5f8beb1ad64f",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "9ce6698c-83b3-4d70-b40d-5f8beb1ad64f",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "passed",
+      "http_status": 0,
+      "body_bytes_seen": 8197,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "S1BODY",
+    "case": "HTTP/2.0 chunked=true",
+    "test_id": "S1BODY-HTTP20_chunked=true-1791904397367632000",
+    "protocol": "HTTP/2.0",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 8197,
+      "body_sha256": "c7861ccf8be8dccdc4b819c018de239b1ddab2b5e028629ac015ce1c51f07e9b",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "d3f419d9-a117-4642-9f3e-3576605f35f7"
+      ]
+    },
+    "origin_raw_bytes_delta": 8657,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "d3f419d9-a117-4642-9f3e-3576605f35f7",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "d3f419d9-a117-4642-9f3e-3576605f35f7",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "passed",
+      "http_status": 0,
+      "body_bytes_seen": 8197,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "S1BUDGET",
+    "case": "300KB form",
+    "test_id": "S1BUDGET-300KB_form-1791904398420999000",
+    "protocol": "HTTP/1.1",
+    "status": 504,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "1e4767ef-286f-403e-97a0-80827fa52697",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "1e4767ef-286f-403e-97a0-80827fa52697",
+      "decision": "error",
+      "inspection": "incomplete",
+      "reason_code": "timeout",
+      "http_status": 503,
+      "body_bytes_seen": 311589,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "ext_proc_error_per-message_timeout_exceeded"
+  },
+  {
+    "test": "S1T03",
+    "case": "query SQLi h1",
+    "test_id": "S1T03-query_SQLi_h1-1791904403600660000",
+    "protocol": "HTTP/1.1",
+    "status": 403,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "8c1567bc-e848-427e-8e79-de9914b92b35",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "8c1567bc-e848-427e-8e79-de9914b92b35",
+      "decision": "block",
+      "inspection": "complete",
+      "reason_code": "signature_match",
+      "http_status": 403,
+      "body_bytes_seen": 0,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "gatewhale_signature_match"
+  },
+  {
+    "test": "S1T03",
+    "case": "query SQLi h2",
+    "test_id": "S1T03-query_SQLi_h2-1791904406350004000",
+    "protocol": "HTTP/2.0",
+    "status": 403,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "61838a47-a6e6-4152-b785-49f8846c1c08",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "61838a47-a6e6-4152-b785-49f8846c1c08",
+      "decision": "block",
+      "inspection": "complete",
+      "reason_code": "signature_match",
+      "http_status": 403,
+      "body_bytes_seen": 0,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "gatewhale_signature_match"
+  },
+  {
+    "test": "S1T03",
+    "case": "scanner user agent with body",
+    "test_id": "S1T03-scanner_user_agent_with_body-1791904409313135000",
+    "protocol": "HTTP/1.1",
+    "status": 403,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "257cd666-5a53-4309-a3ae-951f187e60f7",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "257cd666-5a53-4309-a3ae-951f187e60f7",
+      "decision": "block",
+      "inspection": "complete",
+      "reason_code": "signature_match",
+      "http_status": 403,
+      "body_bytes_seen": 10,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "gatewhale_signature_match"
+  },
+  {
+    "test": "S1T04",
+    "case": "HTTP/1.1 chunked=false",
+    "test_id": "S1T04-HTTP11_chunked=false-1791904411546939000",
+    "protocol": "HTTP/1.1",
+    "status": 403,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "c17dc319-17e9-4868-8b49-9034b7d051cf",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "c17dc319-17e9-4868-8b49-9034b7d051cf",
+      "decision": "block",
+      "inspection": "complete",
+      "reason_code": "signature_match",
+      "http_status": 403,
+      "body_bytes_seen": 8222,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "gatewhale_signature_match"
+  },
+  {
+    "test": "S1T04",
+    "case": "HTTP/1.1 chunked=true",
+    "test_id": "S1T04-HTTP11_chunked=true-1791904412796625000",
+    "protocol": "HTTP/1.1",
+    "status": 403,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "39c9d3da-ace0-4ae0-81af-2df1230f7ad1",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "39c9d3da-ace0-4ae0-81af-2df1230f7ad1",
+      "decision": "block",
+      "inspection": "complete",
+      "reason_code": "signature_match",
+      "http_status": 403,
+      "body_bytes_seen": 8222,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "gatewhale_signature_match"
+  },
+  {
+    "test": "S1T04",
+    "case": "HTTP/2.0 chunked=false",
+    "test_id": "S1T04-HTTP20_chunked=false-1791904413986047000",
+    "protocol": "HTTP/2.0",
+    "status": 403,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "fcfb05fb-b991-4241-9003-ac07a57554ce",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "fcfb05fb-b991-4241-9003-ac07a57554ce",
+      "decision": "block",
+      "inspection": "complete",
+      "reason_code": "signature_match",
+      "http_status": 403,
+      "body_bytes_seen": 8222,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "gatewhale_signature_match"
+  },
+  {
+    "test": "S1T04",
+    "case": "HTTP/2.0 chunked=true",
+    "test_id": "S1T04-HTTP20_chunked=true-1791904414790194000",
+    "protocol": "HTTP/2.0",
+    "status": 403,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "48884d01-7bf6-4ad9-a501-3f28e6e174e0",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "48884d01-7bf6-4ad9-a501-3f28e6e174e0",
+      "decision": "block",
+      "inspection": "complete",
+      "reason_code": "signature_match",
+      "http_status": 403,
+      "body_bytes_seen": 8222,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "gatewhale_signature_match"
+  },
+  {
+    "test": "T31",
+    "case": "block route",
+    "test_id": "T31-block_route-1791904415563251000",
+    "protocol": "HTTP/1.1",
+    "status": 403,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "ebd6378f-4015-4275-bb81-f757b230f238",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "ebd6378f-4015-4275-bb81-f757b230f238",
+      "decision": "block",
+      "inspection": "complete",
+      "reason_code": "signature_match",
+      "http_status": 403,
+      "body_bytes_seen": 20,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000101",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "gatewhale_signature_match"
+  },
+  {
+    "test": "T31",
+    "case": "detect route",
+    "test_id": "T31-detect_route-1791904416381562000",
+    "protocol": "HTTP/1.1",
+    "status": 200,
+    "origin_record": {
+      "headers_received": 1,
+      "body_bytes": 20,
+      "body_sha256": "f0d5961c88e7bc55220b5fb93be1dcc9cb4a25d8793bb39ec56e3171d00eb472",
+      "body_read_errors": 0,
+      "handler_completed": 1,
+      "proxy_request_ids": [
+        "0c7b175e-5f68-42cf-a2fb-4320b36fe598"
+      ]
+    },
+    "origin_raw_bytes_delta": 437,
+    "origin_requests_parsed_delta": 1,
+    "proxy_request_id": "0c7b175e-5f68-42cf-a2fb-4320b36fe598",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "0c7b175e-5f68-42cf-a2fb-4320b36fe598",
+      "decision": "allow",
+      "inspection": "complete",
+      "reason_code": "signature_match",
+      "http_status": 0,
+      "body_bytes_seen": 20,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000102",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "via_upstream"
+  },
+  {
+    "test": "T31",
+    "case": "detect route malformed JSON",
+    "test_id": "T31-detect_route_malformed_JSON-1791904417785223000",
+    "protocol": "HTTP/1.1",
+    "status": 400,
+    "origin_record": null,
+    "origin_raw_bytes_delta": 0,
+    "origin_requests_parsed_delta": 0,
+    "proxy_request_id": "d597ae7e-02fd-413a-8e4a-0a0d488e5994",
+    "engine_verdict": {
+      "msg": "request finalized",
+      "proxy_request_id": "d597ae7e-02fd-413a-8e4a-0a0d488e5994",
+      "decision": "block",
+      "inspection": "incomplete",
+      "reason_code": "invalid_input",
+      "http_status": 400,
+      "body_bytes_seen": 5,
+      "protocol_config_body_mode": "",
+      "site_id": "00000000-0000-4000-8000-000000000001",
+      "route_id": "00000000-0000-4000-8000-000000000102",
+      "proxy_generation": 1
+    },
+    "proxy_response_code_details": "gatewhale_invalid_input"
+  }
+]
