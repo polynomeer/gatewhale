@@ -51,10 +51,15 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 	ctx := stream.Context()
 	requestID := newRequestID()
 	started := time.Now()
+	// proxyRequestID is the ID Envoy generated for the request. The front proxy
+	// does not adopt client-supplied IDs (deploy/dev/envoy.yaml), so it is safe
+	// to log for correlating engine, proxy, and origin records.
+	var proxyRequestID string
 
 	tx := inspection.NewTransaction(s.insp, s.limits, func(v inspection.Verdict) {
 		s.log.LogAttrs(context.Background(), slog.LevelInfo, "request finalized",
 			slog.String("request_id", requestID),
+			slog.String("proxy_request_id", proxyRequestID),
 			slog.String("decision", string(v.Decision)),
 			slog.String("inspection", string(v.Inspection)),
 			slog.String("reason_code", string(v.Reason)),
@@ -85,6 +90,14 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 			return err
 		}
 
+		if tx.State() == inspection.StateNew {
+			proxyRequestID = proxyRequestIDOf(msg)
+			s.log.LogAttrs(ctx, slog.LevelDebug, "ext_proc stream opened",
+				slog.String("request_id", requestID),
+				slog.String("proxy_request_id", proxyRequestID),
+				slog.String("protocol_config_body_mode", protocolConfigMode(msg)),
+			)
+		}
 		resp, stage, err := s.handle(ctx, tx, requestID, msg)
 		if err != nil {
 			s.log.LogAttrs(ctx, slog.LevelWarn, "ext_proc protocol error",
@@ -203,9 +216,8 @@ func newRequestID() string {
 // configured to hold the request until the final verdict. Envoy reports its
 // body mode in protocol_config on the first message; anything but BUFFERED
 // could forward body bytes, and observability mode never waits for answers,
-// so neither may be served (INV01). Whether the pinned Envoy always sends
-// protocol_config is confirmed by the S0 integration tests before the check
-// becomes mandatory.
+// so neither may be served (INV01). The S0 integration tests showed the pinned
+// Envoy sends protocol_config on every stream, so its absence is refused too.
 func (s *Server) checkProxyMode(ctx context.Context, tx *inspection.Transaction, requestID string, msg *extprocv3.ProcessingRequest) (*extprocv3.ProcessingResponse, error) {
 	if msg.GetObservabilityMode() {
 		tx.Fail(inspection.ReasonProtocolError)
@@ -213,13 +225,67 @@ func (s *Server) checkProxyMode(ctx context.Context, tx *inspection.Transaction,
 			slog.String("request_id", requestID))
 		return nil, inspection.ErrProtocol
 	}
+	if msg.GetRequestHeaders() == nil {
+		// Any other first message is a protocol violation handled by the
+		// state machine.
+		return nil, nil
+	}
 	pc := msg.GetProtocolConfig()
-	if pc == nil || pc.GetRequestBodyMode() == extprocfilterv3.ProcessingMode_BUFFERED {
+	if pc != nil && pc.GetRequestBodyMode() == extprocfilterv3.ProcessingMode_BUFFERED {
 		return nil, nil
 	}
 	tx.Fail(inspection.ReasonEngineError)
 	s.log.LogAttrs(ctx, slog.LevelError, "proxy ext_proc request_body_mode is not BUFFERED; refusing request",
 		slog.String("request_id", requestID),
-		slog.String("request_body_mode", pc.GetRequestBodyMode().String()))
+		slog.String("request_body_mode", protocolConfigMode(msg)))
 	return immediate(tx.Verdict(), requestID), nil
+}
+
+// proxyRequestIDLen is the length of the UUIDs Envoy generates.
+const proxyRequestIDLen = 36
+
+func proxyRequestIDOf(msg *extprocv3.ProcessingRequest) string {
+	for _, h := range msg.GetRequestHeaders().GetHeaders().GetHeaders() {
+		if h.GetKey() != "x-request-id" {
+			continue
+		}
+		v := h.GetRawValue()
+		if v == nil {
+			v = []byte(h.GetValue())
+		}
+		// Log only values shaped like an Envoy-generated UUID. Whether a
+		// client-supplied ID can reach here depends on proxy settings the
+		// engine cannot see, so anything else is never logged verbatim (INV08).
+		if !isUUIDShaped(v) {
+			return "invalid"
+		}
+		return string(v)
+	}
+	return ""
+}
+
+func protocolConfigMode(msg *extprocv3.ProcessingRequest) string {
+	if pc := msg.GetProtocolConfig(); pc != nil {
+		return pc.GetRequestBodyMode().String()
+	}
+	return "absent"
+}
+
+func isUUIDShaped(v []byte) bool {
+	if len(v) != proxyRequestIDLen {
+		return false
+	}
+	for i, c := range v {
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }

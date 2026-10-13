@@ -102,9 +102,14 @@ func headersMsg(path string, eos bool, extra ...string) *extprocv3.ProcessingReq
 	for i := 0; i+1 < len(extra); i += 2 {
 		hv = append(hv, &corev3.HeaderValue{Key: extra[i], RawValue: []byte(extra[i+1])})
 	}
-	return &extprocv3.ProcessingRequest{Request: &extprocv3.ProcessingRequest_RequestHeaders{
-		RequestHeaders: &extprocv3.HttpHeaders{Headers: &corev3.HeaderMap{Headers: hv}, EndOfStream: eos},
-	}}
+	// The pinned Envoy sends protocol_config on the first message of every
+	// stream (S0-06), so the helper does too.
+	return &extprocv3.ProcessingRequest{
+		Request: &extprocv3.ProcessingRequest_RequestHeaders{
+			RequestHeaders: &extprocv3.HttpHeaders{Headers: &corev3.HeaderMap{Headers: hv}, EndOfStream: eos},
+		},
+		ProtocolConfig: &extprocv3.ProtocolConfiguration{RequestBodyMode: extprocfilterv3.ProcessingMode_BUFFERED},
+	}
 }
 
 func bodyMsg(body string, eos bool) *extprocv3.ProcessingRequest {
@@ -397,4 +402,38 @@ func TestDeclaredTrailerHeaderReplies400(t *testing.T) {
 	c, _, _ := startServer(t)
 	s := open(t, c)
 	assertImmediate(t, exchange(t, s, headersMsg("/api", false, "trailer", "x-sig")), 400)
+}
+
+func TestMissingProtocolConfigReplies503(t *testing.T) {
+	c, cl, _ := startServer(t)
+	s := open(t, c)
+	m := headersMsg("/api", true)
+	m.ProtocolConfig = nil
+	assertImmediate(t, exchange(t, s, m), 503)
+	s.CloseSend()
+	if v := cl.waitClosed(t); v[0].Forwarded() || v[0].Decision != inspection.DecisionError {
+		t.Fatalf("verdict = %+v", v[0])
+	}
+}
+
+func TestProxyRequestIDLoggedOnlyWhenUUIDShaped(t *testing.T) {
+	c, cl, logs := startServer(t)
+	s := open(t, c)
+	exchange(t, s, headersMsg("/api", true, "x-request-id", "Bearer leaked-token-value-0123456789"))
+	s.CloseSend()
+	cl.waitClosed(t)
+
+	s = open(t, c)
+	const envoyID = "5dea6dcc-c372-4ada-95ae-2e95b83d52a8"
+	exchange(t, s, headersMsg("/api", true, "x-request-id", envoyID))
+	s.CloseSend()
+	cl.waitClosed(t)
+
+	out := logs.String()
+	if strings.Contains(out, "leaked-token") {
+		t.Fatalf("non-UUID x-request-id was logged:\n%s", out)
+	}
+	if !strings.Contains(out, `"proxy_request_id":"invalid"`) || !strings.Contains(out, envoyID) {
+		t.Fatalf("expected an invalid marker and the Envoy UUID in logs:\n%s", out)
+	}
 }
