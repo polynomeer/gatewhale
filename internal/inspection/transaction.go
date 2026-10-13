@@ -218,6 +218,11 @@ func (t *Transaction) Headers(ctx context.Context, req Request, endOfStream bool
 
 	t.insp = t.engine.NewRequest()
 	res, err := t.insp.InspectHeaders(ctx, &t.req)
+	if ctx.Err() != nil {
+		// The proxy stopped waiting (message timeout or reset) while the
+		// inspector ran; whatever it found is never an allow (INV02).
+		return t.finish(StateError, errorVerdict(ReasonTimeout, t.mode(), CoverageIncomplete, t.bodyBytes)), nil
+	}
 	if err != nil {
 		return t.finish(StateError, errorVerdict(ReasonEngineError, t.mode(), CoverageIncomplete, 0)), nil
 	}
@@ -267,6 +272,17 @@ func (t *Transaction) Cancel() {
 	t.finish(StateCancelled, cancelledVerdict(t.mode(), t.coverage(), t.bodyBytes))
 }
 
+// Undelivered records that the final answer could not be sent to the proxy.
+// The proxy then never forwarded on it, so a final allow is replaced by a
+// timeout error before Close records it. It does nothing after Close.
+func (t *Transaction) Undelivered() {
+	if t.state == StateClosed || !t.final || !t.verdict.Forwarded() {
+		return
+	}
+	t.state = StateError
+	t.verdict = errorVerdict(ReasonTimeout, t.mode(), CoverageIncomplete, t.bodyBytes)
+}
+
 // Fail records an error before a verdict, for example a stream that ended
 // without a final decision. It does nothing once the verdict is final.
 func (t *Transaction) Fail(reason ReasonCode) {
@@ -301,6 +317,9 @@ func (t *Transaction) Close() Verdict {
 func (t *Transaction) inspectBody(ctx context.Context, body []byte) Step {
 	t.state = StateInspectBody
 	res, err := t.insp.InspectBody(ctx, &t.req, body)
+	if ctx.Err() != nil {
+		return t.finish(StateError, errorVerdict(ReasonTimeout, t.mode(), CoverageIncomplete, t.bodyBytes))
+	}
 	if err != nil {
 		return t.finish(StateError, errorVerdict(ReasonEngineError, t.mode(), CoverageIncomplete, t.bodyBytes))
 	}

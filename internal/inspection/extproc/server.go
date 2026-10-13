@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -37,6 +38,8 @@ type Server struct {
 
 	policies *policy.Store
 	events   *telemetry.Queue
+	active   atomic.Int64
+	started  atomic.Int64
 	cfg      Config
 	log      *slog.Logger
 	// OnClose, when set, observes every finalized transaction. Tests use it
@@ -66,6 +69,9 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 	ctx := stream.Context()
 	requestID := newRequestID()
 	started := time.Now()
+	s.started.Add(1)
+	s.active.Add(1)
+	defer s.active.Add(-1)
 	// proxyRequestID is the ID Envoy generated for the request. The front proxy
 	// does not adopt client-supplied IDs (deploy/dev/envoy.yaml), so it is safe
 	// to log for correlating engine, proxy, and origin records.
@@ -144,8 +150,14 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 		msg, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
 			// The proxy closed the stream. Without a final verdict this is
-			// never an allow.
-			tx.Fail(inspection.ReasonProtocolError)
+			// never an allow. While waiting for the body it means the client
+			// went away (Envoy ends the stream cleanly on a downstream reset);
+			// at any other point the stream ended out of protocol.
+			if tx.State() == inspection.StateWaitBody {
+				tx.Cancel()
+			} else {
+				tx.Fail(inspection.ReasonProtocolError)
+			}
 			return nil
 		}
 		if err != nil {
@@ -180,6 +192,7 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 			slog.String("state", tx.State().String()),
 		)
 		if err := stream.Send(resp); err != nil {
+			tx.Undelivered()
 			tx.Cancel()
 			return nil
 		}
@@ -379,3 +392,11 @@ func (s *Server) emit(in telemetry.EventInput) {
 	}
 	s.events.Enqueue(ev)
 }
+
+// ActiveStreams reports the ext_proc streams currently being served. With
+// the policy store's lease counts it shows whether cancelled and reset
+// requests released their resources (T16).
+func (s *Server) ActiveStreams() int64 { return s.active.Load() }
+
+// StreamsStarted reports how many ext_proc streams this engine has accepted.
+func (s *Server) StreamsStarted() int64 { return s.started.Load() }

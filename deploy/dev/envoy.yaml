@@ -100,6 +100,19 @@ static_resources:
                         - name: s0_fixture_no_identity
                           match: { path: "/__s0/no-identity" }
                           route: { cluster: origin, timeout: 15s }
+                        # Detect-only route for T31: same site, its own route ID and
+                        # policy (deploy/dev/policies/dev-app-detect.json).
+                        - name: dev_app_detect
+                          match: { path_separated_prefix: "/detect" }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_proc:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExtProcPerRoute
+                              overrides:
+                                grpc_initial_metadata:
+                                  - { key: x-gatewhale-site-id, value: 00000000-0000-4000-8000-000000000001 }
+                                  - { key: x-gatewhale-route-id, value: 00000000-0000-4000-8000-000000000102 }
+                                  - { key: x-gatewhale-proxy-generation, value: "1" }
+                          route: { cluster: origin, timeout: 15s }
                         - name: dev_app_root
                           match: { prefix: "/" }
                           # Trusted route identity, delivered to the engine as gRPC

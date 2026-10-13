@@ -354,8 +354,15 @@ func TestEOFWithoutVerdictIsNotAllow(t *testing.T) {
 	exchange(t, s, headersMsg("/api", false))
 	s.CloseSend()
 	v := cl.waitClosed(t)
-	if len(v) != 1 || v[0].Forwarded() || v[0].Decision == inspection.DecisionAllow {
+	// EOF while waiting for the body: the client went away.
+	if len(v) != 1 || v[0].Forwarded() || v[0].Decision != inspection.DecisionCancelled {
 		t.Fatalf("verdicts = %+v", v)
+	}
+
+	s = open(t, c)
+	s.CloseSend()
+	if v := cl.waitClosed(t); v[0].Forwarded() || v[0].Reason != inspection.ReasonProtocolError {
+		t.Fatalf("EOF before any message = %+v", v[0])
 	}
 }
 

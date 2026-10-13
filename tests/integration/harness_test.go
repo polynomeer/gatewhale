@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -72,10 +73,43 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// waitReady warms the proxy-to-engine gRPC connection. Until it is warm the
-// first request can exceed the 200 ms message timeout and fail closed (504).
+// waitReady warms the proxy-to-engine gRPC connections. Envoy opens one per
+// worker on first use, and a cold one can exceed the 200 ms message timeout
+// and fail closed (504), so it requires a round of parallel requests on
+// fresh connections to all succeed.
 func waitReady(limit time.Duration) error {
 	deadline := time.Now().Add(limit)
+	if err := waitOne(deadline); err != nil {
+		return err
+	}
+	const parallel = 40
+	for time.Now().Before(deadline) {
+		ok := make(chan bool, parallel)
+		for i := 0; i < parallel; i++ {
+			go func(i int) {
+				req, _ := http.NewRequest(http.MethodGet, proxyURL+"/__warmup", nil)
+				req.Host = siteHost
+				req.Header.Set("X-Gatewhale-Test-Id", fmt.Sprintf("warmup-p%d", i))
+				resp, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 10 * time.Second}).Do(req)
+				if err == nil {
+					resp.Body.Close()
+				}
+				ok <- err == nil && resp.StatusCode == http.StatusOK
+			}(i)
+		}
+		all := true
+		for i := 0; i < parallel; i++ {
+			all = <-ok && all
+		}
+		if all {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return errors.New("warm-up rounds did not all succeed")
+}
+
+func waitOne(deadline time.Time) error {
 	var last string
 	for i := 0; time.Now().Before(deadline); i++ {
 		req, _ := http.NewRequest(http.MethodGet, proxyURL+"/__warmup", nil)
@@ -406,5 +440,38 @@ func writeEvidence() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(outDir, "s0-evidence.json"), b, 0o644)
+	return os.WriteFile(filepath.Join(outDir, envOr("GW_SUITE", "local")+"-evidence.json"), b, 0o644)
+}
+
+// engineInspector is the inspector the stack under test runs
+// (GW_INSPECTOR, set by make integration-suite).
+func engineInspector() string { return envOr("GW_INSPECTOR", "coraza-crs") }
+
+// requireInspector skips a test written for another engine inspector: the
+// S0 tests drive the marker inspector, the S1 tests real Coraza and CRS.
+func requireInspector(t *testing.T, name string) {
+	t.Helper()
+	if got := engineInspector(); got != name {
+		t.Skipf("needs the %s inspector; this stack runs %s", name, got)
+	}
+}
+
+// runOnBudget sends one request on an idle engine. A 504 from the proxy's
+// per-message timeout with nothing delivered is an availability miss of the
+// 200 ms budget, not a verdict, so it gets one recorded retry; every other
+// outcome is final. Retries are logged so the budget pressure stays visible.
+func runOnBudget(t *testing.T, testName, caseName string, p protocol, o sendOpts) outcome {
+	t.Helper()
+	if engineInspector() == "coraza-crs" {
+		waitIdle(t)
+	}
+	out := run(t, testName, caseName, p, o)
+	if out.status == http.StatusGatewayTimeout && out.rec == nil && strings.Contains(out.access.ResponseCodeDetails, "per-message_timeout") {
+		t.Logf("%s %s: per-message timeout with no delivery; retrying once", testName, caseName)
+		if engineInspector() == "coraza-crs" {
+			waitIdle(t)
+		}
+		out = run(t, testName, caseName+" retry", p, o)
+	}
+	return out
 }

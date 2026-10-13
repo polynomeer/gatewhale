@@ -15,6 +15,7 @@ var protocols = []protocol{http1, h2c}
 // T01: a normal GET and an empty-body request reach the origin exactly once,
 // and the engine finished both phases (allow + complete).
 func TestT01NormalRequestsDeliveredOnce(t *testing.T) {
+	requireInspector(t, "s0-marker")
 	for _, p := range protocols {
 		t.Run(string(p)+" GET", func(t *testing.T) {
 			o := run(t, "T01", "get "+string(p), p, sendOpts{method: http.MethodGet, path: "/t01"})
@@ -30,6 +31,7 @@ func TestT01NormalRequestsDeliveredOnce(t *testing.T) {
 // Allowed bodies reach the origin intact (precondition for T04: blocking is
 // not simply "bodies never arrive").
 func TestBodiesDeliveredIntact(t *testing.T) {
+	requireInspector(t, "s0-marker")
 	body := bytes.Repeat([]byte(`{"k":"v"},`), 90_000) // ~900 KB, under the 1 MiB limit
 	for _, p := range protocols {
 		for _, chunked := range []bool{false, true} {
@@ -56,6 +58,7 @@ func TestBodiesDeliveredIntact(t *testing.T) {
 
 // T03: a header-phase block leaves zero origin headers and body.
 func TestT03HeaderBlockNotDelivered(t *testing.T) {
+	requireInspector(t, "s0-marker")
 	for _, p := range protocols {
 		t.Run(string(p)+" query marker", func(t *testing.T) {
 			o := run(t, "T03", "query "+string(p), p, sendOpts{method: http.MethodGet, path: "/t03?q=GW-S0-BLOCK-HEADER"})
@@ -76,6 +79,7 @@ func TestT03HeaderBlockNotDelivered(t *testing.T) {
 // T04: a signature at the very end of the body is found before anything is
 // forwarded; the origin sees neither headers nor body.
 func TestT04BodyTailBlockNotDelivered(t *testing.T) {
+	requireInspector(t, "s0-marker")
 	sizes := map[string]int{"1KiB": 1 << 10, "900KiB": 900 << 10}
 	for _, p := range protocols {
 		for sizeName, size := range sizes {
@@ -101,6 +105,7 @@ func TestT04BodyTailBlockNotDelivered(t *testing.T) {
 // Envoy must report BUFFERED in protocol_config on every stream so the
 // engine can refuse a misconfigured filter (S0-06 decision input).
 func TestProtocolConfigReportedOnEveryStream(t *testing.T) {
+	requireInspector(t, "s0-marker")
 	n := 0
 	for _, l := range serviceJSONLines(t, "engine") {
 		var e engineLine
@@ -131,6 +136,7 @@ func assertEngine(t *testing.T, o outcome, decision, inspection string) {
 // A client-chosen X-Request-Id is not adopted: the proxy, engine, and origin
 // all carry the Envoy-generated ID (INV08, request correlation).
 func TestClientRequestIDNotAdopted(t *testing.T) {
+	requireInspector(t, "s0-marker")
 	const spoof = "client-chosen-request-id"
 	o := run(t, "RID", "spoofed request id", http1, sendOpts{
 		method: http.MethodGet, path: "/rid", headers: map[string]string{"X-Request-Id": spoof},

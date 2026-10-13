@@ -22,10 +22,28 @@ services:
     image: gatewhale/engine:dev
     # T14 crash markers exit the process; restart so later tests can run.
     restart: on-failure
-    command: ["-listen", "0.0.0.0:9000", "-profile", "development", "-inspector", "s0-marker", "-s0-allow-crash", "-proxy-generation", "1", "-node-id", "00000000-0000-4000-8000-0000000000d1", "-policy-dir", "/etc/gatewhale/policies", "-log-level", "debug"]
+    # GW_INSPECTOR selects the engine: coraza-crs (default) or s0-marker for
+    # the S0 marker tests. Crash markers need GW_S0_ALLOW_CRASH=true too.
+    # gRPC binds only to the internal inspect network address; the debug
+    # endpoint (counters only) is published on loopback for T16.
+    command:
+      - -listen=10.231.72.10:9000
+      - -profile=development
+      - -inspector=${GW_INSPECTOR:-coraza-crs}
+      - -s0-allow-crash=${GW_S0_ALLOW_CRASH:-false}
+      - -proxy-generation=1
+      - -node-id=00000000-0000-4000-8000-0000000000d1
+      - -policy-dir=/etc/gatewhale/policies
+      - -debug-listen=0.0.0.0:9902
+      - -log-level=debug
     volumes:
       - ./policies:/etc/gatewhale/policies:ro
-    networks: [inspect]
+    ports:
+      - "127.0.0.1:19902:9902"
+    networks:
+      inspect:
+        ipv4_address: 10.231.72.10
+      testctl: {}
 
   origin:
     build:
@@ -47,6 +65,9 @@ networks:
   edge: {}
   inspect:
     internal: true
+    ipam:
+      config:
+        - subnet: 10.231.72.0/24
   upstream:
     internal: true
     ipam:

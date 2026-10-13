@@ -10,6 +10,7 @@ import (
 // T13: request trailers are rejected before the final allow whether they
 // follow a body or not, and whether or not they were declared.
 func TestT13TrailersRejected(t *testing.T) {
+	requireInspector(t, "s0-marker")
 	http1Cases := []struct{ name, head, payload string }{
 		{"undeclared after body", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\nX-Sig: v\r\n\r\n"},
 		{"undeclared without body", "Transfer-Encoding: chunked\r\n", "0\r\nX-Sig: v\r\n\r\n"},
@@ -58,6 +59,7 @@ func TestT13TrailersRejected(t *testing.T) {
 // T14: with the engine stopped, or dying mid-request, nothing reaches the
 // origin and the client gets a server error.
 func TestT14EngineFailureFailsClosed(t *testing.T) {
+	requireInspector(t, "s0-marker")
 	t.Run("engine dies in header phase", func(t *testing.T) {
 		before := engineRestartCount(t)
 		o := run(t, "T14", "crash header", http1, sendOpts{method: http.MethodGet, path: "/t14?q=GW-S0-CRASH-HEADER"})

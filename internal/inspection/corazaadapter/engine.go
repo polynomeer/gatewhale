@@ -59,6 +59,9 @@ const maxArguments = 1000
 // 3). Response inspection and the audit log are off; the audit log would
 // write raw request data (INV08).
 func NewEngine(cfg Config) (*Engine, error) {
+	if builtWithFSAccess {
+		return nil, errors.New("corazaadapter: build with -tags no_fs_access (see Makefile GO_TAGS) so request bodies never reach disk")
+	}
 	if cfg.MaxBodyBytes <= 0 {
 		return nil, errors.New("corazaadapter: MaxBodyBytes must be positive")
 	}

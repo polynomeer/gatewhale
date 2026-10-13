@@ -569,3 +569,59 @@ func TestPolicyMethodAndMediaChecks(t *testing.T) {
 		t.Fatalf("empty allow list allowed a request: %+v", step.Verdict)
 	}
 }
+
+// cancellingInspector cancels the request context while inspecting, as the
+// proxy does when its message timeout fires.
+type cancellingInspector struct {
+	fakeInspector
+	cancel context.CancelFunc
+	atBody bool
+}
+
+func (c *cancellingInspector) InspectHeaders(ctx context.Context, r *Request) (PhaseResult, error) {
+	if !c.atBody {
+		c.cancel()
+	}
+	return PhaseResult{}, nil
+}
+
+func (c *cancellingInspector) InspectBody(ctx context.Context, r *Request, b []byte) (PhaseResult, error) {
+	c.cancel()
+	return PhaseResult{}, nil
+}
+
+func (c *cancellingInspector) NewRequest() Inspector { return c }
+
+// A pass found after the proxy stopped waiting is a timeout, never an allow
+// (INV02).
+func TestProxyGaveUpDuringInspection(t *testing.T) {
+	for _, atBody := range []bool{false, true} {
+		cctx, cancel := context.WithCancel(context.Background())
+		ci := &cancellingInspector{cancel: cancel, atBody: atBody}
+		tx := NewTransaction(ci, Settings{Mode: ModeBlock, AllowedMethods: []string{"GET"}, ContentTypes: []string{"application/json"}}, nil)
+		tx.Headers(cctx, getReq(), true)
+		v := tx.Close()
+		if v.Forwarded() || v.Reason != ReasonTimeout || v.Inspection != CoverageIncomplete {
+			t.Fatalf("atBody=%v verdict = %+v", atBody, v)
+		}
+		mustValid(t, v)
+	}
+}
+
+func TestUndeliveredAllowIsNotRecordedAsAllow(t *testing.T) {
+	tx, closed := newTx(&fakeInspector{})
+	tx.Headers(ctx, getReq(), true)
+	tx.Undelivered()
+	v := tx.Close()
+	if v.Forwarded() || v.Reason != ReasonTimeout || (*closed)[0].Forwarded() {
+		t.Fatalf("verdict = %+v", v)
+	}
+	mustValid(t, v)
+
+	blocked, _ := newTx(&fakeInspector{bodyRes: signature()})
+	blocked.Headers(ctx, getReq(), true)
+	blocked.Undelivered()
+	if v := blocked.Close(); v.Reason != ReasonSignatureMatch {
+		t.Fatalf("a block must stay a block: %+v", v)
+	}
+}

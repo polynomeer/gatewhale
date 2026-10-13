@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +51,14 @@ func TestLoadPolicies(t *testing.T) {
 	os.WriteFile(filepath.Join(bad, "a.json"), []byte(`{"mode":"block"}`), 0o600)
 	if _, err := loadPolicies(bad, factory); err == nil {
 		t.Error("invalid policy accepted")
+	}
+}
+
+func TestDebugListenRefusedInProduction(t *testing.T) {
+	err := run([]string{"-profile", "production", "-inspector", "coraza-crs", "-proxy-generation", "1",
+		"-node-id", "00000000-0000-4000-8000-0000000000d1", "-policy-dir", filepath.Join("..", "..", "deploy", "dev", "policies"),
+		"-debug-listen", "127.0.0.1:0", "-listen", "127.0.0.1:0"})
+	if err == nil || !strings.Contains(err.Error(), "debug-listen") {
+		t.Fatalf("err = %v, want debug-listen refusal", err)
 	}
 }

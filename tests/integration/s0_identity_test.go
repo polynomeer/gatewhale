@@ -19,7 +19,7 @@ func TestTrustedRouteIdentity(t *testing.T) {
 	spoof := "11111111-1111-4111-8111-111111111111"
 	for _, p := range protocols {
 		t.Run(string(p)+" client headers cannot set identity", func(t *testing.T) {
-			o := run(t, "OQ03", "spoofed identity headers "+string(p), p, sendOpts{
+			o := runOnBudget(t, "OQ03", "spoofed identity headers "+string(p), p, sendOpts{
 				method: http.MethodGet, path: "/oq03",
 				headers: map[string]string{
 					"X-Gatewhale-Site-Id":          spoof,

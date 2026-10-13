@@ -436,3 +436,10 @@ func TestTokenLikeKeysWithheld(t *testing.T) {
 		t.Fatalf("ordinary field name withheld: %s", got)
 	}
 }
+
+// The engine only runs in builds where Coraza cannot spill bodies to disk.
+func TestBuiltWithoutFilesystemAccess(t *testing.T) {
+	if builtWithFSAccess {
+		t.Fatal("tests must run with -tags no_fs_access, as the engine does")
+	}
+}

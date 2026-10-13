@@ -3,11 +3,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -46,6 +48,7 @@ func run(args []string) error {
 	logLevel := fs.String("log-level", "info", "debug, info, warn, or error")
 	proxyGeneration := fs.Uint64("proxy-generation", 0, "proxy configuration generation this engine serves (required)")
 	nodeID := fs.String("node-id", "", "UUID of this data node, recorded in security events (required)")
+	debugListen := fs.String("debug-listen", "", "development only: address for the /debug/state endpoint used by integration tests")
 	policyDir := fs.String("policy-dir", "", "directory of policy JSON files loaded at start (required)")
 	allowCrash := fs.Bool("s0-allow-crash", false, "development only: let s0-marker crash markers terminate the process (T14)")
 	if err := fs.Parse(args); err != nil {
@@ -67,6 +70,9 @@ func run(args []string) error {
 	}
 	if !uuidPattern.MatchString(*nodeID) {
 		return errors.New("-node-id must be a lowercase UUID")
+	}
+	if *debugListen != "" && *profile != "development" {
+		return errors.New("-debug-listen is only allowed in the development profile")
 	}
 	// Without a valid local policy the engine does not start, so the proxy
 	// never sees a ready engine without one (docs/03 section 5, T20).
@@ -106,10 +112,15 @@ func run(args []string) error {
 	// Until metrics exist (S5-01), losses are reported on the diagnostic log.
 	go reportDrops(drainCtx, log, events)
 
-	extprocv3.RegisterExternalProcessorServer(srv, extproc.NewServer(policies, events, extproc.Config{
+	server := extproc.NewServer(policies, events, extproc.Config{
 		ProxyGeneration: *proxyGeneration,
 		NodeID:          *nodeID,
-	}, log))
+	}, log)
+	extprocv3.RegisterExternalProcessorServer(srv, server)
+
+	if *debugListen != "" {
+		go serveDebug(*debugListen, server, policies, events, log)
+	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
@@ -121,6 +132,35 @@ func run(args []string) error {
 	log.Info("engine listening", slog.String("addr", l.Addr().String()),
 		slog.String("profile", *profile), slog.String("inspector", *inspectorName))
 	return srv.Serve(l)
+}
+
+// debugState is the development-only view of engine resources. It carries
+// counters only, never request data.
+type debugState struct {
+	StreamsStarted     int64             `json:"streams_started"`
+	ActiveStreams      int64             `json:"active_streams"`
+	PolicyRefsActive   int               `json:"policy_refs_active"`
+	PolicyRefsDraining int               `json:"policy_refs_draining"`
+	EventsQueued       int               `json:"events_queued"`
+	EventsDropped      map[string]uint64 `json:"events_dropped"`
+}
+
+func serveDebug(addr string, server *extproc.Server, policies *policy.Store, events *telemetry.Queue, log *slog.Logger) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /debug/state", func(w http.ResponseWriter, _ *http.Request) {
+		active, draining := policies.Refs()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(debugState{
+			StreamsStarted: server.StreamsStarted(), ActiveStreams: server.ActiveStreams(),
+			PolicyRefsActive: active, PolicyRefsDraining: draining,
+			EventsQueued: events.Len(), EventsDropped: events.Dropped(),
+		})
+	})
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	log.Info("debug endpoint listening", slog.String("addr", addr))
+	if err := srv.ListenAndServe(); err != nil {
+		log.Error("debug endpoint stopped", slog.String("error", err.Error()))
+	}
 }
 
 // drainTimeout bounds the final security event flush at shutdown.
