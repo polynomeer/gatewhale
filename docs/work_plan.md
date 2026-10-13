@@ -51,9 +51,10 @@ Claude Code에서 `/next-task`를 실행하면 아래 절차를 수행합니다.
   - 범위: deploy/versions.lock.yaml, ADR001 갱신, 선택 버전의 ExternalProcessor 필드 존재 확인입니다.
   - 완료: 이미지 digest와 모듈 버전이 null 없이 기록되고 status는 시험 전까지 unverified입니다. OQ01 일부입니다.
   - 증거: Envoy v1.39.4 index digest와 go-control-plane/envoy v1.39.0(API commit c7c7b0d)을 deploy/versions.lock.yaml에 기록했습니다. 예제 조각을 고정 타입으로 읽는 시험이 통과하고 두 음성 변형은 실패합니다. `make check` 통과, 전체 설정 validate와 통합 시험은 미실행입니다. docs/adr/001-envoy-ext-proc.md입니다.
-- [ ] S0-03 기록용 원본 서버를 만듭니다.
+- [x] S0-03 기록용 원본 서버를 만듭니다.
   - 범위: tests/origin에서 request_id별 헤더 수신 시각, 본문 바이트, 본문 해시, 핸들러 실행 횟수를 따로 기록하고 조회 API를 제공합니다.
   - 완료: 헤더 수신과 핸들러 실행을 분리 기록하는 단위 시험이 통과합니다.
+  - 증거: tests/origin 단위 시험 6개가 race 검사와 함께 통과했습니다. 헤더만 도착하고 본문이 끊긴 요청은 headers_received 1, handler_completed 0으로 기록되고 파싱 전 원시 바이트와 연결 수도 따로 집계됩니다. `make check` 통과입니다.
 - [ ] S0-04 최소 ext_proc 검사 서비스를 만듭니다.
   - 범위: cmd/gatewhale-engine, 요청 상태 기계 NEW부터 CLOSED, 메시지당 응답 한 번, 중복과 미지 메시지의 프로토콜 오류, 트레일러 거부, S0 전용 고정 차단 표식입니다.
   - 완료: 인메모리 gRPC 단위 시험이 통과합니다. 차단 표식은 운영 프로필에서 비활성입니다.
