@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
 )
 
 // Compiled is one policy ready for the data path. It is immutable.
@@ -70,8 +71,16 @@ func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
 			Hash:   Hash(b),
 			Engine: eng,
 			Settings: inspection.Settings{
-				Mode:           inspection.Mode(p.Mode),
-				Limits:         inspection.Limits{MaxBodyBytes: int64(p.Limits.BodyBytes)},
+				Mode: inspection.Mode(p.Mode),
+				Limits: inspection.Limits{
+					MaxBodyBytes: int64(p.Limits.BodyBytes),
+					JSON: jsoncheck.Limits{
+						MaxDepth:       p.Limits.JSONDepth,
+						MaxKeys:        p.Limits.JSONKeys,
+						MaxKeyBytes:    p.Limits.FieldNameBytes,
+						MaxStringBytes: p.Limits.FieldValueBytes,
+					},
+				},
 				AllowedMethods: append([]string(nil), p.AllowedMethods...),
 				ContentTypes:   append([]string(nil), p.ContentTypes...),
 			},

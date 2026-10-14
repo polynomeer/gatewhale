@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
 )
 
 type fakeInspector struct {
@@ -42,12 +44,14 @@ func (f *fakeInspector) NewRequest() Inspector { f.started++; return f }
 
 var ctx = context.Background()
 
+var jsonLimits = jsoncheck.Limits{MaxDepth: 32, MaxKeys: 1000, MaxKeyBytes: 256, MaxStringBytes: 65536}
+
 // getReq is a request the test settings allow: GET with a JSON media type,
 // so it passes the method check and, when a body follows, the media check.
 func getReq() Request {
 	return Request{Headers: []Header{
 		{Name: ":method", Value: []byte("GET")},
-		{Name: "content-type", Value: []byte("application/json")},
+		{Name: "content-type", Value: []byte("application/x-www-form-urlencoded")},
 	}}
 }
 
@@ -59,7 +63,7 @@ func signature() PhaseResult {
 
 func newTxMode(f *fakeInspector, mode Mode) (*Transaction, *[]Verdict) {
 	var closed []Verdict
-	tx := NewTransaction(f, Settings{Mode: mode, Limits: Limits{MaxBodyBytes: 8}, AllowedMethods: []string{"GET", "POST"}, ContentTypes: []string{"application/json"}}, func(v Verdict) { closed = append(closed, v) })
+	tx := NewTransaction(f, Settings{Mode: mode, Limits: Limits{MaxBodyBytes: 8, JSON: jsonLimits}, AllowedMethods: []string{"GET", "POST"}, ContentTypes: []string{"application/json", "application/x-www-form-urlencoded"}}, func(v Verdict) { closed = append(closed, v) })
 	return tx, &closed
 }
 
@@ -538,9 +542,10 @@ func TestPolicyMethodAndMediaChecks(t *testing.T) {
 		{"disallowed method", req("DELETE"), true, ReasonMethodNotAllowed},
 		{"missing method", Request{}, true, ReasonMethodNotAllowed},
 		{"body without media type", req("POST"), false, ReasonUnsupportedMedia},
-		{"body with disallowed media", req("POST", "content-type", "application/x-www-form-urlencoded"), false, ReasonUnsupportedMedia},
+		{"body with disallowed media", req("POST", "content-type", "text/plain"), false, ReasonUnsupportedMedia},
 		{"two media types", req("POST", "content-type", "application/json", "content-type", "application/json"), false, ReasonInvalidInput},
 		{"allowed media with params", req("POST", "content-type", "application/json; charset=utf-8"), false, ""},
+		{"form media", req("POST", "content-type", "application/x-www-form-urlencoded"), false, ""},
 		{"no body needs no media type", req("POST"), true, ReasonPassed},
 	}
 	for _, mode := range []Mode{ModeBlock, ModeDetectOnly} {
@@ -623,5 +628,45 @@ func TestUndeliveredAllowIsNotRecordedAsAllow(t *testing.T) {
 	blocked.Undelivered()
 	if v := blocked.Close(); v.Reason != ReasonSignatureMatch {
 		t.Fatalf("a block must stay a block: %+v", v)
+	}
+}
+
+// JSON bodies are validated strictly before inspection in every mode
+// (FR04, INV07); other media types are left to their own checks.
+func TestJSONBodyValidation(t *testing.T) {
+	jsonReq := Request{Headers: []Header{{Name: ":method", Value: []byte("POST")}, {Name: "content-type", Value: []byte("application/json")}}}
+	cases := []struct {
+		name string
+		body string
+		want ReasonCode
+	}{
+		{"valid", `{"a":1}`, ReasonPassed},
+		{"duplicate key", `{"a":1,"\u0061":2}`, ReasonInvalidInput},
+		{"truncated", `{"a":`, ReasonInvalidInput},
+		{"empty", ``, ReasonInvalidInput},
+	}
+	for _, mode := range []Mode{ModeBlock, ModeDetectOnly} {
+		for _, c := range cases {
+			t.Run(string(mode)+" "+c.name, func(t *testing.T) {
+				f := &fakeInspector{}
+				tx := NewTransaction(f, Settings{Mode: mode, AllowedMethods: []string{"POST"}, ContentTypes: []string{"application/json"},
+					Limits: Limits{JSON: jsonLimits}}, nil)
+				tx.Headers(ctx, jsonReq, false)
+				step, _ := tx.Body(ctx, []byte(c.body), true)
+				if step.Verdict.Reason != c.want {
+					t.Fatalf("verdict = %+v, want %s", step.Verdict, c.want)
+				}
+				if c.want == ReasonInvalidInput && f.bodyCalls != 0 {
+					t.Fatal("inspector ran on a malformed JSON body")
+				}
+			})
+		}
+	}
+	// Settings without JSON limits refuse JSON bodies instead of skipping
+	// the check.
+	tx := NewTransaction(&fakeInspector{}, Settings{Mode: ModeBlock, AllowedMethods: []string{"POST"}, ContentTypes: []string{"application/json"}}, nil)
+	tx.Headers(ctx, jsonReq, false)
+	if step, _ := tx.Body(ctx, []byte(`{"a":1}`), true); step.Verdict.Reason != ReasonInvalidInput {
+		t.Fatalf("missing JSON limits allowed a body: %+v", step.Verdict)
 	}
 }

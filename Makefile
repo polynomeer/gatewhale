@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate dev-up dev-down dev-logs vet-integration test-integration integration-suite
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -68,3 +68,8 @@ integration-suite:
 	  $(COMPOSE) logs --no-color --no-log-prefix engine > tests/integration/out/$(SUITE)-engine.log 2>&1; \
 	  if [ -z "$(KEEP)" ]; then $(MAKE) dev-down >/dev/null 2>&1; fi; \
 	  exit $$status
+
+FUZZTIME ?= 30s
+
+fuzz: ## Run every fuzz target for FUZZTIME each (not part of check)
+	$(GO) test -tags $(GO_TAGS) ./internal/inspection/jsoncheck/ -run '^$$' -fuzz FuzzValidate -fuzztime $(FUZZTIME)

@@ -69,7 +69,7 @@ func testPolicy(mode, siteID string) []byte {
 "mode":"` + mode + `","failure_mode":"fail_closed","crs":{"paranoia_level":1,"inbound_threshold":5},
 "limits":{"body_bytes":1048576,"json_depth":32,"json_keys":1000,"field_count":1000,"field_name_bytes":256,
 "field_value_bytes":65536,"multipart_parts":32,"multipart_header_bytes":8192},
-"allowed_methods":["GET","POST"],"content_types":["application/json"],"exceptions":[]}`)
+"allowed_methods":["GET","POST"],"content_types":["application/json","application/x-www-form-urlencoded"],"exceptions":[]}`)
 }
 
 const testSiteID = "00000000-0000-4000-8000-000000000001"
@@ -141,7 +141,7 @@ func headersMsg(path string, eos bool, extra ...string) *extprocv3.ProcessingReq
 		{Key: ":method", RawValue: []byte("POST")},
 		{Key: ":path", RawValue: []byte(path)},
 		{Key: ":authority", RawValue: []byte("app.example.test")},
-		{Key: "content-type", RawValue: []byte("application/json")},
+		{Key: "content-type", RawValue: []byte("application/x-www-form-urlencoded")},
 	}
 	for i := 0; i+1 < len(extra); i += 2 {
 		hv = append(hv, &corev3.HeaderValue{Key: extra[i], RawValue: []byte(extra[i+1])})

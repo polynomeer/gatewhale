@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"mime"
 	"strings"
+
+	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
 )
 
 // ErrProtocol marks a message that is invalid for the current request state:
@@ -127,6 +129,9 @@ const DefaultMaxBodyBytes = 1 << 20
 // every mode (INV07).
 type Limits struct {
 	MaxBodyBytes int64 // 0 means DefaultMaxBodyBytes
+	// JSON bounds JSON bodies (docs/04 section 4). Zero values refuse every
+	// JSON body rather than leaving it unbounded.
+	JSON jsoncheck.Limits
 }
 
 // Settings are the per-request policy settings the transaction enforces.
@@ -157,6 +162,7 @@ type Transaction struct {
 	bodyBytes  int64
 	wouldBlock bool
 	matches    []RuleMatch
+	mediaType  string // declared media type of a request with a body
 }
 
 // NewTransaction starts a transaction. onClose runs exactly once from Close
@@ -250,6 +256,13 @@ func (t *Transaction) Body(ctx context.Context, body []byte, endOfStream bool) (
 	}
 	if !endOfStream {
 		return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
+	}
+	// Strict format checks run before any inspector, in every mode (INV07).
+	// An empty JSON body is not a JSON value and is refused too.
+	if t.mediaType == "application/json" {
+		if err := jsoncheck.Validate(body, t.settings.Limits.JSON); err != nil {
+			return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
+		}
 	}
 	return t.inspectBody(ctx, body), nil
 }
@@ -416,6 +429,7 @@ func (t *Transaction) mediaTypeCheck() ReasonCode {
 	if err != nil || !contains(t.settings.ContentTypes, mediaType) {
 		return ReasonUnsupportedMedia
 	}
+	t.mediaType = mediaType
 	return ""
 }
 
