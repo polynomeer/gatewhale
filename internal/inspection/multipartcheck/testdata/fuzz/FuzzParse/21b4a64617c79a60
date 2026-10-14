@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("--xYzZY\r\nContent-Disposition:form-dAtA;nAme=\"0\"\r\n\r\n--xYzZY\r\n--xYzZY--")

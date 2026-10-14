@@ -8,6 +8,7 @@ import (
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
+	"github.com/polynomeer/gatewhale/internal/inspection/multipartcheck"
 )
 
 // Compiled is one policy ready for the data path. It is immutable.
@@ -85,6 +86,12 @@ func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
 						MaxFields:     p.Limits.FieldCount,
 						MaxNameBytes:  p.Limits.FieldNameBytes,
 						MaxValueBytes: p.Limits.FieldValueBytes,
+					},
+					Multipart: multipartcheck.Limits{
+						MaxParts:       p.Limits.MultipartParts,
+						MaxHeaderBytes: p.Limits.MultipartHeaderBytes,
+						MaxNameBytes:   p.Limits.FieldNameBytes,
+						MaxValueBytes:  p.Limits.FieldValueBytes,
 					},
 				},
 				AllowedMethods: append([]string(nil), p.AllowedMethods...),

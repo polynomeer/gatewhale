@@ -67,7 +67,6 @@ func TestParseRejects(t *testing.T) {
 		"duplicate method":    validDoc(func(d map[string]any) { d["allowed_methods"] = []string{"GET", "GET"} }),
 		"unsupported method":  validDoc(func(d map[string]any) { d["allowed_methods"] = []string{"TRACE"} }),
 		"no content types":    validDoc(func(d map[string]any) { d["content_types"] = []string{} }),
-		"multipart not yet":   validDoc(func(d map[string]any) { d["content_types"] = []string{"multipart/form-data"} }),
 		"exceptions not yet":  validDoc(func(d map[string]any) { d["exceptions"] = []any{map[string]any{"id": "x"}} }),
 		"schema version 2":    validDoc(func(d map[string]any) { d["schema_version"] = 2 }),
 		"trailing data":       append(validDoc(nil), []byte(` {}`)...),
@@ -87,20 +86,12 @@ func TestParseRejects(t *testing.T) {
 	}
 }
 
-// The documented example uses multipart, which the engine refuses until
-// S2-03; with that one change it must load.
+// The documented example policy loads as is.
 func TestDocumentedExampleLoads(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "examples", "policy.detect-only.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Parse(b); err == nil || !strings.Contains(err.Error(), "multipart") {
-		t.Fatalf("example err = %v, want the multipart refusal", err)
-	}
-	var doc map[string]any
-	json.Unmarshal(b, &doc)
-	doc["content_types"] = []string{"application/json", "application/x-www-form-urlencoded"}
-	b, _ = json.Marshal(doc)
 	if _, err := Parse(b); err != nil {
 		t.Fatal(err)
 	}

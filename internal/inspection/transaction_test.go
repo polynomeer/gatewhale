@@ -14,6 +14,7 @@ import (
 
 	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
+	"github.com/polynomeer/gatewhale/internal/inspection/multipartcheck"
 )
 
 type fakeInspector struct {
@@ -48,6 +49,7 @@ var ctx = context.Background()
 var (
 	jsonLimits = jsoncheck.Limits{MaxDepth: 32, MaxKeys: 1000, MaxKeyBytes: 256, MaxStringBytes: 65536}
 	formLimits = formcheck.Limits{MaxFields: 1000, MaxNameBytes: 256, MaxValueBytes: 65536}
+	mpLimits   = multipartcheck.Limits{MaxParts: 32, MaxHeaderBytes: 8192, MaxNameBytes: 256, MaxValueBytes: 65536}
 )
 
 // getReq is a request the test settings allow: GET with a JSON media type,
@@ -724,5 +726,53 @@ func TestQueryAndFormValidation(t *testing.T) {
 	tx := NewTransaction(&fakeInspector{}, Settings{Mode: ModeBlock, AllowedMethods: []string{"GET"}}, nil)
 	if step, _ := tx.Headers(ctx, req("GET", "/s?a=1"), true); step.Verdict.Reason != ReasonInvalidInput {
 		t.Fatalf("missing form limits allowed a query: %+v", step.Verdict)
+	}
+}
+
+// Multipart bodies are validated strictly before inspection in every mode;
+// file parts and a missing or invalid boundary are refused (T12, INV07).
+func TestMultipartValidation(t *testing.T) {
+	mp := "multipart/form-data"
+	req := func(ct string) Request {
+		return Request{Headers: []Header{{Name: ":method", Value: []byte("POST")}, {Name: ":path", Value: []byte("/u")}, {Name: "content-type", Value: []byte(ct)}}}
+	}
+	field := "--xx\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nwhale\r\n--xx--\r\n"
+	file := "--xx\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\ndata\r\n--xx--\r\n"
+	smuggled := "--zz\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nx\r\n--ab\r\nContent-Disposition: form-data; name=\"f\"; filename=\"s.php\"\r\nContent-Type: application/x-php\r\n\r\nPAYLOAD\r\n--ab--\r\n--zz--\r\n"
+	cases := []struct {
+		name, ct, body string
+		want           ReasonCode
+	}{
+		{"field", mp + "; boundary=xx", field, ReasonPassed},
+		{"file part", mp + "; boundary=xx", file, ReasonInvalidInput},
+		{"missing boundary", mp, field, ReasonInvalidInput},
+		{"invalid boundary", mp + `; boundary="a;b"`, field, ReasonInvalidInput},
+		{"duplicate boundary", mp + "; boundary=xx; boundary=yy", field, ReasonUnsupportedMedia},
+		{"quoted boundary", mp + `; boundary="xx"`, field, ReasonInvalidInput},
+		{"preamble", mp + "; boundary=xx", "hi\r\n" + field, ReasonInvalidInput},
+		// Smuggling: Go reads boundary zz, Python and PHP read ab; the body
+		// hides a file part behind the ab boundary (S2-03 review).
+		{"boundary star override", mp + "; boundary=ab; boundary*=utf-8''zz", smuggled, ReasonInvalidInput},
+		{"boundary prefix param", mp + "; xboundary=ab; boundary=zz", smuggled, ReasonInvalidInput},
+		{"boundary in quoted param", mp + `; charset="boundary=ab"; boundary=zz`, smuggled, ReasonInvalidInput},
+	}
+	for _, mode := range []Mode{ModeBlock, ModeDetectOnly} {
+		for _, c := range cases {
+			t.Run(string(mode)+" "+c.name, func(t *testing.T) {
+				f := &fakeInspector{}
+				tx := NewTransaction(f, Settings{Mode: mode, AllowedMethods: []string{"POST"}, ContentTypes: []string{mp},
+					Limits: Limits{Multipart: mpLimits}}, nil)
+				step, _ := tx.Headers(ctx, req(c.ct), false)
+				if !step.Final {
+					step, _ = tx.Body(ctx, []byte(c.body), true)
+				}
+				if step.Verdict.Reason != c.want {
+					t.Fatalf("verdict = %+v, want %s", step.Verdict, c.want)
+				}
+				if c.want != ReasonPassed && f.bodyCalls != 0 {
+					t.Fatal("inspector ran on refused multipart input")
+				}
+			})
+		}
 	}
 }

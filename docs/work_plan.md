@@ -114,7 +114,8 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
   - 증거: internal/inspection/jsoncheck에 RFC 8259 토큰 단위 검증기를 구현하고 판정 도메인에서 application/json 본문을 검사기보다 먼저 두 모드 모두 검증합니다. 빈 JSON 본문, 중복 키(이스케이프 해제 후 비교), 깊이, 키 수, 키와 문자열 길이(디코딩 후), 잘못된 UTF-8, 짝 없는 서로게이트, BOM, 둘 이상의 최상위 값을 거부합니다. 퍼즈 60초 약 222만 회 실패 없음, `make check` 통과, `make test-integration` 통과 72개(예산 초과 재시도 1회, 원본 미수신)입니다. invariant-reviewer 낮은 등급 2건을 반영했습니다.
 - [x] S2-02 순서와 중복을 보존하는 URL 인코딩 폼 파서와 한도 및 fuzz 대상을 구현합니다.
   - 증거: internal/inspection/formcheck에 순서와 중복을 보존하는 엄격한 폼 파서를 구현하고 쿼리와 폼 본문에 두 모드 모두 검사기보다 먼저 적용합니다. 잘못된 퍼센트 이스케이프, ';', 빈 이름과 빈 쌍, 디코딩 후 잘못된 UTF-8, 한도 초과와 경로의 '#'을 거부합니다. 퍼즈 60초 약 276만 회와 수정 후 30초에서 net/url과 불일치나 실패가 없고, 거부되는 1 MiB 입력의 할당이 필드 한도에 묶입니다. `make check` 통과, `make test-integration` 통과 72개(예산 초과 재시도 1회, 원본 미수신)입니다. invariant-reviewer 2건(선분할 메모리 비용, '#' 경로)을 반영했습니다.
-- [ ] S2-03 파일 파트를 금지하는 멀티파트 검증과 파트 및 헤더 한도를 구현합니다.
+- [x] S2-03 파일 파트를 금지하는 멀티파트 검증과 파트 및 헤더 한도를 구현합니다.
+  - 증거: internal/inspection/multipartcheck에 RFC 7578 엄격 검증기를 구현하고 멀티파트 본문을 두 모드 모두 검사기보다 먼저 검증합니다. 프리앰블과 에필로그, 맨 LF, 파일 파트, 허용되지 않은 파트 헤더와 중복, 모호한 이름 따옴표, 값 안의 경계, 파트 수와 헤더 합계 한도 초과를 거부합니다. boundary는 원본 Content-Type에서 매개변수 하나와 따옴표 없는 토큰만 받아 Go, Python, PHP의 해석 차이를 이용한 파일 파트 밀반입을 막습니다. 정책의 멀티파트 거부를 풀고 Coraza MULTIPART 처리기와 MULTIPART_* 오류 확인을 켰습니다. 퍼즈 90초 약 1,886만 회(앞서 찾은 불일치 2건은 회귀 시드로 보관), `make check` 통과, `make test-integration` 통과 72개입니다. invariant-reviewer 높음 1건을 고치고 재검토로 확인했습니다.
   - 추가 범위: 어댑터는 S1-03부터 멀티파트를 unsupported_media로 거부합니다. MULTIPART_* 오류 변수 검사와 함께 MULTIPART 처리기를 다시 허용합니다(ADR002).
 - [ ] S2-04 콘텐츠 유형과 매개변수, 압축, 메서드 검사 및 2번 문서 4절의 응답 계약 매핑을 구현합니다.
   - 추가 범위: 엔진이 Coraza에 항상 HTTP/1.1을 넘겨 HTTP/2 본문 요청에 CRS 920180이 점수를 줍니다(S1-07 관측). Envoy request_attributes의 request.protocol을 받아 실제 프로토콜을 전달합니다.

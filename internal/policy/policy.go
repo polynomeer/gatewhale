@@ -49,8 +49,8 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 // Parse decodes and validates one policy document. Unknown fields, keys that
 // differ from the schema names only in case, duplicate keys, trailing data,
 // and values outside the schema are errors, so the enforced policy is exactly
-// the one a reviewer reads. Features the engine cannot provide yet (multipart,
-// exceptions) are rejected rather than ignored (docs/02 section 5). The
+// the one a reviewer reads. Features the engine cannot provide yet
+// (exceptions) are rejected rather than ignored (docs/02 section 5). The
 // structural limits json_depth, json_keys, and field_* are range-checked and
 // enforced from S2-01 and S2-02. Full schema and semantic validation of stored
 // versions is S3-01.
@@ -107,12 +107,6 @@ func (p Policy) validate() error {
 	}
 	if err := uniqueIn("content_types", p.ContentTypes, 3, "application/json", "application/x-www-form-urlencoded", "multipart/form-data"); err != nil {
 		return err
-	}
-	for _, ct := range p.ContentTypes {
-		if ct == "multipart/form-data" {
-			// The engine refuses multipart until strict validation lands.
-			return errors.New("content_types multipart/form-data is not supported yet (S2-03)")
-		}
 	}
 	if len(p.Exceptions) != 0 {
 		return errors.New("exceptions are not supported yet (S3-04)")

@@ -42,11 +42,13 @@ type Engine struct {
 // CRS does not select JSON under Coraza (ADR002), and unsupported types never
 // reach Coraza with a body (see bodyProcessor). The adapter guarantees a
 // single Content-Type header, so exactly one of these rules can match.
-// Multipart is not selected: Coraza flags malformed multipart only in
-// MULTIPART_* variables, and strict multipart validation arrives in S2-03.
+// Multipart bodies are validated strictly by the domain before they reach
+// Coraza (multipartcheck); the adapter also refuses any MULTIPART_* error
+// Coraza reports.
 const generatedRules = `
 SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^\s*application/json\s*(?:;|$)" "id:10001,phase:1,pass,nolog,ctl:requestBodyProcessor=JSON"
 SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^\s*application/x-www-form-urlencoded\s*(?:;|$)" "id:10002,phase:1,pass,nolog,ctl:requestBodyProcessor=URLENCODED"
+SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^\s*multipart/form-data\s*;" "id:10003,phase:1,pass,nolog,ctl:requestBodyProcessor=MULTIPART"
 `
 
 // maxArguments bounds each argument collection (query, form, JSON keys) as
@@ -220,7 +222,7 @@ func (r *request) InspectBody(_ context.Context, _ *inspection.Request, body []b
 		}
 		// Coraza neither interrupts nor errors on a parse failure (ADR002);
 		// the parser state decides.
-		if vars.RequestBodyError().Get() != "0" {
+		if vars.RequestBodyError().Get() != "0" || multipartError(vars) {
 			return reject(inspection.ReasonInvalidInput, matches(tx)), nil
 		}
 	}
@@ -328,6 +330,8 @@ func bodyProcessor(contentType string) string {
 		return "JSON"
 	case "application/x-www-form-urlencoded":
 		return "URLENCODED"
+	case "multipart/form-data":
+		return "MULTIPART"
 	}
 	return ""
 }
@@ -407,4 +411,20 @@ func countDigits(s string) int {
 		}
 	}
 	return n
+}
+
+// multipartError reports any multipart parse problem Coraza flags. The
+// domain validator refuses these first; this is defense in depth.
+func multipartError(vars plugintypes.TransactionVariables) bool {
+	for _, v := range []string{
+		vars.MultipartStrictError().Get(),
+		vars.MultipartDuplicatePartHeader().Get(),
+		vars.MultipartInvalidQuoting().Get(),
+		vars.MultipartDataAfter().Get(),
+	} {
+		if v != "" && v != "0" {
+			return true
+		}
+	}
+	return false
 }

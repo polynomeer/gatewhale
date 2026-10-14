@@ -11,6 +11,7 @@ import (
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
+	"github.com/polynomeer/gatewhale/internal/inspection/multipartcheck"
 )
 
 var bg = context.Background()
@@ -234,19 +235,28 @@ func TestArgumentLimitRefusesInsteadOfDropping(t *testing.T) {
 	})
 }
 
-// Multipart is refused until strict multipart validation exists (S2-03):
-// Coraza reports malformed multipart only in MULTIPART_* flags.
-func TestMultipartRefused(t *testing.T) {
+// Multipart bodies reach Coraza's MULTIPART processor; malformed ones are
+// refused from Coraza's MULTIPART_* flags even without the domain validator
+// (defense in depth for S2-03).
+func TestMultipart(t *testing.T) {
 	e := newEngine(t, 1<<20)
+	ct := "multipart/form-data; boundary=xx"
+	ok := "--xx\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nwhale\r\n--xx--\r\n"
+	if res, err := inspect(t, e, httpReq("POST", "/u", "content-type", ct, "content-length", fmt.Sprint(len(ok))), []byte(ok)); err != nil || res.Outcome != inspection.OutcomePass {
+		t.Fatalf("well-formed multipart = %+v, %v", res, err)
+	}
+	attack := "--xx\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\n1' OR '1'='1\r\n--xx--\r\n"
+	if res, err := inspect(t, e, httpReq("POST", "/u", "content-type", ct, "content-length", fmt.Sprint(len(attack))), []byte(attack)); err != nil || res.Outcome != inspection.OutcomeSignature {
+		t.Fatalf("multipart SQLi = %+v, %v", res, err)
+	}
 	for name, body := range map[string]string{
-		"well formed":    "--xx\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nwhale\r\n--xx--\r\n",
 		"no closing":     "--xx\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nwhale\r\n",
 		"wrong boundary": "--xx\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nwhale\r\n--yy--\r\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			res, err := inspect(t, e, httpReq("POST", "/u", "content-type", "multipart/form-data; boundary=xx"), []byte(body))
-			if err != nil || res.Outcome != inspection.OutcomeReject || res.Reason != inspection.ReasonUnsupportedMedia {
-				t.Fatalf("result = %+v, %v; want reject unsupported_media", res, err)
+			res, err := inspect(t, e, httpReq("POST", "/u", "content-type", ct), []byte(body))
+			if err != nil || res.Outcome != inspection.OutcomeReject || res.Reason != inspection.ReasonInvalidInput {
+				t.Fatalf("result = %+v, %v; want reject invalid_input", res, err)
 			}
 		})
 	}
@@ -302,10 +312,11 @@ func TestCleanRequestReportsNoMatches(t *testing.T) {
 // settings allows the methods and media types the adapter tests use.
 func settings(mode inspection.Mode) inspection.Settings {
 	return inspection.Settings{Mode: mode, AllowedMethods: []string{"GET", "POST"},
-		ContentTypes: []string{"application/json", "application/x-www-form-urlencoded"},
+		ContentTypes: []string{"application/json", "application/x-www-form-urlencoded", "multipart/form-data"},
 		Limits: inspection.Limits{
-			JSON: jsoncheck.Limits{MaxDepth: 32, MaxKeys: 1000, MaxKeyBytes: 256, MaxStringBytes: 65536},
-			Form: formcheck.Limits{MaxFields: 1000, MaxNameBytes: 256, MaxValueBytes: 65536},
+			JSON:      jsoncheck.Limits{MaxDepth: 32, MaxKeys: 1000, MaxKeyBytes: 256, MaxStringBytes: 65536},
+			Form:      formcheck.Limits{MaxFields: 1000, MaxNameBytes: 256, MaxValueBytes: 65536},
+			Multipart: multipartcheck.Limits{MaxParts: 32, MaxHeaderBytes: 8192, MaxNameBytes: 256, MaxValueBytes: 65536},
 		}}
 }
 

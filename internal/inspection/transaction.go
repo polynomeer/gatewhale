@@ -9,6 +9,7 @@ import (
 
 	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
+	"github.com/polynomeer/gatewhale/internal/inspection/multipartcheck"
 )
 
 // ErrProtocol marks a message that is invalid for the current request state:
@@ -136,6 +137,9 @@ type Limits struct {
 	// Form bounds URL-encoded bodies and query strings. Zero values refuse
 	// any query or form body.
 	Form formcheck.Limits
+	// Multipart bounds multipart/form-data bodies. Zero values refuse any
+	// multipart body.
+	Multipart multipartcheck.Limits
 }
 
 // Settings are the per-request policy settings the transaction enforces.
@@ -167,6 +171,7 @@ type Transaction struct {
 	wouldBlock bool
 	matches    []RuleMatch
 	mediaType  string // declared media type of a request with a body
+	boundary   string // multipart boundary parameter
 }
 
 // NewTransaction starts a transaction. onClose runs exactly once from Close
@@ -283,6 +288,10 @@ func (t *Transaction) Body(ctx context.Context, body []byte, endOfStream bool) (
 		}
 	case "application/x-www-form-urlencoded":
 		if _, err := formcheck.Parse(body, t.settings.Limits.Form); err != nil {
+			return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
+		}
+	case "multipart/form-data":
+		if _, err := multipartcheck.Parse(body, t.boundary, t.settings.Limits.Multipart); err != nil {
 			return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
 		}
 	}
@@ -450,6 +459,15 @@ func (t *Transaction) mediaTypeCheck() ReasonCode {
 	mediaType, _, err := mime.ParseMediaType(string(values[0]))
 	if err != nil || !contains(t.settings.ContentTypes, mediaType) {
 		return ReasonUnsupportedMedia
+	}
+	if mediaType == "multipart/form-data" {
+		// Take the boundary from the raw value with a strict shape, not from
+		// Go's parameter parsing, which other backends do not share.
+		b, err := multipartcheck.BoundaryFromContentType(string(values[0]))
+		if err != nil {
+			return ReasonInvalidInput
+		}
+		t.boundary = b
 	}
 	t.mediaType = mediaType
 	return ""
