@@ -1,0 +1,85 @@
+== native Thu Oct 15 01:25:11 KST 2026  1:25  up 1 day, 13:47, 1 user, load averages: 22.03 22.73 21.46
+goos: darwin
+goarch: arm64
+pkg: github.com/polynomeer/gatewhale/internal/inspection/corazaadapter
+cpu: Apple M1 Max
+BenchmarkInspect/form/0KiB-10         	      10	    158900 ns/op	   65572 B/op	    1202 allocs/op
+BenchmarkInspect/form/0KiB-10         	      10	    168346 ns/op	   65328 B/op	    1200 allocs/op
+BenchmarkInspect/form/0KiB-10         	      10	    144912 ns/op	   65433 B/op	    1200 allocs/op
+BenchmarkInspect/form/1KiB-10         	      10	  22472346 ns/op	   0.18 MB/s	  483748 B/op	    4207 allocs/op
+BenchmarkInspect/form/1KiB-10         	      10	  22646358 ns/op	   0.18 MB/s	  486992 B/op	    4218 allocs/op
+BenchmarkInspect/form/1KiB-10         	      10	  22607621 ns/op	   0.18 MB/s	  566233 B/op	    4243 allocs/op
+BenchmarkInspect/form/16KiB-10        	      10	  89348675 ns/op	   0.18 MB/s	 1256399 B/op	    6910 allocs/op
+BenchmarkInspect/form/16KiB-10        	      10	  93268350 ns/op	   0.18 MB/s	 1246068 B/op	    6887 allocs/op
+BenchmarkInspect/form/16KiB-10        	      10	  90873633 ns/op	   0.18 MB/s	 1061282 B/op	    6875 allocs/op
+BenchmarkInspect/form/64KiB-10        	      10	 348675217 ns/op	   0.19 MB/s	 4209496 B/op	   17676 allocs/op
+BenchmarkInspect/form/64KiB-10        	      10	 351322933 ns/op	   0.19 MB/s	 4257848 B/op	   17723 allocs/op
+BenchmarkInspect/form/64KiB-10        	      10	 355173025 ns/op	   0.18 MB/s	 4418009 B/op	   17735 allocs/op
+BenchmarkInspect/form/256KiB-10       	      10	1423732888 ns/op	   0.18 MB/s	17285603 B/op	   61302 allocs/op
+BenchmarkInspect/form/256KiB-10       	      10	1630492054 ns/op	   0.16 MB/s	17195125 B/op	   61248 allocs/op
+BenchmarkInspect/form/256KiB-10       	      10	1597848054 ns/op	   0.16 MB/s	16804563 B/op	   61239 allocs/op
+BenchmarkInspect/form/1024KiB-10      	      10	6127560150 ns/op	   0.17 MB/s	67266928 B/op	  235745 allocs/op
+BenchmarkInspect/form/1024KiB-10      	      10	6110517442 ns/op	   0.17 MB/s	67013878 B/op	  235759 allocs/op
+BenchmarkInspect/form/1024KiB-10      	      10	5537703908 ns/op	   0.19 MB/s	69328710 B/op	  235648 allocs/op
+BenchmarkInspect/json/0KiB-10         	      10	    142146 ns/op	   65230 B/op	    1200 allocs/op
+BenchmarkInspect/json/0KiB-10         	      10	    159029 ns/op	   65460 B/op	    1201 allocs/op
+BenchmarkInspect/json/0KiB-10         	      10	    143238 ns/op	   65345 B/op	    1200 allocs/op
+BenchmarkInspect/json/1KiB-10         	      10	  21235067 ns/op	   0.19 MB/s	  357019 B/op	    4152 allocs/op
+BenchmarkInspect/json/1KiB-10         	      10	  20839346 ns/op	   0.20 MB/s	  469947 B/op	    4186 allocs/op
+BenchmarkInspect/json/1KiB-10         	      10	  20762450 ns/op	   0.20 MB/s	  469368 B/op	    4196 allocs/op
+BenchmarkInspect/json/16KiB-10        	      10	  81026371 ns/op	   0.20 MB/s	  955776 B/op	    6832 allocs/op
+BenchmarkInspect/json/16KiB-10        	      10	  84492725 ns/op	   0.19 MB/s	 1044595 B/op	    6905 allocs/op
+BenchmarkInspect/json/16KiB-10        	      10	  80984267 ns/op	   0.20 MB/s	 1043468 B/op	    6902 allocs/op
+BenchmarkInspect/json/64KiB-10        	      10	 348345071 ns/op	   0.19 MB/s	 3568708 B/op	   17833 allocs/op
+BenchmarkInspect/json/64KiB-10        	      10	 354443058 ns/op	   0.19 MB/s	 4084426 B/op	   17992 allocs/op
+BenchmarkInspect/json/64KiB-10        	      10	 345680483 ns/op	   0.19 MB/s	 3939209 B/op	   17944 allocs/op
+BenchmarkInspect/json/256KiB-10       	      10	1440772225 ns/op	   0.18 MB/s	16072288 B/op	   61993 allocs/op
+BenchmarkInspect/json/256KiB-10       	      10	1453234192 ns/op	   0.18 MB/s	15564383 B/op	   62031 allocs/op
+BenchmarkInspect/json/256KiB-10       	      10	1386460412 ns/op	   0.19 MB/s	15303304 B/op	   61887 allocs/op
+BenchmarkInspect/json/1024KiB-10      	      10	5650313017 ns/op	   0.19 MB/s	64149688 B/op	  237919 allocs/op
+BenchmarkInspect/json/1024KiB-10      	      10	5409612438 ns/op	   0.19 MB/s	64239260 B/op	  237675 allocs/op
+BenchmarkInspect/json/1024KiB-10      	      10	5584714675 ns/op	   0.19 MB/s	64095253 B/op	  237930 allocs/op
+PASS
+ok  	github.com/polynomeer/gatewhale/internal/inspection/corazaadapter	507.076s
+== linux container (docker desktop, 10 vCPU) Thu Oct 15 01:33:39 KST 2026  1:33  up 1 day, 13:56, 1 user, load averages: 18.10 19.75 20.59
+goos: linux
+goarch: arm64
+pkg: github.com/polynomeer/gatewhale/internal/inspection/corazaadapter
+BenchmarkInspect/form/0KiB-10         	      10	    292879 ns/op	   65560 B/op	    1201 allocs/op
+BenchmarkInspect/form/0KiB-10         	      10	    190388 ns/op	   65560 B/op	    1201 allocs/op
+BenchmarkInspect/form/0KiB-10         	      10	   1452754 ns/op	   69312 B/op	    1202 allocs/op
+BenchmarkInspect/form/1KiB-10         	      10	  31173929 ns/op	   0.13 MB/s	  698726 B/op	    4250 allocs/op
+BenchmarkInspect/form/1KiB-10         	      10	  31697379 ns/op	   0.13 MB/s	  583652 B/op	    4232 allocs/op
+BenchmarkInspect/form/1KiB-10         	      10	  40728175 ns/op	   0.10 MB/s	  565292 B/op	    4216 allocs/op
+BenchmarkInspect/form/16KiB-10        	      10	 114756392 ns/op	   0.14 MB/s	 1272615 B/op	    6913 allocs/op
+BenchmarkInspect/form/16KiB-10        	      10	  93556021 ns/op	   0.18 MB/s	 1210299 B/op	    6886 allocs/op
+BenchmarkInspect/form/16KiB-10        	      10	 106950962 ns/op	   0.15 MB/s	 1375198 B/op	    6954 allocs/op
+BenchmarkInspect/form/64KiB-10        	      10	 374551779 ns/op	   0.18 MB/s	 4533712 B/op	   17753 allocs/op
+BenchmarkInspect/form/64KiB-10        	      10	 375945992 ns/op	   0.17 MB/s	 4289980 B/op	   17737 allocs/op
+BenchmarkInspect/form/64KiB-10        	      10	 385817171 ns/op	   0.17 MB/s	 4486975 B/op	   17770 allocs/op
+BenchmarkInspect/form/256KiB-10       	      10	1585718184 ns/op	   0.17 MB/s	17055605 B/op	   61310 allocs/op
+BenchmarkInspect/form/256KiB-10       	      10	6908318895 ns/op	   0.04 MB/s	17909972 B/op	   61375 allocs/op
+BenchmarkInspect/form/256KiB-10       	      10	1638244238 ns/op	   0.16 MB/s	17857369 B/op	   61374 allocs/op
+BenchmarkInspect/form/1024KiB-10      	      10	11918493314 ns/op	   0.09 MB/s	69691167 B/op	  235869 allocs/op
+BenchmarkInspect/form/1024KiB-10      	      10	14151476894 ns/op	   0.07 MB/s	69607761 B/op	  235934 allocs/op
+BenchmarkInspect/form/1024KiB-10      	      10	8323475521 ns/op	   0.13 MB/s	67600040 B/op	  235884 allocs/op
+BenchmarkInspect/json/0KiB-10         	      10	    201492 ns/op	   65580 B/op	    1202 allocs/op
+BenchmarkInspect/json/0KiB-10         	      10	    199746 ns/op	   65576 B/op	    1202 allocs/op
+BenchmarkInspect/json/0KiB-10         	      10	    154558 ns/op	   65345 B/op	    1200 allocs/op
+BenchmarkInspect/json/1KiB-10         	      10	  22070388 ns/op	   0.19 MB/s	  543997 B/op	    4183 allocs/op
+BenchmarkInspect/json/1KiB-10         	      10	  21682929 ns/op	   0.19 MB/s	  469368 B/op	    4196 allocs/op
+BenchmarkInspect/json/1KiB-10         	      10	  21954429 ns/op	   0.19 MB/s	  354755 B/op	    4143 allocs/op
+BenchmarkInspect/json/16KiB-10        	      10	 118907946 ns/op	   0.14 MB/s	 1148358 B/op	    6930 allocs/op
+BenchmarkInspect/json/16KiB-10        	      10	 111561033 ns/op	   0.15 MB/s	 1111179 B/op	    6935 allocs/op
+BenchmarkInspect/json/16KiB-10        	      10	  98132738 ns/op	   0.17 MB/s	 1122254 B/op	    6922 allocs/op
+BenchmarkInspect/json/64KiB-10        	      10	 380124725 ns/op	   0.17 MB/s	 3879186 B/op	   17918 allocs/op
+BenchmarkInspect/json/64KiB-10        	      10	 542176509 ns/op	   0.12 MB/s	 4118332 B/op	   17984 allocs/op
+BenchmarkInspect/json/64KiB-10        	      10	2662130355 ns/op	   0.02 MB/s	 4115642 B/op	   17971 allocs/op
+BenchmarkInspect/json/256KiB-10       	      10	1565183738 ns/op	   0.17 MB/s	16130572 B/op	   61997 allocs/op
+BenchmarkInspect/json/256KiB-10       	      10	1593861476 ns/op	   0.16 MB/s	16504332 B/op	   62096 allocs/op
+BenchmarkInspect/json/256KiB-10       	      10	5080122673 ns/op	   0.05 MB/s	15944248 B/op	   61975 allocs/op
+BenchmarkInspect/json/1024KiB-10      	      10	7142356691 ns/op	   0.15 MB/s	64695351 B/op	  238038 allocs/op
+BenchmarkInspect/json/1024KiB-10      	      10	10528880384 ns/op	   0.10 MB/s	66956495 B/op	  238167 allocs/op
+BenchmarkInspect/json/1024KiB-10      	      10	8691992333 ns/op	   0.12 MB/s	66861894 B/op	  238122 allocs/op
+PASS
+== end Thu Oct 15 01:48:47 KST 2026  1:48  up 1 day, 14:11, 1 user, load averages: 20.83 20.06 19.83
