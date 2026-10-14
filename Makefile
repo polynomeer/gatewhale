@@ -4,12 +4,18 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
 # Container binaries target the local Docker host architecture.
 LINUX_ARCH ?= $(shell $(GO) env GOARCH)
+# ext_proc per-message timeout for the dev and test stacks, in Envoy duration
+# syntax. The documented budget is 200 ms (docs/04 section 3); a loaded dev
+# host may raise it (0.200s to 2s, for example 1s) until S2-05 sets the
+# budget (B-01). Above 2s the over-budget body test may stop timing out.
+GW_MESSAGE_TIMEOUT ?= 0.200s
+ENVOY_RENDERED = deploy/dev/.generated/envoy.yaml
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -41,8 +47,17 @@ build-linux: ## Build static Linux binaries for the dev containers
 envoy-validate: ## Validate the dev Envoy config with the pinned image
 	docker run --rm -v "$(CURDIR)/deploy/dev/envoy.yaml:/etc/envoy/envoy.yaml:ro" $(ENVOY_IMAGE) --mode validate -c /etc/envoy/envoy.yaml
 
-dev-up: build-linux ## Start the S0 dev stack (Envoy, engine, recording origin)
-	$(COMPOSE) up -d --build --wait
+envoy-render: ## Render the dev Envoy config with GW_MESSAGE_TIMEOUT
+	@echo '$(GW_MESSAGE_TIMEOUT)' | grep -Eq '^[0-9]+(\.[0-9]{1,3})?s$$' && \
+	  awk -v t='$(GW_MESSAGE_TIMEOUT)' 'BEGIN { v = t + 0; exit !(v >= 0.2 && v <= 2) }' || \
+	  { echo "GW_MESSAGE_TIMEOUT must be between 0.200s and 2s, like 1s or 0.500s" >&2; exit 1; }
+	@mkdir -p $(dir $(ENVOY_RENDERED))
+	@sed 's/^\( *message_timeout: \)0\.200s$$/\1$(GW_MESSAGE_TIMEOUT)/' deploy/dev/envoy.yaml > $(ENVOY_RENDERED)
+	@test "$$(grep -c '^ *message_timeout: $(GW_MESSAGE_TIMEOUT)$$' $(ENVOY_RENDERED))" = 1 || { echo "envoy-render: message_timeout not set" >&2; exit 1; }
+	@echo "envoy-render: message_timeout $(GW_MESSAGE_TIMEOUT)"
+
+dev-up: build-linux envoy-render ## Start the S0 dev stack (Envoy, engine, recording origin)
+	GW_ENVOY_CONFIG=./.generated/envoy.yaml $(COMPOSE) up -d --build --wait
 
 dev-down: ## Stop the dev stack and remove its containers and networks
 	$(COMPOSE) down --remove-orphans
@@ -62,7 +77,7 @@ test-integration: ## Run both Envoy integration suites on fresh dev stacks (KEEP
 integration-suite:
 	@$(MAKE) dev-down >/dev/null 2>&1 || true
 	@GW_INSPECTOR=$(GW_INSPECTOR) GW_S0_ALLOW_CRASH=$(GW_S0_ALLOW_CRASH) $(MAKE) dev-up
-	@status=0; GW_SUITE=$(SUITE) GW_INSPECTOR=$(GW_INSPECTOR) $(GO) test -tags integration,$(GO_TAGS) -count=1 -v ./tests/integration/... || status=$$?; \
+	@status=0; GW_SUITE=$(SUITE) GW_INSPECTOR=$(GW_INSPECTOR) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) $(GO) test -tags integration,$(GO_TAGS) -count=1 -v ./tests/integration/... || status=$$?; \
 	  mkdir -p tests/integration/out; \
 	  $(COMPOSE) logs --no-color --no-log-prefix envoy > tests/integration/out/$(SUITE)-envoy.log 2>&1; \
 	  $(COMPOSE) logs --no-color --no-log-prefix engine > tests/integration/out/$(SUITE)-engine.log 2>&1; \

@@ -36,6 +36,17 @@ var (
 	outDir        = filepath.Join("out")
 )
 
+// messageTimeout is the proxy's ext_proc per-message timeout for this run.
+// make passes GW_MESSAGE_TIMEOUT (default 0.200s, the documented budget); a
+// loaded dev host may raise it until S2-05 sets the budget (B-01).
+var messageTimeout = func() time.Duration {
+	d, err := time.ParseDuration(envOr("GW_MESSAGE_TIMEOUT", "0.200s"))
+	if err != nil || d <= 0 {
+		panic(fmt.Sprintf("integration: bad GW_MESSAGE_TIMEOUT: %v", err))
+	}
+	return d
+}()
+
 func envOr(k, def string) string {
 	if v := os.Getenv(k); v != "" {
 		return v
@@ -66,7 +77,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := m.Run()
-	fmt.Fprintf(os.Stderr, "integration: %d per-message-timeout retries\n", budgetRetries)
+	fmt.Fprintf(os.Stderr, "integration: message timeout %s, %d per-message-timeout retries\n", messageTimeout, budgetRetries)
 	if err := writeEvidence(); err != nil {
 		fmt.Fprintln(os.Stderr, "integration: write evidence:", err)
 		code = 1
@@ -75,7 +86,7 @@ func TestMain(m *testing.M) {
 }
 
 // waitReady warms the proxy-to-engine gRPC connections. Envoy opens one per
-// worker on first use, and a cold one can exceed the 200 ms message timeout
+// worker on first use, and a cold one can exceed the message timeout
 // and fail closed (504), so it requires a round of parallel requests on
 // fresh connections to all succeed.
 func waitReady(limit time.Duration) error {
@@ -344,7 +355,7 @@ func run(t *testing.T, testName, caseName string, p protocol, o sendOpts) outcom
 func runWith(t *testing.T, testName, caseName, proto string, do func(testID string) int) outcome {
 	t.Helper()
 	out := runOnce(t, testName, caseName, proto, do)
-	// The proxy's 200 ms per-message budget is missed now and then on a
+	// The proxy's per-message budget is missed now and then on a
 	// loaded dev host (S2-04 measured 0-4% for trivial requests). Such a miss
 	// is not a verdict; after checking it delivered nothing at all, retry
 	// once and keep both attempts in the evidence.

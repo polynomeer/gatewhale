@@ -22,5 +22,8 @@ coverage.*
 # Test evidence produced by local runs (commit curated reports under reports/ instead)
 /tests/**/out/
 
+# Dev Envoy config rendered by make dev-up
+/deploy/dev/.generated/
+
 # Claude Code local-only settings
 .claude/settings.local.json

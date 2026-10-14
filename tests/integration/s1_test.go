@@ -70,7 +70,7 @@ func TestS1T01NormalRequests(t *testing.T) {
 	}
 }
 
-// budgetBodyBytes is a body size real CRS inspects within the 200 ms
+// budgetBodyBytes is a body size real CRS inspects within the default 200 ms
 // per-message budget on the dev stack. S1-07 measured CRS PL1 at roughly
 // 4-6 ms per KB with p90 near the budget on Docker Desktop, so larger
 // bodies time out (fail closed); the limit and budget are set in S2-05.
@@ -136,13 +136,16 @@ func TestS1T11UnsupportedEncodingAndCharset(t *testing.T) {
 // A body far beyond what CRS inspects within the message budget must still
 // never reach the origin unless it was fully inspected and allowed: either
 // it is delivered intact, or the proxy gives up (504) and nothing is
-// forwarded. The observed status is kept in the evidence file.
+// forwarded. The observed status is kept in the evidence file. The body is
+// 300 KB per 200 ms of message timeout, kept under the 1 MiB policy limit.
 func TestS1OverBudgetBodyFailsClosed(t *testing.T) {
 	requireInspector(t, "coraza-crs")
-	body := bigFormBody(300 << 10)
-	o := run(t, "S1BUDGET", "300KB form", http1, sendOpts{method: http.MethodPost, path: "/upload/notes", body: body})
+	size := min(int(300<<10*messageTimeout/(200*time.Millisecond)), 960<<10)
+	body := bigFormBody(size)
+	o := run(t, "S1BUDGET", fmt.Sprintf("%dKB form", size>>10), http1, sendOpts{method: http.MethodPost, path: "/upload/notes", body: body})
 	if o.status == http.StatusOK {
 		assertDelivered(t, o, body)
+		t.Logf("%d KB body inspected within %s and delivered intact; the timeout path was not exercised", size>>10, messageTimeout)
 		return
 	}
 	assertNotDelivered(t, o, http.StatusGatewayTimeout)
@@ -151,7 +154,7 @@ func TestS1OverBudgetBodyFailsClosed(t *testing.T) {
 	if v.Decision == "allow" || v.Inspection == "complete" || v.ReasonCode != "timeout" {
 		t.Fatalf("engine recorded %+v for a request the proxy abandoned", v)
 	}
-	t.Logf("300 KB body: proxy %s after the message budget; origin untouched; engine recorded %s/%s", o.access.ResponseCodeDetails, v.Decision, v.ReasonCode)
+	t.Logf("%d KB body: proxy %s after the message budget; origin untouched; engine recorded %s/%s", size>>10, o.access.ResponseCodeDetails, v.Decision, v.ReasonCode)
 }
 
 // T03 with real CRS: attacks visible in the request line or headers are
