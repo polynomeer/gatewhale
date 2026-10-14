@@ -117,10 +117,11 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
 - [x] S2-03 파일 파트를 금지하는 멀티파트 검증과 파트 및 헤더 한도를 구현합니다.
   - 증거: internal/inspection/multipartcheck에 RFC 7578 엄격 검증기를 구현하고 멀티파트 본문을 두 모드 모두 검사기보다 먼저 검증합니다. 프리앰블과 에필로그, 맨 LF, 파일 파트, 허용되지 않은 파트 헤더와 중복, 모호한 이름 따옴표, 값 안의 경계, 파트 수와 헤더 합계 한도 초과를 거부합니다. boundary는 원본 Content-Type에서 매개변수 하나와 따옴표 없는 토큰만 받아 Go, Python, PHP의 해석 차이를 이용한 파일 파트 밀반입을 막습니다. 정책의 멀티파트 거부를 풀고 Coraza MULTIPART 처리기와 MULTIPART_* 오류 확인을 켰습니다. 퍼즈 90초 약 1,886만 회(앞서 찾은 불일치 2건은 회귀 시드로 보관), `make check` 통과, `make test-integration` 통과 72개입니다. invariant-reviewer 높음 1건을 고치고 재검토로 확인했습니다.
   - 추가 범위: 어댑터는 S1-03부터 멀티파트를 unsupported_media로 거부합니다. MULTIPART_* 오류 변수 검사와 함께 MULTIPART 처리기를 다시 허용합니다(ADR002).
-- [ ] S2-04 콘텐츠 유형과 매개변수, 압축, 메서드 검사 및 2번 문서 4절의 응답 계약 매핑을 구현합니다.
+- [x] S2-04 콘텐츠 유형과 매개변수, 압축, 메서드 검사 및 2번 문서 4절의 응답 계약 매핑을 구현합니다.
   - 추가 범위: 엔진이 Coraza에 항상 HTTP/1.1을 넘겨 HTTP/2 본문 요청에 CRS 920180이 점수를 줍니다(S1-07 관측). Envoy request_attributes의 request.protocol을 받아 실제 프로토콜을 전달합니다.
   - 추가 범위: 폼 본문의 charset 매개변수는 utf-8 외에는 거부합니다. UTF-16 같은 선언은 백엔드가 다르게 디코딩합니다(S2-02 검토).
   - 진행: Content-Encoding이 identity가 아니면 415, JSON과 폼은 원본 Content-Type에서 charset=utf-8 하나만 허용(charset*= 우회 차단), Envoy request.protocol 속성을 받아 Coraza에 실제 프로토콜 전달을 구현했습니다. `make check` 통과, invariant-reviewer 중간 1건(charset*= 우회)을 반영했습니다. 실제 Envoy가 관측한 200개 스트림 모두 request.protocol을 보냈습니다. 통합 시험은 장비 부하로 S0 묶음이 per-message timeout 504(모두 원본 미전달)에서 멈춰 S1 묶음의 T11을 아직 통과시키지 못했으므로 완료로 표시하지 않습니다. 차단 기록을 보세요.
+  - 증거: `make check` 통과, `make test-integration GW_MESSAGE_TIMEOUT=1s`(B-01 결정) 두 묶음 통과 80개, 실패 0개, 묶음별 per-message timeout 재시도 1회(원본 미전달 확인 후)입니다. T11에서 gzip 본문과 무본문 gzip, utf-16 폼은 415로 원본 미도달, Transfer-Encoding gzip은 Envoy 코덱이 501로 거부하고 원본 계수가 변하지 않았으며, HTTP/2 Content-Length 없는 본문은 920180 없이 전달됐습니다. 메시지 예산 200 ms에서의 통합 통과는 미실행입니다.
 - [ ] S2-05 엔진 세마포어와 유한 대기 큐 및 Envoy 본문과 헤더와 타이머와 HTTP 2와 과부하 상한을 맞춥니다.
   - 결정 필요: S1-07에서 CRS PL1 검사 비용이 이 장비에서 KB당 약 4~6 ms였고 엔진 p90이 200 ms 메시지 예산에 가까웠습니다. 수십 KB 이상 본문은 504로 실패 차단됩니다. 정책 본문 상한, 메시지 예산, 규칙 조정 중 무엇으로 맞출지 정하고, Envoy가 포기한 뒤에도 계속되는 엔진 CPU 작업을 실행 슬롯 상한으로 묶습니다.
   - 결정 자료: S2-04에서 표식 검사기(검사 비용 거의 0)의 평범한 GET도 이 장비에서 0~4%가 200 ms 메시지 예산을 넘겨 504가 됐습니다. Envoy request_attributes를 켜고 끈 400건 비교 두 번에서 차이가 없었습니다. 개발 장비 부하가 크면 예산 초과가 잦으므로 통합 시험은 원본 미전달을 확인한 뒤 한 번만 재시도합니다. 사용자 결정: S2-05에서 측정 후 ADR로 제안하고 확정 전 멈춥니다.

@@ -109,17 +109,26 @@ func TestS1T11UnsupportedEncodingAndCharset(t *testing.T) {
 			assertNotDelivered(t, out, http.StatusUnsupportedMediaType)
 		})
 	}
-	// Transfer codings other than chunked never reach the origin; the proxy
-	// refuses them before inspection.
+	// Transfer codings other than chunked never reach the origin. Envoy's
+	// HTTP/1 codec refuses them before the request exists (501,
+	// http1.invalid_transfer_encoding), so the access log line carries no
+	// test id and the origin counters are the evidence.
 	t.Run("transfer-encoding gzip", func(t *testing.T) {
-		out := runWith(t, "T11", "te gzip", "HTTP/1.1", func(id string) int {
-			return rawHTTP1(t, id, "Transfer-Encoding: gzip, chunked\r\n", "3\r\nabc\r\n0\r\n\r\n")
-		})
-		if out.status < 400 {
-			t.Fatalf("status = %d, want a refusal", out.status)
+		id := fmt.Sprintf("T11-te_gzip-%d", time.Now().UnixNano())
+		before := stats(t)
+		status := rawHTTP1(t, id, "Transfer-Encoding: gzip, chunked\r\n", "3\r\nabc\r\n0\r\n\r\n")
+		time.Sleep(300 * time.Millisecond)
+		after := stats(t)
+		if rec := record(t, id); rec != nil {
+			t.Fatalf("origin recorded the request: %+v", rec)
 		}
-		assertNotDelivered(t, out, out.status)
-		t.Logf("Transfer-Encoding gzip: proxy answered %d (%s)", out.status, out.access.ResponseCodeDetails)
+		if after != before {
+			t.Fatalf("origin counters moved: %+v -> %+v", before, after)
+		}
+		if status < 400 {
+			t.Fatalf("status = %d, want a refusal", status)
+		}
+		t.Logf("Transfer-Encoding gzip: proxy answered %d; origin untouched", status)
 	})
 	t.Run("HTTP/2 body without Content-Length has no 920180", func(t *testing.T) {
 		body := formBody("item", "whale")
