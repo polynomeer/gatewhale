@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
 )
 
@@ -79,6 +80,11 @@ func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
 						MaxKeys:        p.Limits.JSONKeys,
 						MaxKeyBytes:    p.Limits.FieldNameBytes,
 						MaxStringBytes: p.Limits.FieldValueBytes,
+					},
+					Form: formcheck.Limits{
+						MaxFields:     p.Limits.FieldCount,
+						MaxNameBytes:  p.Limits.FieldNameBytes,
+						MaxValueBytes: p.Limits.FieldValueBytes,
 					},
 				},
 				AllowedMethods: append([]string(nil), p.AllowedMethods...),

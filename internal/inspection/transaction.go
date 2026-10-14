@@ -7,6 +7,7 @@ import (
 	"mime"
 	"strings"
 
+	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
 )
 
@@ -132,6 +133,9 @@ type Limits struct {
 	// JSON bounds JSON bodies (docs/04 section 4). Zero values refuse every
 	// JSON body rather than leaving it unbounded.
 	JSON jsoncheck.Limits
+	// Form bounds URL-encoded bodies and query strings. Zero values refuse
+	// any query or form body.
+	Form formcheck.Limits
 }
 
 // Settings are the per-request policy settings the transaction enforces.
@@ -221,6 +225,19 @@ func (t *Transaction) Headers(ctx context.Context, req Request, endOfStream bool
 			return t.reject(reason, CoverageIncomplete), nil
 		}
 	}
+	// The query uses the form grammar; ambiguous or over-limit queries are
+	// refused in every mode (INV07).
+	path, _ := t.req.Get(":path")
+	if strings.ContainsRune(string(path), '#') {
+		// Coraza cuts the URI at '#' but a backend may not; the query this
+		// check sees and the one the engine inspects must be the same.
+		return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
+	}
+	if _, query, ok := strings.Cut(string(path), "?"); ok {
+		if _, err := formcheck.Parse([]byte(query), t.settings.Limits.Form); err != nil {
+			return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
+		}
+	}
 
 	t.insp = t.engine.NewRequest()
 	res, err := t.insp.InspectHeaders(ctx, &t.req)
@@ -259,8 +276,13 @@ func (t *Transaction) Body(ctx context.Context, body []byte, endOfStream bool) (
 	}
 	// Strict format checks run before any inspector, in every mode (INV07).
 	// An empty JSON body is not a JSON value and is refused too.
-	if t.mediaType == "application/json" {
+	switch t.mediaType {
+	case "application/json":
 		if err := jsoncheck.Validate(body, t.settings.Limits.JSON); err != nil {
+			return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
+		}
+	case "application/x-www-form-urlencoded":
+		if _, err := formcheck.Parse(body, t.settings.Limits.Form); err != nil {
 			return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
 		}
 	}

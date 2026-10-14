@@ -12,6 +12,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
 )
 
@@ -44,7 +45,10 @@ func (f *fakeInspector) NewRequest() Inspector { f.started++; return f }
 
 var ctx = context.Background()
 
-var jsonLimits = jsoncheck.Limits{MaxDepth: 32, MaxKeys: 1000, MaxKeyBytes: 256, MaxStringBytes: 65536}
+var (
+	jsonLimits = jsoncheck.Limits{MaxDepth: 32, MaxKeys: 1000, MaxKeyBytes: 256, MaxStringBytes: 65536}
+	formLimits = formcheck.Limits{MaxFields: 1000, MaxNameBytes: 256, MaxValueBytes: 65536}
+)
 
 // getReq is a request the test settings allow: GET with a JSON media type,
 // so it passes the method check and, when a body follows, the media check.
@@ -63,7 +67,7 @@ func signature() PhaseResult {
 
 func newTxMode(f *fakeInspector, mode Mode) (*Transaction, *[]Verdict) {
 	var closed []Verdict
-	tx := NewTransaction(f, Settings{Mode: mode, Limits: Limits{MaxBodyBytes: 8, JSON: jsonLimits}, AllowedMethods: []string{"GET", "POST"}, ContentTypes: []string{"application/json", "application/x-www-form-urlencoded"}}, func(v Verdict) { closed = append(closed, v) })
+	tx := NewTransaction(f, Settings{Mode: mode, Limits: Limits{MaxBodyBytes: 8, JSON: jsonLimits, Form: formLimits}, AllowedMethods: []string{"GET", "POST"}, ContentTypes: []string{"application/json", "application/x-www-form-urlencoded"}}, func(v Verdict) { closed = append(closed, v) })
 	return tx, &closed
 }
 
@@ -668,5 +672,57 @@ func TestJSONBodyValidation(t *testing.T) {
 	tx.Headers(ctx, jsonReq, false)
 	if step, _ := tx.Body(ctx, []byte(`{"a":1}`), true); step.Verdict.Reason != ReasonInvalidInput {
 		t.Fatalf("missing JSON limits allowed a body: %+v", step.Verdict)
+	}
+}
+
+// Query strings and form bodies use the strict form grammar in every mode
+// (T10, INV07).
+func TestQueryAndFormValidation(t *testing.T) {
+	req := func(method, path string, headers ...string) Request {
+		r := Request{Headers: []Header{{Name: ":method", Value: []byte(method)}, {Name: ":path", Value: []byte(path)}}}
+		for i := 0; i+1 < len(headers); i += 2 {
+			r.Headers = append(r.Headers, Header{Name: headers[i], Value: []byte(headers[i+1])})
+		}
+		return r
+	}
+	form := "application/x-www-form-urlencoded"
+	cases := []struct {
+		name string
+		req  Request
+		body string
+		want ReasonCode
+	}{
+		{"duplicate query values pass", req("GET", "/s?a=1&a=2&b=3"), "", ReasonPassed},
+		{"malformed query escape", req("GET", "/s?a=%zz"), "", ReasonInvalidInput},
+		{"semicolon query", req("GET", "/s?a=1;b=2"), "", ReasonInvalidInput},
+		{"fragment after query", req("GET", "/s?a=1#<payload>"), "", ReasonInvalidInput},
+		{"fragment before query", req("GET", "/s#?q=<payload>"), "", ReasonInvalidInput},
+		{"duplicate form values pass", req("POST", "/s", "content-type", form), "a=1&a=2", ReasonPassed},
+		{"empty form body passes", req("POST", "/s", "content-type", form), "", ReasonPassed},
+		{"malformed form escape", req("POST", "/s", "content-type", form), "a=%4", ReasonInvalidInput},
+		{"empty form pair", req("POST", "/s", "content-type", form), "a=1&&b=2", ReasonInvalidInput},
+	}
+	for _, mode := range []Mode{ModeBlock, ModeDetectOnly} {
+		for _, c := range cases {
+			t.Run(string(mode)+" "+c.name, func(t *testing.T) {
+				f := &fakeInspector{}
+				tx := NewTransaction(f, Settings{Mode: mode, AllowedMethods: []string{"GET", "POST"}, ContentTypes: []string{form},
+					Limits: Limits{Form: formLimits}}, nil)
+				step, _ := tx.Headers(ctx, c.req, c.req.Headers[0].Value[0] == 'G')
+				if !step.Final {
+					step, _ = tx.Body(ctx, []byte(c.body), true)
+				}
+				if step.Verdict.Reason != c.want {
+					t.Fatalf("verdict = %+v, want %s", step.Verdict, c.want)
+				}
+				if c.want == ReasonInvalidInput && f.bodyCalls != 0 {
+					t.Fatal("inspector ran on malformed form data")
+				}
+			})
+		}
+	}
+	tx := NewTransaction(&fakeInspector{}, Settings{Mode: ModeBlock, AllowedMethods: []string{"GET"}}, nil)
+	if step, _ := tx.Headers(ctx, req("GET", "/s?a=1"), true); step.Verdict.Reason != ReasonInvalidInput {
+		t.Fatalf("missing form limits allowed a query: %+v", step.Verdict)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/corazawaf/coraza/v3/types"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
 )
 
@@ -302,7 +303,10 @@ func TestCleanRequestReportsNoMatches(t *testing.T) {
 func settings(mode inspection.Mode) inspection.Settings {
 	return inspection.Settings{Mode: mode, AllowedMethods: []string{"GET", "POST"},
 		ContentTypes: []string{"application/json", "application/x-www-form-urlencoded"},
-		Limits:       inspection.Limits{JSON: jsoncheck.Limits{MaxDepth: 32, MaxKeys: 1000, MaxKeyBytes: 256, MaxStringBytes: 65536}}}
+		Limits: inspection.Limits{
+			JSON: jsoncheck.Limits{MaxDepth: 32, MaxKeys: 1000, MaxKeyBytes: 256, MaxStringBytes: 65536},
+			Form: formcheck.Limits{MaxFields: 1000, MaxNameBytes: 256, MaxValueBytes: 65536},
+		}}
 }
 
 // Paranoia level 2 enables rules PL1 leaves off; the policy setting must

@@ -73,3 +73,4 @@ FUZZTIME ?= 30s
 
 fuzz: ## Run every fuzz target for FUZZTIME each (not part of check)
 	$(GO) test -tags $(GO_TAGS) ./internal/inspection/jsoncheck/ -run '^$$' -fuzz FuzzValidate -fuzztime $(FUZZTIME)
+	$(GO) test -tags $(GO_TAGS) ./internal/inspection/formcheck/ -run '^$$' -fuzz FuzzParse -fuzztime $(FUZZTIME)

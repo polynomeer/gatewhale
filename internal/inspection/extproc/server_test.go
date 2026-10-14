@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -264,7 +265,12 @@ func TestBodyTailMarkerRepliesImmediate403(t *testing.T) {
 	c, cl, _ := startServer(t)
 	s := open(t, c)
 	exchange(t, s, headersMsg("/api", false))
-	body := strings.Repeat("a", 512<<10) + string(s0marker.BodyBlockMarker)
+	// About 512 KiB of valid form fields with the marker in the last value.
+	var b strings.Builder
+	for i := 0; b.Len() < 512<<10; i++ {
+		fmt.Fprintf(&b, "f%d=%s&", i, strings.Repeat("a", 4096))
+	}
+	body := b.String() + "tail=" + string(s0marker.BodyBlockMarker)
 	assertImmediate(t, exchange(t, s, bodyMsg(body, true)), 403)
 	s.CloseSend()
 	if v := cl.waitClosed(t); len(v) != 1 || v[0].Decision != inspection.DecisionBlock || v[0].Inspection != inspection.CoverageComplete {

@@ -3,7 +3,6 @@
 package integration
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -32,7 +31,7 @@ func TestT01NormalRequestsDeliveredOnce(t *testing.T) {
 // not simply "bodies never arrive").
 func TestBodiesDeliveredIntact(t *testing.T) {
 	requireInspector(t, "s0-marker")
-	body := bytes.Repeat([]byte(`{"k":"v"},`), 90_000) // ~900 KB, under the 1 MiB limit
+	body := bigFormBody(900 << 10) // ~900 KB of valid form fields, under the 1 MiB limit
 	for _, p := range protocols {
 		for _, chunked := range []bool{false, true} {
 			name := string(p)
@@ -67,7 +66,7 @@ func TestT03HeaderBlockNotDelivered(t *testing.T) {
 		})
 		t.Run(string(p)+" header marker with body", func(t *testing.T) {
 			o := run(t, "T03", "header with body "+string(p), p, sendOpts{
-				method: http.MethodPost, path: "/t03", body: bytes.Repeat([]byte("a"), 64<<10),
+				method: http.MethodPost, path: "/t03", body: bigFormBody(64 << 10),
 				headers: map[string]string{"X-Probe": "GW-S0-BLOCK-HEADER"},
 			})
 			assertNotDelivered(t, o, http.StatusForbidden)
@@ -89,7 +88,7 @@ func TestT04BodyTailBlockNotDelivered(t *testing.T) {
 					name += " chunked"
 				}
 				t.Run(name, func(t *testing.T) {
-					body := append(bytes.Repeat([]byte("a"), size), []byte("GW-S0-BLOCK-BODY")...)
+					body := append(bigFormBody(size), []byte("&tail=GW-S0-BLOCK-BODY")...)
 					o := run(t, "T04", name, p, sendOpts{method: http.MethodPost, path: "/t04", body: body, chunked: chunked})
 					assertNotDelivered(t, o, http.StatusForbidden)
 					assertEngine(t, o, "block", "complete")
