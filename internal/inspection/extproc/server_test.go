@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/s0marker"
@@ -154,6 +155,9 @@ func headersMsg(path string, eos bool, extra ...string) *extprocv3.ProcessingReq
 			RequestHeaders: &extprocv3.HttpHeaders{Headers: &corev3.HeaderMap{Headers: hv}, EndOfStream: eos},
 		},
 		ProtocolConfig: &extprocv3.ProtocolConfiguration{RequestBodyMode: extprocfilterv3.ProcessingMode_BUFFERED},
+		Attributes: map[string]*structpb.Struct{"envoy.filters.http.ext_proc": {Fields: map[string]*structpb.Value{
+			"request.protocol": structpb.NewStringValue("HTTP/1.1"),
+		}}},
 	}
 }
 

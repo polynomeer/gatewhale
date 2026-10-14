@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"mime"
+	"regexp"
 	"strings"
 
 	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
@@ -35,8 +36,11 @@ type RouteIdentity struct {
 
 // Request is the inspection input assembled from proxy messages.
 type Request struct {
-	Route   RouteIdentity
-	Headers []Header
+	Route RouteIdentity
+	// Protocol is the downstream protocol the proxy reports: HTTP/1.0,
+	// HTTP/1.1, or HTTP/2. Rules such as CRS 920180 depend on it.
+	Protocol string
+	Headers  []Header
 }
 
 // Get returns the first value of the named header, ignoring case.
@@ -224,6 +228,11 @@ func (t *Transaction) Headers(ctx context.Context, req Request, endOfStream bool
 	method, _ := t.req.Get(":method")
 	if !contains(t.settings.AllowedMethods, string(method)) {
 		return t.reject(ReasonMethodNotAllowed, CoverageIncomplete), nil
+	}
+	// Only identity content coding is supported; compressed or otherwise
+	// encoded requests are refused rather than inspected undecoded (T11).
+	if !identityEncoding(t.req) {
+		return t.reject(ReasonUnsupportedMedia, CoverageIncomplete), nil
 	}
 	if !endOfStream {
 		if reason := t.mediaTypeCheck(); reason != "" {
@@ -441,8 +450,8 @@ func (t *Transaction) mode() Mode {
 
 // mediaTypeCheck judges the Content-Type of a request with a body. More
 // than one header is ambiguous (invalid_input); a missing, malformed, or
-// disallowed media type is unsupported_media. Parameters such as charset are
-// judged by the body checks (S2-04).
+// disallowed media type is unsupported_media. JSON and form allow only a
+// charset=utf-8 parameter; multipart allows only one unquoted boundary.
 func (t *Transaction) mediaTypeCheck() ReasonCode {
 	var values [][]byte
 	for _, h := range t.req.Headers {
@@ -458,6 +467,12 @@ func (t *Transaction) mediaTypeCheck() ReasonCode {
 	}
 	mediaType, _, err := mime.ParseMediaType(string(values[0]))
 	if err != nil || !contains(t.settings.ContentTypes, mediaType) {
+		return ReasonUnsupportedMedia
+	}
+	if mediaType != "multipart/form-data" && !strictTextContentType.MatchString(string(values[0])) {
+		// JSON and form bodies are UTF-8. The raw value is checked because
+		// Go's parameter parsing lets RFC 2231 forms (charset*=) override a
+		// plain charset= that most backends read instead (docs/05 section 2).
 		return ReasonUnsupportedMedia
 	}
 	if mediaType == "multipart/form-data" {
@@ -480,4 +495,24 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// strictTextContentType is the only JSON or form Content-Type shape
+// accepted: the media type and at most one charset=utf-8 parameter.
+var strictTextContentType = regexp.MustCompile(`^(?i:application/json|application/x-www-form-urlencoded)[ \t]*(?:;[ \t]*(?i:charset)=(?i:utf-8|"utf-8")[ \t]*)?$`)
+
+// identityEncoding reports whether the request declares no content coding
+// other than identity, in at most one Content-Encoding header.
+func identityEncoding(r Request) bool {
+	n := 0
+	for _, h := range r.Headers {
+		if !strings.EqualFold(h.Name, "content-encoding") {
+			continue
+		}
+		n++
+		if n > 1 || !strings.EqualFold(strings.TrimSpace(string(h.Value)), "identity") {
+			return false
+		}
+	}
+	return true
 }

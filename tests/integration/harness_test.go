@@ -66,6 +66,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := m.Run()
+	fmt.Fprintf(os.Stderr, "integration: %d per-message-timeout retries\n", budgetRetries)
 	if err := writeEvidence(); err != nil {
 		fmt.Fprintln(os.Stderr, "integration: write evidence:", err)
 		code = 1
@@ -342,6 +343,28 @@ func run(t *testing.T, testName, caseName string, p protocol, o sendOpts) outcom
 // the stream or closed the connection without a response.
 func runWith(t *testing.T, testName, caseName, proto string, do func(testID string) int) outcome {
 	t.Helper()
+	out := runOnce(t, testName, caseName, proto, do)
+	// The proxy's 200 ms per-message budget is missed now and then on a
+	// loaded dev host (S2-04 measured 0-4% for trivial requests). Such a miss
+	// is not a verdict; after checking it delivered nothing at all, retry
+	// once and keep both attempts in the evidence.
+	if out.status == http.StatusGatewayTimeout && strings.Contains(out.access.ResponseCodeDetails, "per-message_timeout") &&
+		out.rec == nil && out.after.RawBytesRead == out.before.RawBytesRead && out.after.ConnectionsAccepted == out.before.ConnectionsAccepted {
+		t.Logf("%s %s: per-message timeout with nothing delivered; retrying once", testName, caseName)
+		budgetRetries++
+		if engineInspector() == "coraza-crs" {
+			waitIdle(t)
+		}
+		out = runOnce(t, testName, caseName+" retry", proto, do)
+	}
+	return out
+}
+
+// budgetRetries counts per-message-timeout retries in this run.
+var budgetRetries int
+
+func runOnce(t *testing.T, testName, caseName, proto string, do func(testID string) int) outcome {
+	t.Helper()
 	testID := fmt.Sprintf("%s-%s-%d", testName, strings.NewReplacer(" ", "_", "/", "", ".", "").Replace(caseName), time.Now().UnixNano())
 	before := stats(t)
 	status := do(testID)
@@ -456,22 +479,12 @@ func requireInspector(t *testing.T, name string) {
 	}
 }
 
-// runOnBudget sends one request on an idle engine. A 504 from the proxy's
-// per-message timeout with nothing delivered is an availability miss of the
-// 200 ms budget, not a verdict, so it gets one recorded retry; every other
-// outcome is final. Retries are logged so the budget pressure stays visible.
+// runOnBudget sends one request on an idle engine; runWith handles a
+// per-message-timeout retry.
 func runOnBudget(t *testing.T, testName, caseName string, p protocol, o sendOpts) outcome {
 	t.Helper()
 	if engineInspector() == "coraza-crs" {
 		waitIdle(t)
 	}
-	out := run(t, testName, caseName, p, o)
-	if out.status == http.StatusGatewayTimeout && out.rec == nil && strings.Contains(out.access.ResponseCodeDetails, "per-message_timeout") {
-		t.Logf("%s %s: per-message timeout with no delivery; retrying once", testName, caseName)
-		if engineInspector() == "coraza-crs" {
-			waitIdle(t)
-		}
-		out = run(t, testName, caseName+" retry", p, o)
-	}
-	return out
+	return run(t, testName, caseName, p, o)
 }

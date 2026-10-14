@@ -175,6 +175,7 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 				slog.String("request_id", requestID),
 				slog.String("proxy_request_id", proxyRequestID),
 				slog.String("protocol_config_body_mode", protocolConfigMode(msg)),
+				slog.String("request_protocol", requestProtocolOf(msg)),
 			)
 		}
 		resp, stage, err := s.handle(ctx, tx, requestID, route, routeErr, msg)
@@ -217,7 +218,7 @@ func (s *Server) handle(ctx context.Context, tx *inspection.Transaction, request
 	switch r := msg.GetRequest().(type) {
 	case *extprocv3.ProcessingRequest_RequestHeaders:
 		h := r.RequestHeaders
-		step, err := tx.Headers(ctx, inspection.Request{Route: route, Headers: convertHeaders(h.GetHeaders())}, h.GetEndOfStream())
+		step, err := tx.Headers(ctx, inspection.Request{Route: route, Protocol: requestProtocolOf(msg), Headers: convertHeaders(h.GetHeaders())}, h.GetEndOfStream())
 		if err != nil {
 			return nil, "request_headers", err
 		}
@@ -400,3 +401,20 @@ func (s *Server) ActiveStreams() int64 { return s.active.Load() }
 
 // StreamsStarted reports how many ext_proc streams this engine has accepted.
 func (s *Server) StreamsStarted() int64 { return s.started.Load() }
+
+// requestProtocolOf returns the downstream protocol Envoy reports through
+// the request.protocol attribute (ext_proc request_attributes), or "" when
+// it is absent. Values are limited to the protocols v0.1 serves.
+func requestProtocolOf(msg *extprocv3.ProcessingRequest) string {
+	for _, st := range msg.GetAttributes() {
+		if v, ok := st.GetFields()["request.protocol"]; ok {
+			switch p := v.GetStringValue(); p {
+			case "HTTP/1.0", "HTTP/1.1", "HTTP/2":
+				return p
+			default:
+				return "unsupported"
+			}
+		}
+	}
+	return ""
+}

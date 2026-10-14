@@ -776,3 +776,63 @@ func TestMultipartValidation(t *testing.T) {
 		}
 	}
 }
+
+// Content coding and media type parameters are checked in every mode before
+// inspection (T11, INV07).
+func TestEncodingAndCharsetChecks(t *testing.T) {
+	req := func(eos bool, headers ...string) (Request, bool) {
+		r := Request{Headers: []Header{{Name: ":method", Value: []byte("POST")}, {Name: ":path", Value: []byte("/u")}}}
+		for i := 0; i+1 < len(headers); i += 2 {
+			r.Headers = append(r.Headers, Header{Name: headers[i], Value: []byte(headers[i+1])})
+		}
+		return r, eos
+	}
+	type c struct {
+		name string
+		r    Request
+		eos  bool
+		want ReasonCode
+	}
+	mk := func(name string, want ReasonCode, eos bool, headers ...string) c {
+		r, e := req(eos, headers...)
+		return c{name, r, e, want}
+	}
+	cases := []c{
+		mk("gzip body", ReasonUnsupportedMedia, false, "content-type", "application/json", "content-encoding", "gzip"),
+		mk("gzip without body", ReasonUnsupportedMedia, true, "content-encoding", "gzip"),
+		mk("identity", ReasonPassed, true, "content-encoding", "Identity"),
+		mk("two encodings", ReasonUnsupportedMedia, true, "content-encoding", "identity", "content-encoding", "identity"),
+		mk("utf-16 form", ReasonUnsupportedMedia, false, "content-type", "application/x-www-form-urlencoded; charset=utf-16"),
+		mk("unknown json param", ReasonUnsupportedMedia, false, "content-type", "application/json; version=2"),
+		mk("utf-8 json", "", false, "content-type", "application/json; charset=UTF-8"),
+		mk("quoted utf-8", "", false, "content-type", `application/json; charset="utf-8"`),
+		mk("charset star override", ReasonUnsupportedMedia, false, "content-type", "application/x-www-form-urlencoded; charset=utf-16; charset*=utf-8''utf-8"),
+		mk("charset star first", ReasonUnsupportedMedia, false, "content-type", "application/x-www-form-urlencoded; charset*=utf-8''utf-8; charset=utf-16"),
+		mk("charset continuation", ReasonUnsupportedMedia, false, "content-type", "application/x-www-form-urlencoded; charset=utf-16; charset*0=utf; charset*1=-8"),
+		mk("utf-7 form", ReasonUnsupportedMedia, false, "content-type", "application/x-www-form-urlencoded; charset=utf-7"),
+		mk("two charsets", ReasonUnsupportedMedia, false, "content-type", "application/json; charset=utf-8; charset=utf-8"),
+	}
+	for _, mode := range []Mode{ModeBlock, ModeDetectOnly} {
+		for _, tc := range cases {
+			t.Run(string(mode)+" "+tc.name, func(t *testing.T) {
+				f := &fakeInspector{}
+				tx := NewTransaction(f, Settings{Mode: mode, AllowedMethods: []string{"POST"},
+					ContentTypes: []string{"application/json", "application/x-www-form-urlencoded"},
+					Limits:       Limits{JSON: jsonLimits, Form: formLimits}}, nil)
+				step, _ := tx.Headers(ctx, tc.r, tc.eos)
+				if tc.want == "" {
+					if step.Final {
+						t.Fatalf("verdict = %+v, want to wait for the body", step.Verdict)
+					}
+					return
+				}
+				if step.Verdict.Reason != tc.want {
+					t.Fatalf("verdict = %+v, want %s", step.Verdict, tc.want)
+				}
+				if tc.want != ReasonPassed && f.started != 0 {
+					t.Fatal("inspector started for a refused request")
+				}
+			})
+		}
+	}
+}

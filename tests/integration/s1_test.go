@@ -92,6 +92,47 @@ func TestS1BodiesDelivered(t *testing.T) {
 	}
 }
 
+// T11: compressed bodies and non-UTF-8 charsets are refused with 415 and
+// never reach the origin; HTTP/2 bodies without Content-Length no longer
+// match CRS 920180 now that the real protocol reaches CRS.
+func TestS1T11UnsupportedEncodingAndCharset(t *testing.T) {
+	requireInspector(t, "coraza-crs")
+	gzipped := []byte("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03")
+	cases := map[string]sendOpts{
+		"gzip body":    {method: http.MethodPost, path: "/api/orders", body: gzipped, headers: map[string]string{"Content-Encoding": "gzip"}},
+		"utf-16 form":  {method: http.MethodPost, path: "/api/orders", body: formBody("item", "whale"), headers: map[string]string{"Content-Type": "application/x-www-form-urlencoded; charset=utf-16"}},
+		"gzip no body": {method: http.MethodGet, path: "/search?q=whale", headers: map[string]string{"Content-Encoding": "gzip"}},
+	}
+	for name, o := range cases {
+		t.Run(name, func(t *testing.T) {
+			out := runOnBudget(t, "T11", name, http1, o)
+			assertNotDelivered(t, out, http.StatusUnsupportedMediaType)
+		})
+	}
+	// Transfer codings other than chunked never reach the origin; the proxy
+	// refuses them before inspection.
+	t.Run("transfer-encoding gzip", func(t *testing.T) {
+		out := runWith(t, "T11", "te gzip", "HTTP/1.1", func(id string) int {
+			return rawHTTP1(t, id, "Transfer-Encoding: gzip, chunked\r\n", "3\r\nabc\r\n0\r\n\r\n")
+		})
+		if out.status < 400 {
+			t.Fatalf("status = %d, want a refusal", out.status)
+		}
+		assertNotDelivered(t, out, out.status)
+		t.Logf("Transfer-Encoding gzip: proxy answered %d (%s)", out.status, out.access.ResponseCodeDetails)
+	})
+	t.Run("HTTP/2 body without Content-Length has no 920180", func(t *testing.T) {
+		body := formBody("item", "whale")
+		out := runOnBudget(t, "T11", "h2 chunked clean", h2c, sendOpts{method: http.MethodPost, path: "/api/orders", body: body, chunked: true})
+		assertDelivered(t, out, body)
+		for _, m := range eventFor(t, out)["matched_rules"].([]any) {
+			if m.(map[string]any)["rule_id"] == float64(920180) {
+				t.Fatal("920180 matched an HTTP/2 request")
+			}
+		}
+	})
+}
+
 // A body far beyond what CRS inspects within the message budget must still
 // never reach the origin unless it was fully inspected and allowed: either
 // it is delivered intact, or the proxy gives up (504) and nothing is

@@ -26,7 +26,7 @@ func newEngine(t *testing.T, maxBody int) *Engine {
 }
 
 func httpReq(method, path string, headers ...string) *inspection.Request {
-	req := &inspection.Request{Headers: []inspection.Header{
+	req := &inspection.Request{Protocol: "HTTP/1.1", Headers: []inspection.Header{
 		{Name: ":method", Value: []byte(method)},
 		{Name: ":path", Value: []byte(path)},
 		{Name: ":authority", Value: []byte("app.gatewhale.test")},
@@ -458,5 +458,35 @@ func TestTokenLikeKeysWithheld(t *testing.T) {
 func TestBuiltWithoutFilesystemAccess(t *testing.T) {
 	if builtWithFSAccess {
 		t.Fatal("tests must run with -tags no_fs_access, as the engine does")
+	}
+}
+
+// The reported downstream protocol reaches CRS: an HTTP/2 body without
+// Content-Length does not trip rule 920180, while HTTP/1.1 does (S1-07).
+func TestDownstreamProtocolReachesCRS(t *testing.T) {
+	e := newEngine(t, 1<<20)
+	has920180 := func(protocol string) bool {
+		req := httpReq("POST", "/api", "content-type", "application/json")
+		req.Protocol = protocol
+		res, err := inspect(t, e, req, []byte(`{"q":"whale"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range res.Matches {
+			if m.RuleID == 920180 {
+				return true
+			}
+		}
+		return false
+	}
+	if has920180("HTTP/2") || !has920180("HTTP/1.1") {
+		t.Fatalf("920180 for HTTP/2=%v HTTP/1.1=%v, want only HTTP/1.1", has920180("HTTP/2"), has920180("HTTP/1.1"))
+	}
+	insp := e.NewRequest()
+	defer insp.Close()
+	req := httpReq("GET", "/")
+	req.Protocol = ""
+	if _, err := insp.InspectHeaders(bg, req); err == nil {
+		t.Fatal("missing protocol accepted")
 	}
 }

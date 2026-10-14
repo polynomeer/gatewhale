@@ -5,7 +5,6 @@ package integration
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 )
 
@@ -41,14 +40,6 @@ func TestBodiesDeliveredIntact(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				opts := sendOpts{method: http.MethodPost, path: "/t02", body: body, chunked: chunked}
 				o := run(t, "ALLOW", "large body "+name, p, opts)
-				// Near-limit bodies can exceed the 200 ms per-message budget on
-				// Docker Desktop (seen once in ~75 runs). That fails closed (504, no
-				// delivery) and is a tuning item for S2-05, so it gets one recorded
-				// retry rather than a silently longer timeout.
-				if o.status == http.StatusGatewayTimeout && o.rec == nil && strings.Contains(o.access.ResponseCodeDetails, "per-message_timeout") {
-					t.Logf("per-message timeout on an allowed body (fail closed, no delivery); retrying once")
-					o = run(t, "ALLOW", "large body retry "+name, p, opts)
-				}
 				assertDelivered(t, o, body)
 			})
 		}
@@ -99,6 +90,29 @@ func TestT04BodyTailBlockNotDelivered(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Envoy must report the downstream protocol on every stream (request.protocol
+// attribute); the Coraza engine refuses streams without it (S2-04).
+func TestRequestProtocolReportedOnEveryStream(t *testing.T) {
+	n := 0
+	for _, l := range serviceJSONLines(t, "engine") {
+		var e struct {
+			Msg      string `json:"msg"`
+			Protocol string `json:"request_protocol"`
+		}
+		if err := json.Unmarshal(l, &e); err != nil || e.Msg != "ext_proc stream opened" {
+			continue
+		}
+		n++
+		if e.Protocol != "HTTP/1.1" && e.Protocol != "HTTP/2" {
+			t.Fatalf("stream reported request_protocol %q", e.Protocol)
+		}
+	}
+	if n == 0 {
+		t.Fatal("no ext_proc streams observed")
+	}
+	t.Logf("request.protocol reported on all %d observed streams", n)
 }
 
 // Envoy must report BUFFERED in protocol_config on every stream so the

@@ -157,6 +157,8 @@ static_resources:
                       allow_mode_override: false
                       disable_immediate_response: false
                       message_timeout: 0.200s
+                      # The engine passes the real downstream protocol to CRS.
+                      request_attributes: ["request.protocol"]
                       processing_mode:
                         request_header_mode: SEND
                         request_body_mode: BUFFERED

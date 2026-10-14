@@ -137,14 +137,20 @@ func (r *request) InspectHeaders(_ context.Context, req *inspection.Request) (in
 		return reject(inspection.ReasonInvalidInput, nil), nil
 	}
 
+	switch req.Protocol {
+	case "HTTP/1.0", "HTTP/1.1", "HTTP/2":
+	default:
+		return inspection.PhaseResult{}, errors.New("corazaadapter: unknown downstream protocol")
+	}
+
 	tx := r.engine.waf.NewTransaction()
 	r.tx = tx
 	// The client address is not forwarded by the proxy yet; CRS rules that
 	// use REMOTE_ADDR see a fixed placeholder.
 	tx.ProcessConnection("0.0.0.0", 0, "0.0.0.0", 0)
-	// The proxy does not report the downstream protocol yet; CRS accepts
-	// HTTP/1.1 for every request it is given.
-	tx.ProcessURI(string(path), string(method), "HTTP/1.1")
+	// The downstream protocol comes from the proxy (request.protocol); CRS
+	// rules such as 920180 treat HTTP/2 differently.
+	tx.ProcessURI(string(path), string(method), req.Protocol)
 	tx.AddRequestHeader("Host", string(authority))
 	for _, h := range req.Headers {
 		if strings.HasPrefix(h.Name, ":") {
