@@ -1,10 +1,15 @@
 package main
 
 import (
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/polynomeer/gatewhale/internal/policy"
 )
 
 func TestSelectInspector(t *testing.T) {
@@ -60,5 +65,65 @@ func TestDebugListenRefusedInProduction(t *testing.T) {
 		"-debug-listen", "127.0.0.1:0", "-listen", "127.0.0.1:0"})
 	if err == nil || !strings.Contains(err.Error(), "debug-listen") {
 		t.Fatalf("err = %v, want debug-listen refusal", err)
+	}
+}
+
+// A reload swaps the snapshot only when every policy loads and the previous
+// snapshot has drained; otherwise the active one stays (T17 precondition).
+func TestReloadPolicies(t *testing.T) {
+	factory, err := selectInspector("development", "s0-marker", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	src, _ := os.ReadFile(filepath.Join("..", "..", "deploy", "dev", "policies", "dev-app-root.json"))
+	os.WriteFile(filepath.Join(dir, "root.json"), src, 0o600)
+	snap, err := loadPolicies(dir, factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &policy.Store{}
+	store.Activate(snap)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	lease, _ := store.Acquire()
+	before, _ := lease.Policy("00000000-0000-4000-8000-000000000101")
+
+	// An invalid file is refused; the active snapshot is untouched.
+	os.WriteFile(filepath.Join(dir, "root.json"), []byte(`{"failure_mode":"fail_open"}`), 0o600)
+	if reloadPolicies(dir, factory, store, log) {
+		t.Fatal("an invalid policy was activated")
+	}
+	// A valid change activates; the request holding the old lease keeps it.
+	changed := strings.Replace(string(src), `"q",`, `"q", "json.note",`, 1)
+	os.WriteFile(filepath.Join(dir, "root.json"), []byte(changed), 0o600)
+	if !reloadPolicies(dir, factory, store, log) {
+		t.Fatal("a valid change was refused")
+	}
+	if still, _ := lease.Policy("00000000-0000-4000-8000-000000000101"); still.Hash != before.Hash {
+		t.Fatal("an in-flight lease changed policy")
+	}
+	// While the old snapshot still drains, another reload waits for it
+	// and then applies.
+	done := make(chan bool)
+	go func() { done <- reloadPolicies(dir, factory, store, log) }()
+	select {
+	case <-done:
+		t.Fatal("a reload during draining did not wait")
+	case <-time.After(200 * time.Millisecond):
+	}
+	lease.Release()
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("the deferred reload failed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the deferred reload did not run after draining")
+	}
+	l2, _ := store.Acquire()
+	defer l2.Release()
+	if now, _ := l2.Policy("00000000-0000-4000-8000-000000000101"); now.Hash == before.Hash {
+		t.Fatal("new requests still see the old policy")
 	}
 }

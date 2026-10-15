@@ -187,6 +187,16 @@ func run(args []string) error {
 		go serveDebug(*debugListen, server, slots, policies, events, log)
 	}
 
+	// SIGHUP reloads the policy directory and swaps the snapshot atomically;
+	// requests in flight keep the snapshot they started with (T17).
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		for range hup {
+			reloadPolicies(*policyDir, factory, policies, log)
+		}
+	}()
+
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -274,6 +284,32 @@ func logDrops(log *slog.Logger, d map[string]uint64) {
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// reloadPolicies waits until no retired snapshot is still draining, then
+// builds a snapshot from dir and activates it, so at most two snapshots are
+// ever live and a reload is deferred, not lost, while a slow request holds
+// the previous one (docs/03). The directory is read after the wait, so the
+// latest file contents apply. Any failure keeps the active snapshot: a bad
+// policy file never removes protection. It reports whether the new
+// snapshot is active.
+func reloadPolicies(dir string, factory policy.EngineFactory, store *policy.Store, log *slog.Logger) bool {
+	select {
+	case <-store.DrainDone():
+	default:
+		log.Info("policy reload waits for requests on the previous snapshot")
+		<-store.DrainDone()
+	}
+	snap, err := loadPolicies(dir, factory)
+	if err == nil {
+		err = store.Activate(snap)
+	}
+	if err != nil {
+		log.Error("policy reload refused; keeping the active snapshot", slog.String("error", err.Error()))
+		return false
+	}
+	log.Info("policies reloaded", slog.Int("routes", snap.Len()))
+	return true
+}
 
 // loadPolicies reads every *.json file in dir, in name order, into one
 // snapshot. Any invalid file fails the whole load.

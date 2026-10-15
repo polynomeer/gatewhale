@@ -58,7 +58,7 @@ envoy-render: ## Render the dev Envoy config with GW_MESSAGE_TIMEOUT
 	@echo "envoy-render: message_timeout $(GW_MESSAGE_TIMEOUT)"
 
 dev-up: build-linux envoy-render ## Start the S0 dev stack (Envoy, engine, recording origin)
-	GW_ENVOY_CONFIG=./.generated/envoy.yaml GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) $(COMPOSE) up -d --build --wait
+	GW_ENVOY_CONFIG=./.generated/envoy.yaml GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) GW_POLICY_DIR=$(or $(GW_POLICY_DIR),./policies) $(COMPOSE) up -d --build --wait
 
 dev-down: ## Stop the dev stack and remove its containers and networks
 	$(COMPOSE) down --remove-orphans
@@ -79,7 +79,9 @@ test-integration: ## Run both Envoy integration suites on fresh dev stacks (KEEP
 # inspector, S0 non-delivery and failure tests) or s1 (real Coraza and CRS).
 integration-suite:
 	@$(MAKE) dev-down >/dev/null 2>&1 || true
-	@GW_INSPECTOR=$(GW_INSPECTOR) GW_S0_ALLOW_CRASH=$(GW_S0_ALLOW_CRASH) $(MAKE) dev-up
+	@# A writable copy of the dev policies, so tests can change one and reload (T17).
+	@rm -rf tests/integration/out/policies && mkdir -p tests/integration/out && cp -R deploy/dev/policies tests/integration/out/policies
+	@GW_INSPECTOR=$(GW_INSPECTOR) GW_S0_ALLOW_CRASH=$(GW_S0_ALLOW_CRASH) GW_POLICY_DIR=../../tests/integration/out/policies $(MAKE) dev-up
 	@status=0; GW_SUITE=$(SUITE) GW_INSPECTOR=$(GW_INSPECTOR) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) $(GO) test -tags integration,$(GO_TAGS) -count=1 -v $(if $(RUN),-run '$(RUN)') ./tests/integration/... || status=$$?; \
 	  mkdir -p tests/integration/out; \
 	  $(COMPOSE) logs --no-color --no-log-prefix envoy > tests/integration/out/$(SUITE)-envoy.log 2>&1; \

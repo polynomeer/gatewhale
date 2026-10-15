@@ -251,3 +251,21 @@ func eventFieldNames(p Policy) map[string]bool {
 	}
 	return out
 }
+
+// Len reports how many routes the snapshot has policies for.
+func (s *Snapshot) Len() int { return len(s.byRoute) }
+
+// DrainDone returns a channel that is closed once no retired snapshot is
+// still held by requests; it is already closed when none is draining.
+// A new snapshot can be activated after it closes (docs/03: consecutive
+// deployments wait for the previous drain).
+func (st *Store) DrainDone() <-chan struct{} {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.draining == nil {
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
+	return st.draining.Drained()
+}

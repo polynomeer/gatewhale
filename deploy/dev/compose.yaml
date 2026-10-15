@@ -41,7 +41,9 @@ services:
       # Must equal the rendered Envoy message_timeout (make GW_MESSAGE_TIMEOUT).
       - -body-timeout-base=${GW_MESSAGE_TIMEOUT:-0.200s}
     volumes:
-      - ./policies:/etc/gatewhale/policies:ro
+      # make test-integration mounts a writable copy (GW_POLICY_DIR) so tests
+      # can change a policy and send SIGHUP to reload it (T17).
+      - ${GW_POLICY_DIR:-./policies}:/etc/gatewhale/policies:ro
     ports:
       - "127.0.0.1:19902:9902"
     networks:

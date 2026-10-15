@@ -269,6 +269,7 @@ type engineLine struct {
 	ReasonCode     string `json:"reason_code"`
 	HTTPStatus     int    `json:"http_status"`
 	BodyBytesSeen  int64  `json:"body_bytes_seen"`
+	PolicyHash     string `json:"policy_hash"`
 	BodyMode       string `json:"protocol_config_body_mode"`
 	SiteID         string `json:"site_id"`
 	RouteID        string `json:"route_id"`
