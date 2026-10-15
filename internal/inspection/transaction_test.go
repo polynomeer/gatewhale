@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
@@ -24,9 +25,11 @@ type fakeInspector struct {
 	started            int
 	closeCalls         int
 	closeErr           error
+	exceptions         []RuleException // seen by the last InspectHeaders
 }
 
-func (f *fakeInspector) InspectHeaders(context.Context, *Request) (PhaseResult, error) {
+func (f *fakeInspector) InspectHeaders(_ context.Context, req *Request) (PhaseResult, error) {
+	f.exceptions = append([]RuleException(nil), req.Exceptions...)
 	return f.headerRes, f.headerErr
 }
 
@@ -852,5 +855,62 @@ func TestEncodingAndCharsetChecks(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// T21 and T22 (domain part): a request applies exactly the exceptions for
+// its path (without the query) and method that had not expired when it
+// started, and keeps that set even if one expires while it runs.
+func TestExceptionSetPinnedAtRequestStart(t *testing.T) {
+	t0 := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
+	defer func() { clock = time.Now }()
+	exc := RuleException{Path: "/api/articles", Method: "POST", RuleID: 941100, Collection: "ARGS", Name: "json.content", ExpiresAt: t0.Add(time.Second)}
+	settings := Settings{Mode: ModeBlock, Limits: Limits{MaxBodyBytes: 64, JSON: jsonLimits, Form: formLimits},
+		AllowedMethods: []string{"GET", "POST"}, ContentTypes: []string{"application/json"}, Exceptions: []RuleException{exc}}
+	req := func(method, path string) Request {
+		return Request{Headers: []Header{{Name: ":method", Value: []byte(method)}, {Name: ":path", Value: []byte(path)},
+			{Name: "content-type", Value: []byte("application/json")}}}
+	}
+	run := func(start time.Time, headersAt time.Time, r Request) []RuleException {
+		clock = func() time.Time { return start }
+		f := &fakeInspector{}
+		tx := NewTransaction(f, settings, nil)
+		clock = func() time.Time { return headersAt }
+		tx.Headers(ctx, r, false)
+		tx.Close()
+		return f.exceptions
+	}
+	if got := run(t0, t0, req("POST", "/api/articles")); len(got) != 1 {
+		t.Fatalf("matching request got %v", got)
+	}
+	if got := run(t0, t0, req("POST", "/api/articles?draft=1")); len(got) != 1 {
+		t.Fatalf("the query must not change the path: %v", got)
+	}
+	// Started before expiry, headers processed after: the start decides.
+	if got := run(t0, t0.Add(time.Hour), req("POST", "/api/articles")); len(got) != 1 {
+		t.Fatalf("request that started before expiry lost its exception: %v", got)
+	}
+	for name, r := range map[string]Request{
+		"adjacent path":  req("POST", "/api/articles/1"),
+		"prefix path":    req("POST", "/api/articlesx"),
+		"other method":   req("GET", "/api/articles"),
+		"trailing slash": req("POST", "/api/articles/"),
+	} {
+		if got := run(t0, t0, r); len(got) != 0 {
+			t.Errorf("%s got %v", name, got)
+		}
+	}
+	if got := run(t0.Add(time.Second), t0.Add(time.Second), req("POST", "/api/articles")); len(got) != 0 {
+		t.Fatalf("request started at expiry got %v", got)
+	}
+	// A JSON field exception never covers a same-named query or form field.
+	if got := run(t0, t0, req("POST", "/api/articles?JSON.Content=x")); len(got) != 0 {
+		t.Fatalf("query field named like the JSON field got %v", got)
+	}
+	form := Request{Headers: []Header{{Name: ":method", Value: []byte("POST")}, {Name: ":path", Value: []byte("/api/articles")},
+		{Name: "content-type", Value: []byte("application/x-www-form-urlencoded")}}}
+	settings.ContentTypes = append(settings.ContentTypes, "application/x-www-form-urlencoded")
+	if got := run(t0, t0, form); len(got) != 0 {
+		t.Fatalf("form request got the JSON field exception: %v", got)
 	}
 }

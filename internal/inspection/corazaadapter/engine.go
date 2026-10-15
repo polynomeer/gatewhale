@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/corazawaf/coraza/v3"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
+	ruleVars "github.com/corazawaf/coraza/v3/types/variables"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/third_party/coreruleset"
@@ -116,6 +118,45 @@ type request struct {
 
 var errNoTransaction = errors.New("corazaadapter: body phase without a headers phase")
 
+// targetRemover is the per-transaction method Coraza's own
+// ctl:ruleRemoveTargetById uses. Exceptions are applied through it in Go,
+// so no exception value is ever written into SecLang (docs/05 section 3).
+// TestTargetRemovalAPI pins its presence and behavior in the pinned Coraza.
+type targetRemover interface {
+	RemoveRuleTargetByID(id int, variable ruleVars.RuleVariable, key string, keyRx *regexp.Regexp)
+}
+
+// exceptionCollections maps the collections an exception may name.
+var exceptionCollections = map[string]ruleVars.RuleVariable{
+	"ARGS":            ruleVars.Args,
+	"ARGS_GET":        ruleVars.ArgsGet,
+	"ARGS_POST":       ruleVars.ArgsPost,
+	"REQUEST_HEADERS": ruleVars.RequestHeaders,
+	"REQUEST_COOKIES": ruleVars.RequestCookies,
+}
+
+// applyExceptions removes each exception's field from its rule for this
+// transaction, before any rule runs. An exception that cannot be applied
+// fails the request rather than inspecting with a different policy (INV02).
+func applyExceptions(tx types.Transaction, es []inspection.RuleException) error {
+	if len(es) == 0 {
+		return nil
+	}
+	rm, ok := tx.(targetRemover)
+	if !ok {
+		return errors.New("corazaadapter: engine cannot apply exceptions")
+	}
+	for _, e := range es {
+		v, ok := exceptionCollections[e.Collection]
+		// An empty key would remove the whole collection from the rule.
+		if !ok || e.Name == "" || e.RuleID <= 0 {
+			return errors.New("corazaadapter: invalid exception")
+		}
+		rm.RemoveRuleTargetByID(e.RuleID, v, strings.ToLower(e.Name), nil)
+	}
+	return nil
+}
+
 // InspectHeaders runs phase 1. CRS in anomaly scoring mode normally only
 // scores here; the blocking evaluation runs in phase 2.
 func (r *request) InspectHeaders(_ context.Context, req *inspection.Request) (inspection.PhaseResult, error) {
@@ -165,6 +206,9 @@ func (r *request) InspectHeaders(_ context.Context, req *inspection.Request) (in
 		tx.AddRequestHeader(h.Name, string(h.Value))
 	}
 	r.processor = bodyProcessor(contentType)
+	if err := applyExceptions(tx, req.Exceptions); err != nil {
+		return inspection.PhaseResult{}, err
+	}
 
 	it := tx.ProcessRequestHeaders()
 	vars, err := variables(tx)

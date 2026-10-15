@@ -280,6 +280,7 @@ func TestEventMasksClientNamesBeforeQueueing(t *testing.T) {
 		{RuleID: 941100, Category: "<" + secret + ">", TargetName: "ARGS:q"},
 		{RuleID: 932100, Category: "rce", TargetName: secret},
 	}
+	in.FieldNames = map[string]bool{"q": true, strings.ToLower(secret): true}
 	ev, err := NewEvent(in)
 	if err != nil {
 		t.Fatal(err)
@@ -321,5 +322,32 @@ func TestEventMasksClientNamesBeforeQueueing(t *testing.T) {
 		if !target.MatchString(m.TargetName) || !cat.MatchString(m.Category) {
 			t.Fatalf("%+v violates the schema patterns", m)
 		}
+	}
+}
+
+// Only names the policy declares are recorded; an undeclared ordinary name
+// is masked too (S3-04).
+func TestEventRecordsOnlyDeclaredFieldNames(t *testing.T) {
+	in := allowInput()
+	in.Verdict.WouldBlock = true
+	in.Verdict.Mode = inspection.ModeDetectOnly
+	in.Verdict.Reason = inspection.ReasonSignatureMatch
+	in.Verdict.Matches = []inspection.RuleMatch{
+		{RuleID: 942100, Category: "sqli", TargetName: "ARGS:Q"},
+		{RuleID: 941100, Category: "xss", TargetName: "ARGS:note"},
+		{RuleID: 920100, Category: "protocol", TargetName: "REQUEST_FILENAME"},
+	}
+	in.FieldNames = map[string]bool{"q": true}
+	ev, err := NewEvent(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ev.MatchedRules; got[0].TargetName != "ARGS:Q" || got[1].TargetName != "ARGS:*" || got[2].TargetName != "REQUEST_FILENAME" {
+		t.Fatalf("matched rules = %+v", got)
+	}
+	in.FieldNames = nil
+	ev, _ = NewEvent(in)
+	if ev.MatchedRules[0].TargetName != "ARGS:*" {
+		t.Fatalf("nil allowlist kept %s", ev.MatchedRules[0].TargetName)
 	}
 }

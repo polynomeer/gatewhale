@@ -1441,6 +1441,14 @@ components:
             - expires_at
           minItems: 0
           maxItems: 100
+        event_field_names:
+          type: array
+          description: Field names that security events may record verbatim; any other client-chosen name is recorded as *. Exception target names are always allowed.
+          items:
+            type: string
+            pattern: '^[A-Za-z0-9_.\-\[\]]{1,128}$'
+          maxItems: 200
+          uniqueItems: true
       required:
       - schema_version
       - site_id

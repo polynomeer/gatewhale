@@ -314,3 +314,19 @@ func cancelledVerdict(mode Mode, coverage Coverage, bodyBytes int64) Verdict {
 	return Verdict{Decision: DecisionCancelled, Inspection: coverage, Reason: ReasonClientCancelled, Mode: mode,
 		BodyBytesSeen: bodyBytes}
 }
+
+// MaskUndeclared replaces the key of every match target that is not in
+// declared (lowercase names) with Withheld, so security events record only
+// field names the policy declares (S3-04, docs/09 section 6). A nil set
+// declares nothing. It runs after BoundMatches, whose shape rules still
+// apply to declared names.
+func MaskUndeclared(ms []RuleMatch, declared map[string]bool) []RuleMatch {
+	out := make([]RuleMatch, len(ms))
+	for i, m := range ms {
+		if variable, key, ok := strings.Cut(m.TargetName, ":"); ok && key != Withheld && !declared[strings.ToLower(key)] {
+			m.TargetName = variable + ":" + Withheld
+		}
+		out[i] = m
+	}
+	return out
+}

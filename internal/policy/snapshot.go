@@ -3,7 +3,9 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
@@ -79,7 +81,9 @@ func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
 			Hash:   hash,
 			Engine: eng,
 			Settings: inspection.Settings{
-				Mode: inspection.Mode(p.Mode),
+				Mode:            inspection.Mode(p.Mode),
+				Exceptions:      exceptions(p),
+				EventFieldNames: eventFieldNames(p),
 				Limits: inspection.Limits{
 					MaxBodyBytes: int64(p.Limits.BodyBytes),
 					JSON: jsoncheck.Limits{
@@ -221,4 +225,29 @@ func (l *Lease) Release() bool {
 	l.released = true
 	l.store.release(l.snap)
 	return true
+}
+
+// exceptions converts a validated policy's exceptions; Parse has checked
+// every field, including that expires_at is RFC 3339 UTC.
+func exceptions(p Policy) []inspection.RuleException {
+	out := make([]inspection.RuleException, 0, len(p.Exceptions))
+	for _, e := range p.Exceptions {
+		exp, _ := time.Parse(time.RFC3339, e.ExpiresAt)
+		out = append(out, inspection.RuleException{Path: e.ExactPath, Method: e.Method, RuleID: e.RuleID,
+			Collection: e.Target.Collection, Name: e.Target.Name, ExpiresAt: exp})
+	}
+	return out
+}
+
+// eventFieldNames is the policy's allowlist plus every exception target
+// name, lowercased, since exceptions already declare those fields.
+func eventFieldNames(p Policy) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range p.EventFieldNames {
+		out[strings.ToLower(n)] = true
+	}
+	for _, e := range p.Exceptions {
+		out[strings.ToLower(e.Target.Name)] = true
+	}
+	return out
 }

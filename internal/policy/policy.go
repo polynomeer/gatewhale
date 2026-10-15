@@ -26,6 +26,9 @@ type Policy struct {
 	AllowedMethods []string    `json:"allowed_methods"`
 	ContentTypes   []string    `json:"content_types"`
 	Exceptions     []Exception `json:"exceptions"`
+	// EventFieldNames are the client field names security events may
+	// record verbatim (S3-04); every other name is recorded as *.
+	EventFieldNames []string `json:"event_field_names,omitempty"`
 }
 
 // Exception removes one CRS detection rule for one field on one exact path
@@ -84,6 +87,10 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 //
 // Errors name the field and rule only; the document is the caller's own.
 func Validate(b []byte, now time.Time) (Policy, error) {
+	return validate(b, now, true)
+}
+
+func validate(b []byte, now time.Time, requireFuture bool) (Policy, error) {
 	// encoding/json would replace invalid UTF-8 and lone surrogates with
 	// U+FFFD; refuse them as Canonical does, so a document Validate accepts
 	// always has exactly one canonical form.
@@ -105,27 +112,22 @@ func Validate(b []byte, now time.Time) (Policy, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Policy{}, errors.New("policy: trailing data after the policy object")
 	}
-	if err := p.validate(now); err != nil {
+	if err := p.validate(now, requireFuture); err != nil {
 		return Policy{}, fmt.Errorf("policy %s: %w", p.RouteID, err)
 	}
 	return p, nil
 }
 
-// Parse validates a policy for the engine to enforce now. Exceptions pass
-// validation but are not applied before S3-04, so a policy that has any is
-// refused rather than enforced without them (docs/02 section 5).
+// Parse validates a stored policy version for the engine. It applies every
+// rule Validate does except that exceptions may already have expired: a
+// node restarting after an exception's expiry must still load the policy,
+// and each request applies only the exceptions unexpired at its start
+// (docs/05 section 4, T22).
 func Parse(b []byte) (Policy, error) {
-	p, err := Validate(b, time.Now())
-	if err != nil {
-		return Policy{}, err
-	}
-	if len(p.Exceptions) != 0 {
-		return Policy{}, fmt.Errorf("policy %s: exceptions are not applied yet (S3-04)", p.RouteID)
-	}
-	return p, nil
+	return validate(b, time.Time{}, false)
 }
 
-func (p Policy) validate(now time.Time) error {
+func (p Policy) validate(now time.Time, requireFuture bool) error {
 	switch {
 	case p.SchemaVersion != 1:
 		return fmt.Errorf("schema_version %d, want 1", p.SchemaVersion)
@@ -152,7 +154,15 @@ func (p Policy) validate(now time.Time) error {
 	if err := uniqueIn("content_types", p.ContentTypes, 3, "application/json", "application/x-www-form-urlencoded", "multipart/form-data"); err != nil {
 		return err
 	}
-	return p.validateExceptions(now)
+	seen := map[string]bool{}
+	for _, n := range p.EventFieldNames {
+		// Coraza and the event masking compare names case-insensitively.
+		if seen[strings.ToLower(n)] {
+			return errors.New("event_field_names repeats a name (case-insensitively)")
+		}
+		seen[strings.ToLower(n)] = true
+	}
+	return p.validateExceptions(now, requireFuture)
 }
 
 // Field names in exception targets become part of the generated rule
@@ -166,7 +176,7 @@ var targetNames = map[string]*regexp.Regexp{
 	"REQUEST_COOKIES": regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,128}$`),
 }
 
-func (p Policy) validateExceptions(now time.Time) error {
+func (p Policy) validateExceptions(now time.Time, requireFuture bool) error {
 	allowed := map[string]bool{}
 	for _, m := range p.AllowedMethods {
 		allowed[m] = true
@@ -188,12 +198,16 @@ func (p Policy) validateExceptions(now time.Time) error {
 		if !allowed[e.Method] {
 			return fmt.Errorf("%s.method %s is not in allowed_methods", at, e.Method)
 		}
-		if !detectionRuleIDs()[e.RuleID] {
+		inspected, ok := detectionRuleIDs()[e.RuleID]
+		if !ok {
 			return fmt.Errorf("%s.rule_id %d is not a detection rule of the pinned CRS", at, e.RuleID)
 		}
 		pattern, ok := targetNames[e.Target.Collection]
 		if !ok {
 			return fmt.Errorf("%s.target.collection %q is not supported", at, e.Target.Collection)
+		}
+		if !inspected[e.Target.Collection] {
+			return fmt.Errorf("%s: rule %d does not inspect %s, so the exception would have no effect", at, e.RuleID, e.Target.Collection)
 		}
 		if !pattern.MatchString(e.Target.Name) {
 			return fmt.Errorf("%s.target.name has characters not allowed for %s", at, e.Target.Collection)
@@ -217,7 +231,7 @@ func (p Policy) validateExceptions(now time.Time) error {
 		if err != nil {
 			return fmt.Errorf("%s.expires_at is not an RFC 3339 time", at)
 		}
-		if !exp.After(now) {
+		if requireFuture && !exp.After(now) {
 			return fmt.Errorf("%s.expires_at is not in the future", at)
 		}
 	}
@@ -302,7 +316,7 @@ func uniqueIn(field string, values []string, max int, allowed ...string) error {
 // duplicate keys, so names are checked here before decoding.
 var schemaKeys = map[string]map[string]bool{
 	"": set("schema_version", "site_id", "route_id", "mode", "failure_mode", "crs", "limits",
-		"allowed_methods", "content_types", "exceptions"),
+		"allowed_methods", "content_types", "exceptions", "event_field_names"),
 	"crs": set("paranoia_level", "inbound_threshold"),
 	"limits": set("body_bytes", "json_depth", "json_keys", "field_count", "field_name_bytes",
 		"field_value_bytes", "multipart_parts", "multipart_header_bytes"),

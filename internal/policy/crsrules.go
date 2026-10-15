@@ -26,15 +26,18 @@ var disruptive = regexp.MustCompile(`[",\s](block|pass|deny|drop|allow),`)
 
 var (
 	detectionRulesOnce sync.Once
-	detectionRules     map[int]bool
+	detectionRules     map[int]map[string]bool
 )
 
 // detectionRuleIDs returns the IDs of the pinned CRS request rules tagged
 // attack-* whose action is block, the only rules an exception may name
-// (docs/05 section 4).
-func detectionRuleIDs() map[int]bool {
+// (docs/05 section 4), each with the collections the rule inspects.
+// Coraza removes an exception target only from a rule variable of exactly
+// that collection, so an exception for a collection the rule does not
+// inspect would silently do nothing.
+func detectionRuleIDs() map[int]map[string]bool {
 	detectionRulesOnce.Do(func() {
-		detectionRules = map[int]bool{}
+		detectionRules = map[int]map[string]bool{}
 		files, err := fs.Glob(coreruleset.FS, "rules/*.conf")
 		if err != nil {
 			panic("policy: CRS rules: " + err.Error())
@@ -61,7 +64,7 @@ func detectionRuleIDs() map[int]bool {
 					continue
 				}
 				if id, err := strconv.Atoi(m[1]); err == nil {
-					detectionRules[id] = true
+					detectionRules[id] = ruleCollections(rule)
 				}
 			}
 		}
@@ -78,4 +81,22 @@ func stripComments(rule string) string {
 		}
 	}
 	return strings.Join(kept, "\n")
+}
+
+// ruleCollections returns the collections named in a rule's variable list,
+// the first field after "SecRule" (the split above removed "Sec"):
+// "Rule ARGS|!ARGS:x|REQUEST_HEADERS:User-Agent|&TX:y ...". Negations,
+// counts, and keys are dropped; only the collection names remain.
+func ruleCollections(rule string) map[string]bool {
+	out := map[string]bool{}
+	fields := strings.Fields(rule)
+	if len(fields) < 2 || fields[0] != "Rule" {
+		return out
+	}
+	for _, v := range strings.Split(fields[1], "|") {
+		v = strings.TrimLeft(v, "!&")
+		name, _, _ := strings.Cut(v, ":")
+		out[name] = true
+	}
+	return out
 }

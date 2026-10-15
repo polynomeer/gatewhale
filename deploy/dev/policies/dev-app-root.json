@@ -18,7 +18,34 @@
     "multipart_parts": 32,
     "multipart_header_bytes": 8192
   },
-  "allowed_methods": ["GET", "POST"],
-  "content_types": ["application/json", "application/x-www-form-urlencoded", "multipart/form-data"],
-  "exceptions": []
+  "allowed_methods": [
+    "GET",
+    "POST"
+  ],
+  "content_types": [
+    "application/json",
+    "application/x-www-form-urlencoded",
+    "multipart/form-data"
+  ],
+  "exceptions": [
+    {
+      "id": "00000000-0000-4000-8000-0000000e0001",
+      "exact_path": "/api/articles",
+      "method": "POST",
+      "rule_id": 941100,
+      "target": {
+        "collection": "ARGS",
+        "name": "json.content"
+      },
+      "reason": "dev fixture for T21: article content is reviewed HTML",
+      "owner": "dev-fixture",
+      "expires_at": "2099-01-01T00:00:00Z"
+    }
+  ],
+  "event_field_names": [
+    "q",
+    "note",
+    "json.q",
+    "json.title"
+  ]
 }

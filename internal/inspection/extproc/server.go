@@ -170,6 +170,7 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 			RequestID: requestID, NodeID: s.cfg.NodeID,
 			SiteID: route.SiteID, RouteID: route.RouteID, PolicyHash: policyHash,
 			Verdict: v, Started: started, Finished: time.Now(),
+			FieldNames: settings.EventFieldNames,
 		})
 		if s.OnClose != nil {
 			s.OnClose(requestID, v)

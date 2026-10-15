@@ -151,8 +151,9 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
   - 증거: `make check` 통과(서식 변형 불변, UTF-16 키 순서, 정수 규칙, 모호한 입력 거부, 멱등성, 예제 해시 고정 시험), 예제 해시 8d2eb6a9는 Python 표준 json 정렬 직렬화와 같습니다. `make test-integration GW_MESSAGE_TIMEOUT=1s RUN='TestT01NormalRequests|TestS1T01NormalRequests|TestS1T31'` 통과 10개, 실패 0개이고 엔진 policy_hash가 정규화 해시로 바뀌었습니다. 전체 통합 시험은 미실행입니다. invariant-reviewer 위반 없음, Validate와 Canonical의 입력 차이 1건을 반영했습니다.
 - [x] S3-03 호스트 정확 일치와 exact 및 segment_prefix 라우트 선택과 fuzz 대상을 구현합니다.
   - 증거: `make check` 통과(docs/05 1절 사례, 등록 거부, 개발 Envoy 사이트 라우트의 YAML 파싱 기반 순서와 정합 시험), `go test -fuzz FuzzSelect -fuzztime 60s` 통과(Select, 문서 기준 구현, Ordered 첫 일치가 일치)입니다. Envoy 설정은 바뀌지 않아 통합 시험은 미실행입니다. invariant-reviewer 위반 없음, 지적 3건(순서 시험의 느슨한 파싱, 계약 차이, 경로 패턴의 역추적 위험)을 반영했습니다.
-- [ ] S3-04 경로와 메서드와 규칙과 대상으로 제한한 예외 생성과 만료 집합 사전 컴파일을 구현합니다. T21과 T22입니다.
+- [x] S3-04 경로와 메서드와 규칙과 대상으로 제한한 예외 생성과 만료 집합 사전 컴파일을 구현합니다. T21과 T22입니다.
   - 추가 범위: 보안 이벤트의 필드 이름 마스킹을 정책에 선언한 필드 이름 허용 목록으로 바꿉니다. 현재 길이와 숫자 수 기준은 숫자가 적은 짧은 토큰을 남길 수 있습니다(S2-07 검토, docs/09 6절).
+  - 증거: `make check` 통과(도메인의 경로, 질의, 메서드, 시작 시각 고정과 만료 경계 및 이름이 겹치는 질의와 폼 제외, 실제 Coraza에서 규칙 하나와 필드 하나만 제외, RemoveRuleTargetByID 적합성, 규칙이 검사하는 컬렉션만 허용, 이벤트 허용 목록 시험)입니다. 검토 반영 전 `make test-integration GW_MESSAGE_TIMEOUT=1s` 두 묶음 통과 116개, 실패 0개, 반영 후 `RUN='TestS3T21|TestS1T31|TestT27'` 통과 4개, 실패 0개입니다. T21은 제외 경로만 전달되고 인접 경로, 끝 슬래시, 다른 메서드, 다른 필드, 같은 이름의 질의와 폼은 403이며 원본 미도달입니다. 만료 집합 사전 컴파일 대신 요청 시작 시각으로 활성 예외를 고릅니다(ADR014). T22는 도메인 단위 시험만 있고 통합 시험은 미실행입니다. invariant-reviewer 위반 없음, ARGS 이름 겹침 1건을 반영했습니다.
 - [ ] S3-05 번호 붙은 PostgreSQL 마이그레이션과 불변 트리거 및 복합 외래 키를 구현합니다.
   - 추가 범위: routes.path_value와 sites.hostname에 routing.NewTable과 같은 문자, 길이, 소문자 CHECK를 둡니다. 지금 DDL 초안은 앞의 `/`만 확인합니다(S3-03 검토).
 - [ ] S3-06 사이트와 정책 및 버전 유스케이스와 같은 트랜잭션의 감사 기록 및 멱등키를 구현합니다.

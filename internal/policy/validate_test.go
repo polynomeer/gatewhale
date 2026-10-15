@@ -110,8 +110,8 @@ func TestExceptionSemantics(t *testing.T) {
 		"cookie": exception(func(e map[string]any) {
 			e["target"] = map[string]any{"collection": "REQUEST_COOKIES", "name": "pref_theme"}
 		}),
-		"query field":    exception(func(e map[string]any) { e["target"] = map[string]any{"collection": "ARGS_GET", "name": "q"} }),
-		"bracketed form": exception(func(e map[string]any) { e["target"] = map[string]any{"collection": "ARGS_POST", "name": "tags[]"} }),
+		"query field":    exception(func(e map[string]any) { e["target"] = map[string]any{"collection": "ARGS", "name": "q"} }),
+		"bracketed form": exception(func(e map[string]any) { e["target"] = map[string]any{"collection": "ARGS", "name": "tags[]"} }),
 		"trailing slash": exception(func(e map[string]any) { e["exact_path"] = "/api/articles/" }),
 		"sqli rule":      exception(func(e map[string]any) { e["rule_id"] = 942100 }),
 		"root path":      exception(func(e map[string]any) { e["exact_path"] = "/" }),
@@ -142,19 +142,25 @@ func TestExceptionSemantics(t *testing.T) {
 		"uppercase header": withExceptions(exception(func(e map[string]any) {
 			e["target"] = map[string]any{"collection": "REQUEST_HEADERS", "name": "X-Note"}
 		})),
-		"colon in field":      withExceptions(exception(func(e map[string]any) { e["target"] = map[string]any{"collection": "ARGS", "name": "a:b"} })),
-		"control in owner":    withExceptions(exception(func(e map[string]any) { e["owner"] = "ops\x00" })),
-		"short reason":        withExceptions(exception(func(e map[string]any) { e["reason"] = "ok" })),
-		"too many exceptions": withExceptions(manyExceptions(101)...),
+		"colon in field":                       withExceptions(exception(func(e map[string]any) { e["target"] = map[string]any{"collection": "ARGS", "name": "a:b"} })),
+		"control in owner":                     withExceptions(exception(func(e map[string]any) { e["owner"] = "ops\x00" })),
+		"collection the rule does not inspect": withExceptions(exception(func(e map[string]any) { e["target"] = map[string]any{"collection": "ARGS_POST", "name": "content"} })),
+		"short reason":                         withExceptions(exception(func(e map[string]any) { e["reason"] = "ok" })),
+		"too many exceptions":                  withExceptions(manyExceptions(101)...),
 	}
 	for name, doc := range bad {
 		if _, err := Validate(doc, now); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	// Valid exceptions still are not enforced by the engine before S3-04.
-	if _, err := Parse(withExceptions(exception(func(e map[string]any) { e["expires_at"] = "2099-01-01T00:00:00Z" }))); err == nil || !strings.Contains(err.Error(), "S3-04") {
-		t.Fatalf("Parse with exceptions: %v", err)
+	// The engine loads stored versions whose exceptions have expired since;
+	// creating a version with one is refused.
+	expired := withExceptions(exception(func(e map[string]any) { e["expires_at"] = "2020-01-01T00:00:00Z" }))
+	if p, err := Parse(expired); err != nil || len(p.Exceptions) != 1 {
+		t.Fatalf("Parse with an expired exception: %v", err)
+	}
+	if _, err := Validate(expired, now); err == nil {
+		t.Fatal("Validate accepted an expired exception")
 	}
 }
 
@@ -172,15 +178,18 @@ func manyExceptions(n int) []map[string]any {
 func TestDetectionRuleIndex(t *testing.T) {
 	ids := detectionRuleIDs()
 	for _, id := range []int{920170, 930100, 932230, 941100, 942100, 944100} {
-		if !ids[id] {
+		if ids[id] == nil {
 			t.Errorf("detection rule %d missing", id)
 		}
 	}
 	// 921170 and 922150 are tagged attack-* but only count (pass).
 	for _, id := range []int{901100, 905100, 911011, 921170, 922150, 949110, 949111, 959100, 980170} {
-		if ids[id] {
+		if ids[id] != nil {
 			t.Errorf("non-detection rule %d indexed", id)
 		}
+	}
+	if c := ids[941100]; !c["ARGS"] || !c["REQUEST_COOKIES"] || !c["REQUEST_HEADERS"] || c["ARGS_POST"] || c["TX"] {
+		t.Errorf("941100 collections = %v", c)
 	}
 	// Pinned for CRS v4.25.2; a CRS update must review this number.
 	if len(ids) != 281 {

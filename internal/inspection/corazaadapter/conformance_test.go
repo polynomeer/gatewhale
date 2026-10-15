@@ -491,3 +491,16 @@ func FuzzFormMapping(f *testing.F) {
 		}
 	})
 }
+
+// Exceptions are applied through Coraza's per-transaction target removal,
+// the method its ctl:ruleRemoveTargetById action uses. It is not part of the
+// public Transaction interface, so its presence in the pinned version is
+// checked here.
+func TestTargetRemovalAPI(t *testing.T) {
+	waf := newWAF(t, "On")
+	tx := waf.NewTransaction()
+	defer finish(t, tx)
+	if _, ok := tx.(targetRemover); !ok {
+		t.Fatal("Coraza transactions no longer offer RemoveRuleTargetByID; exceptions cannot be applied")
+	}
+}

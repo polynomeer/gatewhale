@@ -541,3 +541,43 @@ func TestBodyLimitIsInclusive(t *testing.T) {
 		t.Fatalf("65-byte body: %+v, %v; want body_too_large", res, err)
 	}
 }
+
+// T21 (engine part): an exception stops exactly one rule from inspecting
+// exactly one field. <isindex> in a JSON value matches only rule 941100 at
+// PL1, so with the exception the request passes, and the same payload in
+// another field, or an exception for another rule, still matches.
+func TestExceptionRemovesOneRuleForOneField(t *testing.T) {
+	e := newEngine(t, 1<<20)
+	req := func(exc ...inspection.RuleException) *inspection.Request {
+		r := httpReq("POST", "/api/articles", "content-type", "application/json", "content-length", "24")
+		r.Exceptions = exc
+		return r
+	}
+	exc := inspection.RuleException{Path: "/api/articles", Method: "POST", RuleID: 941100, Collection: "ARGS", Name: "json.content"}
+	body := []byte(`{"content":"<isindex>"}`)
+	if res, err := inspect(t, e, req(), body); err != nil || res.Outcome != inspection.OutcomeSignature {
+		t.Fatalf("without exception: %+v, %v", res, err)
+	}
+	if res, err := inspect(t, e, req(exc), body); err != nil || res.Outcome != inspection.OutcomePass {
+		t.Fatalf("with exception: %+v, %v", res, err)
+	}
+	upper := exc
+	upper.Name = "JSON.Content"
+	if res, err := inspect(t, e, req(upper), body); err != nil || res.Outcome != inspection.OutcomePass {
+		t.Fatalf("names compare case-insensitively: %+v, %v", res, err)
+	}
+	other := []byte(`{"title":"<isindex>"}`)
+	if res, err := inspect(t, e, req(exc), other); err != nil || res.Outcome != inspection.OutcomeSignature {
+		t.Fatalf("other field: %+v, %v", res, err)
+	}
+	otherRule := exc
+	otherRule.RuleID = 941110
+	if res, err := inspect(t, e, req(otherRule), body); err != nil || res.Outcome != inspection.OutcomeSignature {
+		t.Fatalf("exception for another rule: %+v, %v", res, err)
+	}
+	bad := exc
+	bad.Name = ""
+	if _, err := inspect(t, e, req(bad), body); err == nil {
+		t.Fatal("an empty exception name would remove the whole collection; it must fail")
+	}
+}

@@ -59,6 +59,9 @@ type EventInput struct {
 	Verdict    inspection.Verdict
 	Started    time.Time
 	Finished   time.Time
+	// FieldNames are the lowercase field names the request's policy lets
+	// events record verbatim; others become *. Nil declares none.
+	FieldNames map[string]bool
 }
 
 var (
@@ -94,7 +97,7 @@ func NewEvent(in EventInput) (Event, error) {
 		id := LocalPolicyVersionID(in.PolicyHash)
 		ev.PolicyVersionID = &id
 	}
-	for _, m := range inspection.BoundMatches(v.Matches) {
+	for _, m := range inspection.MaskUndeclared(inspection.BoundMatches(v.Matches), in.FieldNames) {
 		ev.MatchedRules = append(ev.MatchedRules, MatchedRule{RuleID: m.RuleID, Category: m.Category, TargetName: m.TargetName})
 	}
 	if ev.InspectionMS < 0 {

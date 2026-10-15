@@ -7,6 +7,7 @@ import (
 	"mime"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
@@ -41,6 +42,23 @@ type Request struct {
 	// HTTP/1.1, or HTTP/2. Rules such as CRS 920180 depend on it.
 	Protocol string
 	Headers  []Header
+	// Exceptions are the policy exceptions active for this request: path
+	// and method match and the exception had not expired when the request
+	// started. The transaction fills it; the inspector applies them.
+	Exceptions []RuleException
+}
+
+// RuleException stops one detection rule from inspecting one field on one
+// exact path and method until it expires (docs/05 section 4). Policy
+// validation guarantees the rule inspects the collection and the name is a
+// plain field name.
+type RuleException struct {
+	Path       string
+	Method     string
+	RuleID     int
+	Collection string
+	Name       string
+	ExpiresAt  time.Time
 }
 
 // Get returns the first value of the named header, ignoring case.
@@ -157,7 +175,16 @@ type Settings struct {
 	// refuse requests instead of leaving them unrestricted.
 	AllowedMethods []string
 	ContentTypes   []string
+	// Exceptions are all the policy's exceptions; each request applies the
+	// ones active when it started (T21, T22).
+	Exceptions []RuleException
+	// EventFieldNames are the lowercase field names security events may
+	// record verbatim; nil records every client-chosen name as *.
+	EventFieldNames map[string]bool
 }
+
+// clock returns the request start time; tests replace it.
+var clock = time.Now
 
 // Transaction is the lifecycle of one request. It is owned by a single
 // goroutine (the ext_proc stream) and is not safe for concurrent use.
@@ -169,6 +196,7 @@ type Transaction struct {
 	onClose  func(Verdict)
 
 	state      State
+	started    time.Time // pins the active exception set (T22)
 	req        Request
 	verdict    Verdict
 	final      bool
@@ -186,7 +214,35 @@ func NewTransaction(engine Engine, settings Settings, onClose func(Verdict)) *Tr
 	if settings.Limits.MaxBodyBytes <= 0 {
 		settings.Limits.MaxBodyBytes = DefaultMaxBodyBytes
 	}
-	return &Transaction{engine: engine, settings: settings, onClose: onClose, state: StateNew}
+	return &Transaction{engine: engine, settings: settings, onClose: onClose, state: StateNew, started: clock()}
+}
+
+// activeExceptions selects the exceptions for this request: exact path
+// (without the query) and method, unexpired at the request's start. The set
+// is fixed for the whole request even if an exception expires meanwhile.
+//
+// Coraza keeps query, form, multipart, and flattened JSON values in one ARGS
+// collection, so a removal for "json.content" would also exempt a query or
+// form field literally named json.content. An exception for a JSON field
+// therefore applies only to a JSON body request whose query has no field
+// of that name; otherwise the request is fully inspected (ADR014). Other
+// ARGS names cover both the query and a form body, as backends that merge
+// them would read either.
+func (t *Transaction) activeExceptions(method, rawPath string, queryNames map[string]bool) []RuleException {
+	path, _, _ := strings.Cut(rawPath, "?")
+	var out []RuleException
+	for _, e := range t.settings.Exceptions {
+		if e.Path != path || e.Method != method || !t.started.Before(e.ExpiresAt) {
+			continue
+		}
+		name := strings.ToLower(e.Name)
+		if strings.HasPrefix(name, "json.") && strings.HasPrefix(e.Collection, "ARGS") &&
+			(t.mediaType != "application/json" || queryNames[name]) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // State returns the current lifecycle state.
@@ -248,12 +304,18 @@ func (t *Transaction) Headers(ctx context.Context, req Request, endOfStream bool
 		// check sees and the one the engine inspects must be the same.
 		return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
 	}
+	queryNames := map[string]bool{}
 	if _, query, ok := strings.Cut(string(path), "?"); ok {
-		if _, err := formcheck.Parse([]byte(query), t.settings.Limits.Form); err != nil {
+		fields, err := formcheck.Parse([]byte(query), t.settings.Limits.Form)
+		if err != nil {
 			return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
+		}
+		for _, f := range fields {
+			queryNames[strings.ToLower(f.Name)] = true
 		}
 	}
 
+	t.req.Exceptions = t.activeExceptions(string(method), string(path), queryNames)
 	t.insp = t.engine.NewRequest()
 	res, err := t.insp.InspectHeaders(ctx, &t.req)
 	if ctx.Err() != nil {
