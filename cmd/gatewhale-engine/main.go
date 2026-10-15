@@ -59,7 +59,7 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("gatewhale-engine", flag.ContinueOnError)
 	listen := fs.String("listen", "127.0.0.1:9000", "gRPC listen address for the proxy")
 	profile := fs.String("profile", "", "runtime profile: development or production (required)")
-	inspectorName := fs.String("inspector", "", "inspector implementation (required): coraza-crs, or s0-marker for development tests")
+	inspectorName := fs.String("inspector", "", "inspector implementation (required): coraza-crs, or s0-marker and coraza-nocrs for development tests and experiments")
 	logLevel := fs.String("log-level", "info", "debug, info, warn, or error")
 	proxyGeneration := fs.Uint64("proxy-generation", 0, "proxy configuration generation this engine serves (required)")
 	nodeID := fs.String("node-id", "", "UUID of this data node, recorded in security events (required)")
@@ -478,6 +478,17 @@ func selectInspector(profile, name string, allowCrash bool, trace func(string, [
 			return corazaadapter.NewEngine(corazaadapter.Config{
 				MaxBodyBytes: c.MaxBodyBytes, ParanoiaLevel: c.ParanoiaLevel, InboundThreshold: c.InboundThreshold,
 				Trace: trace, MarkerHeader: marker,
+			})
+		}, nil
+	case "coraza-nocrs":
+		// Performance experiment C (docs/11): parsing and transactions
+		// without any detection rule. Never a production inspector.
+		if profile == "production" {
+			return nil, errors.New("coraza-nocrs is an experiment-only inspector and is refused in the production profile")
+		}
+		return func(c policy.EngineConfig) (inspection.Engine, error) {
+			return corazaadapter.NewEngine(corazaadapter.Config{
+				MaxBodyBytes: c.MaxBodyBytes, ParanoiaLevel: c.ParanoiaLevel, InboundThreshold: c.InboundThreshold, WithoutCRS: true,
 			})
 		}, nil
 	case "s0-marker":

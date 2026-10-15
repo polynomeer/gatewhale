@@ -623,3 +623,20 @@ func TestTraceReportsRuleIDsAndMarker(t *testing.T) {
 		t.Fatalf("untraced: %+v %v", res, err)
 	}
 }
+
+// Experiment C compiles Coraza without CRS: requests pass, attacks are not
+// detected, and the input checks still apply.
+func TestWithoutCRSOnlyParses(t *testing.T) {
+	e, err := NewEngine(Config{MaxBodyBytes: 1 << 16, ParanoiaLevel: 1, InboundThreshold: 5, WithoutCRS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := inspect(t, e, httpReq("GET", "/search?q=1%27%20OR%20%271%27%3D%271"), nil)
+	if err != nil || res.Outcome != inspection.OutcomePass {
+		t.Fatalf("result %+v %v", res, err)
+	}
+	res, err = inspect(t, e, httpReq("POST", "/api", "content-type", "application/json"), []byte(`{"q":`))
+	if err != nil || res.Outcome != inspection.OutcomeReject {
+		t.Fatalf("malformed JSON without CRS: %+v %v", res, err)
+	}
+}

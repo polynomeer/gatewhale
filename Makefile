@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -147,6 +147,15 @@ test-crs: build-linux envoy-render ## Run the pinned CRS regression tests with g
 	  if [ -z "$(KEEP)" ]; then $(FTW_ENV) $(FTW_COMPOSE) down --remove-orphans >/dev/null 2>&1; fi; \
 	  echo "summary in $(FTW_OUT)/summary.json, classification in $(FTW_OUT)/classified.json"; \
 	  case "$$status" in 3) echo "new deliveries to the origin; see classified.json" >&2; exit 3;; 4) echo "go-ftw produced no result; see go-ftw.log" >&2; exit 4;; esac
+
+PERF_OUT = tests/perf/out
+
+perf: build-linux envoy-render ## Run the reduced performance matrix of S5-05 (several hours; results in tests/perf/out)
+	@$(MAKE) dev-down >/dev/null 2>&1 || true
+	@rm -rf $(PERF_OUT) && mkdir -p $(PERF_OUT)
+	@$(MAKE) -s build-linux >/dev/null
+	@docker compose -f deploy/dev/compose.yaml build >/dev/null
+	@OUT=$(CURDIR)/$(PERF_OUT) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) ./tests/perf/run.sh
 
 test-differential: ## Compare backend parsers (python3, node, ruby) with the WAF on accepted bodies
 	$(GO) test -tags differential,$(GO_TAGS) -count=1 -v ./tests/differential/

@@ -28,6 +28,8 @@ func TestSelectInspector(t *testing.T) {
 		{"development", "allow-all", false, false},
 		{"development", "coraza-crs", false, true},
 		{"production", "coraza-crs", false, true},
+		{"production", "coraza-nocrs", false, false},
+		{"development", "coraza-nocrs", false, true},
 		{"development", "coraza-crs", true, false},
 	}
 	for _, c := range cases {

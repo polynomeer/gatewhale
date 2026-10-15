@@ -213,7 +213,8 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
   - 증거: `make check` 통과(집합 형식 시험), `make test-integration GW_MESSAGE_TIMEOUT=1s RUN=TestS5Normal` 통과입니다. internal/normalset의 합성 정상 요청 25개(검색과 페이지, 아포스트로피와 한국어, 이메일과 URL 값, JSON 생성과 수정과 중첩과 마크다운과 긴 글, 폼, 멀티파트 폼 필드)가 dev 루트 정책(PL1 차단)에서 HTTP/1.1과 h2c 모두 원본에 같은 본문으로 전달됨을 확인했습니다. 처음 넣은 파일 파트와 값 안의 단독 LF는 docs/04의 설계대로 거부되어 집합을 브라우저가 실제로 보내는 형태(필드만, CRLF)로 고쳤고 그 이유를 집합 설명에 적었습니다. 실제 서비스 트래픽 표본은 없어 합성 요청입니다(OQ06).
 - [x] S5-04c 승인된 정상 요청을 차단하는 정책은 배포 전에 거부합니다(docs/05 7절의 정상 회귀 차단 시 즉시 중단, S5-01b에서 이월).
   - 증거: `make check` 통과(정책 normal_requests 의미 검사, 판정 함수의 차단과 탐지 전용 허용과 거부, 에이전트가 PL2 차단 정책을 self_test_failed로 거부하고 활성 버전 유지, 같은 요청의 탐지 전용 정책 활성화, 재기동 복원 시 재판정 없음), `make test-postgres` 통과 77개(검증이 PL2 차단 버전을 normal_request_blocked로 실패시키고 PL1 버전은 통과)입니다. 처음에는 내장 합성 집합을 노드 전체 스냅샷에 적용했으나, invariant-reviewer가 PL2 정책에서 정상 요청 일부가 차단되어 노드의 모든 배포와 재기동이 막히는 문제를 재현했고 사용자 결정으로 라우트별 승인 목록(정책의 선택 필드 normal_requests, 서명 번들로 전달)으로 바꿨습니다. 노드는 명령의 정책만 판정합니다. 합성 요청을 카나리에 보내는 장치는 v0.1에 두지 않습니다(docs/05 7절). `make test-multinode GW_MESSAGE_TIMEOUT=1s` 통과입니다. 재검토에서 openapi YAML 들여쓰기 오류를 찾아 고쳤고, 그동안 JSON만 보던 check-specs에 YAML 파싱을 더했습니다.
-- [ ] S5-05 11번 문서의 A부터 E 비교 성능 실험을 수행하고 보고서를 작성합니다.
+- [x] S5-05 11번 문서의 A부터 E 비교 성능 실험을 수행하고 보고서를 작성합니다.
+  - 증거: GW_MESSAGE_TIMEOUT=1s make perf 종료 코드 0, 결과 109줄입니다. 축소 행렬은 A~E, 본문 0/1/16/256 KiB, 100/500 RPS, 3회 반복과 D 램프입니다. 1 KiB 500 RPS에서 A 대비 D의 p95 증가는 약 23 ms로 초기 목표 10 ms 이하를 충족하지 못했습니다. D 1 KiB는 800 RPS까지 무오류였습니다. 보고서는 reports/s5_performance_report.md이고 원시 결과는 reports/s5/perf-results.jsonl입니다.
 - [ ] S5-06 SBOM, 라이선스 고지, 보안 제보 경로, 릴리스 점검표를 갖춥니다.
 - [ ] S5-07 전체 필수 시험 보고서와 출시 판정을 작성합니다.
 

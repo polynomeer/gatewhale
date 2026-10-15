@@ -1,0 +1,20 @@
+# Overlay on deploy/dev/compose.yaml for the performance experiments
+# (docs/11, S5-05, make perf). GW_INSPECTOR selects configuration B
+# (s0-marker), C (coraza-nocrs), or D and E (coraza-crs with the PL1 or
+# PL2 policy in GW_PERF_POLICIES); configuration A swaps in an Envoy
+# configuration without ext_proc. Diagnostic logging is at warn so the
+# per-request info line does not dominate the measurement; security events
+# are still written.
+services:
+  engine:
+    command:
+      - -listen=10.231.72.10:9000
+      - -profile=development
+      - -inspector=${GW_INSPECTOR:?set by make perf}
+      - -proxy-generation=1
+      - -node-id=00000000-0000-4000-8000-0000000000d1
+      - -policy-dir=/etc/gatewhale/policies
+      - -log-level=warn
+      - -body-timeout-base=${GW_MESSAGE_TIMEOUT:-0.200s}
+    volumes:
+      - ${GW_PERF_POLICIES:?set by make perf}:/etc/gatewhale/policies:ro

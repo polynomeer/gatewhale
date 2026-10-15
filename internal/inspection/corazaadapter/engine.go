@@ -35,6 +35,11 @@ type Config struct {
 	// receives matched values or other request data (INV08).
 	Trace        func(marker string, ruleIDs []int)
 	MarkerHeader string
+	// WithoutCRS, experiment only, compiles Coraza without the rule set to
+	// measure parsing and transaction cost alone (docs/11 configuration C).
+	// Nothing is detected; the engine binary refuses it outside the
+	// development profile.
+	WithoutCRS bool
 }
 
 // Engine is an immutable Coraza WAF with the embedded CRS. It is safe for
@@ -44,6 +49,7 @@ type Engine struct {
 	threshold    int
 	trace        func(marker string, ruleIDs []int)
 	markerHeader string
+	withoutCRS   bool
 }
 
 // GateWhale-generated rule IDs use 10000-19999, outside the CRS ranges.
@@ -101,15 +107,15 @@ SecAction "id:900110,phase:1,pass,t:none,nolog,setvar:tx.inbound_anomaly_score_t
 		// error callback is registered for the same reason (INV08).
 		"SecDebugLogLevel 0",
 		generatedRules,
-		crsSetup,
-		"Include crs-setup.conf.example",
-		"Include rules/*.conf",
 	}, "\n")
+	if !cfg.WithoutCRS {
+		directives += "\n" + strings.Join([]string{crsSetup, "Include crs-setup.conf.example", "Include rules/*.conf"}, "\n")
+	}
 	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(directives))
 	if err != nil {
 		return nil, fmt.Errorf("corazaadapter: compile WAF: %w", err)
 	}
-	return &Engine{waf: waf, threshold: cfg.InboundThreshold, trace: cfg.Trace, markerHeader: cfg.MarkerHeader}, nil
+	return &Engine{waf: waf, threshold: cfg.InboundThreshold, trace: cfg.Trace, markerHeader: cfg.MarkerHeader, withoutCRS: cfg.WithoutCRS}, nil
 }
 
 // NewRequest starts a per-request inspector. The Coraza transaction is
@@ -340,6 +346,14 @@ var blockingEvaluationRules = map[int]bool{949110: true, 949111: true}
 // both policy modes so parsing and limits are identical; the domain decides
 // whether a signature blocks or only sets would_block (ADR002).
 func (r *request) verdictFromScore(it *types.Interruption, vars plugintypes.TransactionVariables, passMatches []inspection.RuleMatch) (inspection.PhaseResult, error) {
+	if r.engine.withoutCRS {
+		// No rule set, so no score: only an unexpected interruption can
+		// stop the request, and it is an engine error, never a pass.
+		if it != nil {
+			return inspection.PhaseResult{}, fmt.Errorf("corazaadapter: interruption by rule %d without CRS", it.RuleID)
+		}
+		return inspection.PhaseResult{Outcome: inspection.OutcomePass, Matches: passMatches}, nil
+	}
 	if vars == nil {
 		v, err := variables(r.tx)
 		if err != nil {
