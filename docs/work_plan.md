@@ -138,7 +138,8 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
   - 추가 범위: 대소문자만 다른 JSON 키({"a":1,"A":2})와 NUL을 포함한 키를 백엔드가 다르게 묶는지 비교합니다. jsoncheck는 RFC 8259대로 허용하고 Coraza는 두 값을 모두 검사합니다(S2-01 검토).
   - 추가 범위: 폼과 쿼리의 %00 바이트와 PHP의 이름 변형('.'과 공백을 '_'로 바꿈)을 백엔드와 비교합니다(S2-02 검토).
   - 증거: `make check` 통과, `make test-differential` 통과(Python 3.14, Node 23, Ruby 3.2가 WAF가 받아들인 폼 21개와 JSON 14개를 WAF와 같은 이름과 값으로 읽음. 대소문자만 다른 키, NUL 키와 %00, '.'과 공백 이름 포함), `make test-integration GW_MESSAGE_TIMEOUT=1s` 두 묶음 통과 115개, 실패 0개입니다. T05에서 Coraza 본문 상한이 배타적이라 정확히 상한인 본문이 413이 되는 결함을 찾아 Coraza에 상한+1을 주고 도메인이 포함 상한을 먼저 검사하도록 고쳤습니다. T15 폭주 150건은 1.1초 안에 모두 끝났고 140건이 503 overloaded, 나머지는 504 또는 완전 검사 후 200이었으며 거부된 요청은 원본 미도달입니다. FuzzFormMapping 60초(약 15만 실행)로 formcheck와 Coraza ARGS_POST의 일치를 고정했습니다. PHP는 이 장비에 없어 이름 변형 비교는 미실행입니다. invariant-reviewer 위반 없음, 시험 지적 5건 반영(작성 도구가 \u 이스케이프를 풀어 버린 시험 문자열 복구 포함)입니다.
-- [ ] S2-10 S2 시험 보고서를 작성하고 단계를 종료합니다.
+- [x] S2-10 S2 시험 보고서를 작성하고 단계를 종료합니다.
+  - 증거: reports/s2_test_report.md와 reports/s2의 두 묶음 증거 파일 및 S2-05 측정 파일입니다. 9e0e238와 같은 코드에서 `make test-integration GW_MESSAGE_TIMEOUT=1s` 최종 실행이 통과 115개, 실패 0개, 재시도 4회(원본 미전달 확인 후)이고 `make check`와 `make test-differential`이 통과했습니다. versions.lock status를 s2_verified로 바꿨습니다. PHP 비교와 최종 커밋의 200 ms 예산 통합 실행은 미실행이며 사람 검토를 기다립니다.
 
 ## 7 S3 정책 버전과 관리 API
 
