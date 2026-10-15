@@ -159,7 +159,8 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
   - 증거: `make check` 통과, `make test-postgres` 통과(고정 PostgreSQL 17.11 이미지에서 시험 9개: 새 DB 적용과 재적용, 바뀐 마이그레이션과 모르는 버전 거부, 버전 불변과 정규화 바이트 해시 CHECK, 복합 외래 키의 사이트 분리, 정책당 진행 배포 하나, 완료 검증과 감사와 ACK 추가 전용, 호스트와 경로 CHECK가 routing.NewTable과 같은 판정)입니다. 드라이버와 방식은 ADR015입니다. 운영 역할 분리는 미실행입니다. 데이터 경로를 바꾸지 않아 통합 시험과 invariant-reviewer는 미실행입니다.
 - [x] S3-06 사이트와 정책 및 버전 유스케이스와 같은 트랜잭션의 감사 기록 및 멱등키를 구현합니다.
   - 증거: `make check` 통과, `make test-postgres` 통과(storage 9개, control 7개)입니다. 사이트, 정책, 버전 생성이 변경과 감사 기록과 멱등키 기록을 한 트랜잭션에 커밋하고, 같은 키의 같은 요청은 최초 결과(만료된 예외가 든 버전도), 다른 요청은 409, 동시 중복 8건은 사이트 하나만 만들었습니다. 다른 사이트의 라우트는 404, 정책과 다른 사이트를 가리키는 내용은 422, 동시 버전 생성 10건은 1부터 10으로 번호가 붙었습니다. 잘못된 ID와 키는 DB에 닿지 않고, DB 오류는 SQLSTATE만, 충돌은 고정 문구만 내보냅니다. 역할 검사는 S3-07입니다. invariant-reviewer 위반 없음, 지적 5건을 반영했습니다. 통합 시험은 데이터 경로 변경이 없어 미실행입니다.
-- [ ] S3-07 OIDC Bearer 인증과 사이트 역할 및 problem+json 오류를 구현합니다. T23의 관리 API 부분입니다.
+- [x] S3-07 OIDC Bearer 인증과 사이트 역할 및 problem+json 오류를 구현합니다. T23의 관리 API 부분입니다.
+  - 증거: `make check` 통과, `make test-postgres` 통과(storage 9개, control 7개, api 3개)입니다. 서명 키가 다르거나 만료, 다른 audience와 issuer, subject 없음, JWT 아님, 토큰 없음은 모두 401 problem+json이고 아무것도 만들지 않았습니다. T23 관리 API 부분은 다른 사이트의 라우트를 자기 사이트 경로로, 다른 사이트의 정책 ID를 직접 넣어도 404이며 숨긴 사이트와 없는 사이트의 응답이 같습니다. viewer는 403, operator는 201입니다. 400, 409, 422 problem 응답에 DB 세부가 없습니다. 의존성은 ADR016입니다. invariant-reviewer 위반 없음, 지적 4건(위조 토큰의 키 재다운로드, 정책 존재 타이밍, 오류 문구의 값, NUL 입력의 500)을 반영하고 alg none, HS256, 만료 없음, 미래 nbf, 소문자 스킴, 중복 헤더 시험을 더했습니다. validation_errors의 필드 경로 세분화와 실제 IdP 연동은 미실행입니다.
 - [ ] S3-08 비동기 검증과 배포 생성 및 outbox와 진행 중 배포 단일 제약을 구현합니다. T24입니다.
 - [ ] S3-09 서명 커서 기반 보안 이벤트와 감사 기록 조회를 구현합니다.
 - [ ] S3-10 gatewhalectl의 validate, version, validation, deploy, rollback, events 명령과 종료 코드를 구현합니다.

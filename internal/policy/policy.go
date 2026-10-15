@@ -113,7 +113,7 @@ func validate(b []byte, now time.Time, requireFuture bool) (Policy, error) {
 		return Policy{}, errors.New("policy: trailing data after the policy object")
 	}
 	if err := p.validate(now, requireFuture); err != nil {
-		return Policy{}, fmt.Errorf("policy %s: %w", p.RouteID, err)
+		return Policy{}, fmt.Errorf("policy: %w", err)
 	}
 	return p, nil
 }

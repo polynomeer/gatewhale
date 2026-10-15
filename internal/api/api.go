@@ -1,0 +1,336 @@
+// Package api serves the management API (docs/07, specs/openapi.yaml): it
+// authenticates every request with an OIDC bearer token, checks the
+// caller's site role, runs the control use cases, and reports every failure
+// as application/problem+json without internal detail.
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+
+	"github.com/polynomeer/gatewhale/internal/control"
+)
+
+// maxBodyBytes bounds a management request body. Policy documents are far
+// smaller.
+const maxBodyBytes = 1 << 20
+
+// Authenticator verifies a bearer token and returns its subject.
+type Authenticator interface {
+	Subject(ctx context.Context, rawToken string) (string, error)
+}
+
+// OIDC verifies bearer tokens with go-oidc (ADR016): signature against the
+// issuer's keys, issuer, audience, and expiry.
+type OIDC struct{ Verifier *oidc.IDTokenVerifier }
+
+// Subject verifies rawToken and returns its non-empty subject.
+func (o OIDC) Subject(ctx context.Context, rawToken string) (string, error) {
+	tok, err := o.Verifier.Verify(ctx, rawToken)
+	if err != nil {
+		return "", err
+	}
+	if tok.Subject == "" {
+		return "", errors.New("api: token without subject")
+	}
+	return tok.Subject, nil
+}
+
+// Server is the management API handler.
+type Server struct {
+	svc    *control.Service
+	auth   Authenticator
+	owners map[string]bool
+	log    *slog.Logger
+}
+
+// NewServer returns a server. installOwners are the subjects that may
+// create sites (docs/07 section 2).
+func NewServer(svc *control.Service, auth Authenticator, installOwners []string, log *slog.Logger) *Server {
+	owners := map[string]bool{}
+	for _, o := range installOwners {
+		if o != "" {
+			owners[o] = true
+		}
+	}
+	return &Server{svc: svc, auth: auth, owners: owners, log: log}
+}
+
+type ctxKey struct{}
+
+// Handler returns the routed, authenticated handler.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/sites", s.createSite)
+	mux.HandleFunc("GET /v1/sites/{site_id}", s.getSite)
+	mux.HandleFunc("POST /v1/sites/{site_id}/policies", s.createPolicy)
+	mux.HandleFunc("POST /v1/policies/{policy_id}/versions", s.createVersion)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		s.problem(w, r, http.StatusNotFound, "not_found", "Not found", "")
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a := control.Actor{RequestID: newRequestID()}
+		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, &a))
+		// The scheme name is case-insensitive (RFC 9110 section 11.1).
+		scheme, raw, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") || raw == "" || strings.ContainsAny(raw, " ,") || len(r.Header.Values("Authorization")) != 1 {
+			s.unauthorized(w, r)
+			return
+		}
+		sub, err := s.auth.Subject(r.Context(), raw)
+		if err != nil {
+			// The reason is not returned: it would help token forgery.
+			s.log.LogAttrs(r.Context(), slog.LevelInfo, "bearer token rejected", slog.String("request_id", a.RequestID))
+			s.unauthorized(w, r)
+			return
+		}
+		a.Subject = sub
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func actor(r *http.Request) control.Actor { return *r.Context().Value(ctxKey{}).(*control.Actor) }
+
+func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
+	a := actor(r)
+	if !s.owners[a.Subject] {
+		s.problem(w, r, http.StatusForbidden, "forbidden", "Only installation owners create sites", "")
+		return
+	}
+	var in control.SiteInput
+	if !s.decode(w, r, &in) {
+		return
+	}
+	site, err := s.svc.CreateSite(r.Context(), a, r.Header.Get("Idempotency-Key"), in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.created(w, "/v1/sites/"+site.ID, site)
+}
+
+func (s *Server) getSite(w http.ResponseWriter, r *http.Request) {
+	siteID := r.PathValue("site_id")
+	if !s.allowed(w, r, siteID, control.RoleViewer) {
+		return
+	}
+	v, err := s.svc.GetSite(r.Context(), siteID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) createPolicy(w http.ResponseWriter, r *http.Request) {
+	siteID := r.PathValue("site_id")
+	if !s.allowed(w, r, siteID, control.RoleOperator) {
+		return
+	}
+	var in control.PolicyInput
+	if !s.decode(w, r, &in) {
+		return
+	}
+	p, err := s.svc.CreatePolicy(r.Context(), actor(r), r.Header.Get("Idempotency-Key"), siteID, in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.created(w, "/v1/policies/"+p.ID, p)
+}
+
+func (s *Server) createVersion(w http.ResponseWriter, r *http.Request) {
+	policyID := r.PathValue("policy_id")
+	role, err := s.svc.PolicyRole(r.Context(), actor(r), policyID)
+	if !s.permit(w, r, role, err, control.RoleOperator) {
+		return
+	}
+	var in control.VersionInput
+	if !s.decode(w, r, &in) {
+		return
+	}
+	v, err := s.svc.CreateVersion(r.Context(), actor(r), r.Header.Get("Idempotency-Key"), policyID, in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.created(w, "/v1/policy-versions/"+v.ID, v)
+}
+
+// allowed checks the caller's role on a site. Without any role the site is
+// reported as missing, so its existence is not revealed (docs/07 section 1);
+// with a lower role the request is forbidden.
+func (s *Server) allowed(w http.ResponseWriter, r *http.Request, siteID string, need control.Role) bool {
+	role, err := s.svc.SiteRole(r.Context(), actor(r), siteID)
+	return s.permit(w, r, role, err, need)
+}
+
+func (s *Server) permit(w http.ResponseWriter, r *http.Request, role control.Role, err error, need control.Role) bool {
+	switch {
+	case err != nil:
+		s.fail(w, r, err)
+		return false
+	case role == control.RoleNone:
+		s.problem(w, r, http.StatusNotFound, "not_found", "Not found", "")
+		return false
+	case role < need:
+		s.problem(w, r, http.StatusForbidden, "forbidden", "The caller's site role does not allow this", "")
+		return false
+	}
+	return true
+}
+
+// decode reads one JSON object with no unknown fields and no trailing data.
+func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		s.problem(w, r, http.StatusBadRequest, "malformed_json", "The request body is not the expected JSON object", "")
+		return false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		s.problem(w, r, http.StatusBadRequest, "malformed_json", "The request body has data after the JSON object", "")
+		return false
+	}
+	return true
+}
+
+func (s *Server) created(w http.ResponseWriter, location string, v any) {
+	w.Header().Set("Location", location)
+	writeJSON(w, http.StatusCreated, v)
+}
+
+// fail maps a use case error to a problem. Unknown errors become a generic
+// 500; their text stays in the diagnostic log with the request ID.
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
+	var ve *control.ValidationError
+	var ce *control.ConflictError
+	switch {
+	case errors.Is(err, control.ErrNotFound):
+		s.problem(w, r, http.StatusNotFound, "not_found", "Not found", "")
+	case errors.As(err, &ve):
+		s.validationProblem(w, r, ve)
+	case errors.Is(err, control.ErrIdempotencyConflict):
+		s.problem(w, r, http.StatusConflict, "idempotency_conflict", "The Idempotency-Key was used for a different request", "")
+	case errors.As(err, &ce):
+		s.problem(w, r, http.StatusConflict, "conflict", "The change conflicts with existing data", ce.Reason)
+	default:
+		s.log.LogAttrs(r.Context(), slog.LevelError, "management request failed",
+			slog.String("request_id", actor(r).RequestID), slog.String("error", err.Error()))
+		s.problem(w, r, http.StatusInternalServerError, "internal", "The request could not be completed", "")
+	}
+}
+
+// Problem is the application/problem+json body (specs/openapi.yaml).
+type Problem struct {
+	Type             string            `json:"type"`
+	Title            string            `json:"title"`
+	Status           int               `json:"status"`
+	Code             string            `json:"code"`
+	Detail           string            `json:"detail,omitempty"`
+	RequestID        string            `json:"request_id"`
+	ValidationErrors []ValidationIssue `json:"validation_errors,omitempty"`
+}
+
+// ValidationIssue is one public validation error: a field path and code.
+type ValidationIssue struct {
+	Path string `json:"path"`
+	Code string `json:"code"`
+}
+
+func (s *Server) problem(w http.ResponseWriter, r *http.Request, status int, code, title, detail string) {
+	writeProblem(w, Problem{Type: "https://gatewhale.example/problems/" + code, Title: title, Status: status, Code: code,
+		Detail: detail, RequestID: actor(r).RequestID})
+}
+
+func (s *Server) validationProblem(w http.ResponseWriter, r *http.Request, ve *control.ValidationError) {
+	p := Problem{Type: "https://gatewhale.example/problems/validation_failed", Title: "The request failed validation",
+		Status: http.StatusUnprocessableEntity, Code: "validation_failed", RequestID: actor(r).RequestID}
+	// Validation messages name fields and rules only, never submitted
+	// values (internal/policy, internal/routing, internal/control). Field
+	// paths are not yet itemized; every issue points at the body.
+	for i, msg := range ve.Problems {
+		if i == 100 {
+			break
+		}
+		p.ValidationErrors = append(p.ValidationErrors, ValidationIssue{Path: "body", Code: "invalid"})
+		if i == 0 {
+			p.Detail = msg
+		}
+	}
+	writeProblem(w, p)
+}
+
+func (s *Server) unauthorized(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+	s.problem(w, r, http.StatusUnauthorized, "unauthorized", "A valid bearer token is required", "")
+}
+
+func writeProblem(w http.ResponseWriter, p Problem) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(p.Status)
+	json.NewEncoder(w).Encode(p)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func newRequestID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic("api: crypto/rand failed: " + err.Error())
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// KeyFetchLimiter lets each URL be fetched at most once per MinInterval.
+// go-oidc refetches the issuer's keys whenever a signature does not verify
+// against the cached ones, so without a limit every forged token would
+// cause a key download (ADR016). A throttled fetch fails, the token is
+// refused, and a rotated key is picked up within MinInterval.
+type KeyFetchLimiter struct {
+	Base        http.RoundTripper
+	MinInterval time.Duration
+
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+var errKeyFetchThrottled = errors.New("api: key fetch throttled")
+
+// RoundTrip implements http.RoundTripper.
+func (l *KeyFetchLimiter) RoundTrip(req *http.Request) (*http.Response, error) {
+	url := req.URL.Scheme + "://" + req.URL.Host + req.URL.Path
+	now := time.Now()
+	l.mu.Lock()
+	if l.last == nil {
+		l.last = map[string]time.Time{}
+	}
+	if t, ok := l.last[url]; ok && now.Sub(t) < l.MinInterval {
+		l.mu.Unlock()
+		return nil, errKeyFetchThrottled
+	}
+	l.last[url] = now
+	l.mu.Unlock()
+	base := l.Base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req)
+}

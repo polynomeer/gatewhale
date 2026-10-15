@@ -109,13 +109,14 @@ type Route struct {
 // stores them.
 func (s *Service) CreateSite(ctx context.Context, a Actor, key string, in SiteInput) (Site, error) {
 	var out Site
-	if in.Name == "" || len(in.Name) > 100 || in.ProxyGeneration < 1 || len(in.Reason) < 10 || len(in.Reason) > 1000 || len(in.Routes) == 0 || len(in.Routes) > 100 {
+	if in.Name == "" || len(in.Name) > 100 || in.ProxyGeneration < 1 || len(in.Reason) < 10 || len(in.Reason) > 1000 || len(in.Routes) == 0 || len(in.Routes) > 100 ||
+		hasControl(in.Name, in.Reason) {
 		return out, &ValidationError{Problems: []string{"name, proxy_generation, routes, or reason out of range"}}
 	}
 	siteID := storage.NewID()
 	routes := make([]routing.Route, len(in.Routes))
 	for i, r := range in.Routes {
-		if r.OriginRef == "" || len(r.OriginRef) > 128 {
+		if r.OriginRef == "" || len(r.OriginRef) > 128 || hasControl(r.OriginRef) {
 			return out, &ValidationError{Problems: []string{fmt.Sprintf("routes[%d].origin_ref out of range", i)}}
 		}
 		routes[i] = routing.Route{ID: storage.NewID(), Type: routing.PathType(r.PathType), Value: r.PathValue}
@@ -126,6 +127,11 @@ func (s *Service) CreateSite(ctx context.Context, a Actor, key string, in SiteIn
 	err := s.idempotent(ctx, a, key, "POST", "/v1/sites", in, &out, 201, func(tx *storage.Tx) (any, error) {
 		if err := tx.InsertSite(ctx, siteID, in.Name, in.Hostname, in.ProxyGeneration); err != nil {
 			return nil, conflictOn(err)
+		}
+		// The creator owns the new site; further roles are operational
+		// configuration (docs/07 section 1).
+		if err := tx.InsertMembership(ctx, siteID, a.Subject, "owner"); err != nil {
+			return nil, err
 		}
 		site := Site{ID: siteID, Hostname: in.Hostname}
 		for i, r := range routes {
@@ -160,7 +166,7 @@ func (s *Service) CreatePolicy(ctx context.Context, a Actor, key, siteID string,
 		// Malformed IDs name nothing; they never reach the database.
 		return out, ErrNotFound
 	}
-	if in.Name == "" || len(in.Name) > 100 || len(in.Reason) < 10 || len(in.Reason) > 1000 {
+	if in.Name == "" || len(in.Name) > 100 || len(in.Reason) < 10 || len(in.Reason) > 1000 || hasControl(in.Name, in.Reason) {
 		return out, &ValidationError{Problems: []string{"name or reason out of range"}}
 	}
 	id := storage.NewID()
@@ -204,7 +210,7 @@ func (s *Service) CreateVersion(ctx context.Context, a Actor, key, policyID stri
 	if !uuidPattern.MatchString(policyID) {
 		return out, ErrNotFound
 	}
-	if len(in.Reason) < 10 || len(in.Reason) > 1000 {
+	if len(in.Reason) < 10 || len(in.Reason) > 1000 || hasControl(in.Reason) {
 		return out, &ValidationError{Problems: []string{"reason out of range"}}
 	}
 	id := storage.NewID()
@@ -294,6 +300,19 @@ func (s *Service) audit(ctx context.Context, tx *storage.Tx, a Actor, siteID *st
 	return tx.Audit(ctx, siteID, a.Subject, action, resourceID, a.RequestID, b)
 }
 
+// hasControl reports control characters, including NUL, which PostgreSQL
+// text columns refuse and which have no place in names and reasons.
+func hasControl(values ...string) bool {
+	for _, v := range values {
+		for _, r := range v {
+			if r < 0x20 || r == 0x7f {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func conflictOn(err error) error {
 	var dup *storage.ErrDuplicate
 	if errors.As(err, &dup) {
@@ -304,4 +323,105 @@ func conflictOn(err error) error {
 		return &ConflictError{Reason: reason}
 	}
 	return err
+}
+
+// Role is a site role, ordered from least to most privileged (docs/07).
+type Role int
+
+const (
+	RoleNone Role = iota
+	RoleViewer
+	RoleAnalyst
+	RoleOperator
+	RoleOwner
+)
+
+var roleNames = map[string]Role{"viewer": RoleViewer, "analyst": RoleAnalyst, "operator": RoleOperator, "owner": RoleOwner}
+
+// SiteRole returns the actor's role on a site. Malformed or unknown sites
+// give RoleNone, like a site the actor cannot see.
+func (s *Service) SiteRole(ctx context.Context, a Actor, siteID string) (Role, error) {
+	if !uuidPattern.MatchString(siteID) || a.Subject == "" {
+		return RoleNone, nil
+	}
+	var r Role
+	err := s.store.InTx(ctx, func(tx *storage.Tx) error {
+		name, err := tx.SiteRole(ctx, a.Subject, siteID)
+		r = roleNames[name]
+		return err
+	})
+	return r, err
+}
+
+// PolicyRole returns the actor's role on the site of a policy; a missing or
+// malformed policy gives RoleNone, like one the actor cannot see.
+func (s *Service) PolicyRole(ctx context.Context, a Actor, policyID string) (Role, error) {
+	if !uuidPattern.MatchString(policyID) || a.Subject == "" {
+		return RoleNone, nil
+	}
+	var r Role
+	err := s.store.InTx(ctx, func(tx *storage.Tx) error {
+		name, err := tx.PolicyRole(ctx, a.Subject, policyID)
+		r = roleNames[name]
+		return err
+	})
+	return r, err
+}
+
+// PolicySite returns the site a policy belongs to, or ErrNotFound.
+func (s *Service) PolicySite(ctx context.Context, policyID string) (string, error) {
+	if !uuidPattern.MatchString(policyID) {
+		return "", ErrNotFound
+	}
+	var site string
+	err := s.store.InTx(ctx, func(tx *storage.Tx) error {
+		var err error
+		site, err = tx.PolicySite(ctx, policyID)
+		if errors.Is(err, storage.ErrNotFound) {
+			return ErrNotFound
+		}
+		return err
+	})
+	return site, err
+}
+
+// SiteView is a site as GET /v1/sites/{site_id} returns it.
+type SiteView struct {
+	ID              string      `json:"id"`
+	Name            string      `json:"name"`
+	Hostname        string      `json:"hostname"`
+	ProxyGeneration int64       `json:"proxy_generation"`
+	Routes          []RouteView `json:"routes"`
+}
+
+// RouteView is one route of a site view.
+type RouteView struct {
+	ID        string `json:"id"`
+	SiteID    string `json:"site_id"`
+	PathType  string `json:"path_type"`
+	PathValue string `json:"path_value"`
+	OriginRef string `json:"origin_ref"`
+}
+
+// GetSite returns a site and its routes, or ErrNotFound.
+func (s *Service) GetSite(ctx context.Context, siteID string) (SiteView, error) {
+	var v SiteView
+	if !uuidPattern.MatchString(siteID) {
+		return v, ErrNotFound
+	}
+	err := s.store.InTx(ctx, func(tx *storage.Tx) error {
+		row, err := tx.GetSite(ctx, siteID)
+		if errors.Is(err, storage.ErrNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		v = SiteView{ID: row.ID, Name: row.Name, Hostname: row.Hostname, ProxyGeneration: row.ProxyGeneration, Routes: []RouteView{}}
+		for _, r := range row.Routes {
+			v.Routes = append(v.Routes, RouteView{ID: r.ID, SiteID: row.ID, PathType: r.PathType, PathValue: r.PathValue, OriginRef: r.OriginRef})
+		}
+		return nil
+	})
+	return v, err
 }

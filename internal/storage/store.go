@@ -190,3 +190,78 @@ func NewID() string {
 	h := hex.EncodeToString(b[:])
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 }
+
+// SiteRole returns the subject's role on a site, or "" when it has none.
+func (t *Tx) SiteRole(ctx context.Context, subject, siteID string) (string, error) {
+	var role string
+	err := t.tx.QueryRow(ctx, `SELECT role FROM site_memberships WHERE site_id=$1 AND subject=$2`, siteID, subject).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return role, mapErr(err)
+}
+
+// PolicySite returns the site of a policy, or ErrNotFound.
+func (t *Tx) PolicySite(ctx context.Context, policyID string) (string, error) {
+	var site string
+	err := t.tx.QueryRow(ctx, `SELECT site_id FROM policies WHERE id=$1`, policyID).Scan(&site)
+	return site, mapErr(err)
+}
+
+// SiteRow is a stored site with its routes.
+type SiteRow struct {
+	ID, Name, Hostname string
+	ProxyGeneration    int64
+	Routes             []RouteRow
+}
+
+// RouteRow is a stored route.
+type RouteRow struct {
+	ID, PathType, PathValue, OriginRef string
+}
+
+// GetSite returns a site and its routes, or ErrNotFound.
+func (t *Tx) GetSite(ctx context.Context, siteID string) (SiteRow, error) {
+	var s SiteRow
+	err := t.tx.QueryRow(ctx, `SELECT id, name, hostname, proxy_generation FROM sites WHERE id=$1`, siteID).
+		Scan(&s.ID, &s.Name, &s.Hostname, &s.ProxyGeneration)
+	if err != nil {
+		return s, mapErr(err)
+	}
+	rows, err := t.tx.Query(ctx, `SELECT id, path_type, path_value, origin_ref FROM routes WHERE site_id=$1 ORDER BY path_type, path_value`, siteID)
+	if err != nil {
+		return s, mapErr(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r RouteRow
+		if err := rows.Scan(&r.ID, &r.PathType, &r.PathValue, &r.OriginRef); err != nil {
+			return s, mapErr(err)
+		}
+		s.Routes = append(s.Routes, r)
+	}
+	return s, mapErr(rows.Err())
+}
+
+// InsertMembership gives a subject a role on a site.
+func (t *Tx) InsertMembership(ctx context.Context, siteID, subject, role string) error {
+	_, err := t.tx.Exec(ctx, `INSERT INTO site_memberships (site_id,subject,role) VALUES ($1,$2,$3)`, siteID, subject, role)
+	return mapErr(err)
+}
+
+// PolicyRole returns the subject's role on the site of a policy in one
+// query, so a missing policy and a policy on a site the subject cannot see
+// cost the same: both return "".
+func (t *Tx) PolicyRole(ctx context.Context, subject, policyID string) (string, error) {
+	var role *string
+	err := t.tx.QueryRow(ctx, `SELECT m.role FROM policies p
+		LEFT JOIN site_memberships m ON m.site_id = p.site_id AND m.subject = $2
+		WHERE p.id = $1`, policyID, subject).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && role == nil) {
+		return "", nil
+	}
+	if err != nil {
+		return "", mapErr(err)
+	}
+	return *role, nil
+}

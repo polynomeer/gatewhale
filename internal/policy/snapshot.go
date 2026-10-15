@@ -54,10 +54,10 @@ func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
 	}
 	engines := map[EngineConfig]inspection.Engine{}
 	snap := &Snapshot{byRoute: map[string]*Compiled{}, drained: make(chan struct{})}
-	for _, b := range docs {
+	for i, b := range docs {
 		p, err := Parse(b)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("policy document %d: %w", i+1, err)
 		}
 		// The hash identifies the policy content, not the file's formatting
 		// (S3-02): the same canonical bytes the control plane stores.

@@ -89,7 +89,7 @@ func checkRoute(r Route) error {
 	switch r.Type {
 	case Exact, SegmentPrefix:
 	default:
-		return fmt.Errorf("unknown path type %q", r.Type)
+		return errors.New("path type must be exact or segment_prefix")
 	}
 	if len(r.Value) > maxPathBytes || !routePath.MatchString(r.Value) {
 		return errors.New("path must be / followed by segments of letters, digits, and -._~!$&()*+=:@")
