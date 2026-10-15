@@ -1,9 +1,8 @@
-// Package normalset is the approved normal regression set: synthetic
-// benign requests (OQ06) that a policy must let through. The integration
-// suite sends them through the real proxy (S5-04b), and the node agent
-// judges them in its self-test before preparing or activating a policy, so
-// a policy that blocks known-good traffic never goes live (S5-04c, docs/05
-// section 7).
+// Package normalset is GateWhale's own normal regression set: synthetic
+// benign requests (OQ06) the integration suite sends through the real
+// proxy under the dev policy (S5-04b). Production policies carry their own
+// operator-approved requests in normal_requests (S5-04c), because the same
+// request can be fine at one paranoia level and blocked at another.
 package normalset
 
 import (

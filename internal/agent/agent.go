@@ -463,6 +463,15 @@ func (a *Agent) handleCommand(ctx context.Context, c nodeproto.Command, desiredG
 		log.Warn("policy self-test failed", slog.String("error", err.Error()))
 		return reject(c, nodeproto.ReasonSelfTestFailed), nil
 	}
+	// The commanded policy must let every request its operator approved as
+	// known-good through (docs/05 section 7). Only this policy is judged:
+	// the others were judged when they were activated.
+	if cp, ok := snap.ByPolicyID(c.PolicyID); ok {
+		if err := cp.JudgeNormal(ctx, a.cfg.ProxyGeneration); err != nil {
+			log.Warn("policy blocks an approved normal request", slog.String("error", err.Error()))
+			return reject(c, nodeproto.ReasonSelfTestFailed), nil
+		}
+	}
 	if err := a.cfg.Cache.PutBundle(c.BundleDigest, raw); err != nil {
 		return nil, errTransient{err}
 	}

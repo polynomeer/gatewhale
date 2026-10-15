@@ -41,5 +41,19 @@
       "owner": "example-operator",
       "expires_at": "2026-10-17T00:00:00Z"
     }
+  ],
+  "normal_requests": [
+    {
+      "name": "article list",
+      "method": "GET",
+      "path": "/api/articles?limit=20"
+    },
+    {
+      "name": "create article",
+      "method": "POST",
+      "path": "/api/articles",
+      "content_type": "application/json",
+      "body": "{\"title\":\"Spring migration\",\"content\":\"Grey whales pass the coast in March.\"}"
+    }
   ]
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,19 @@ type Policy struct {
 	// EventFieldNames are the client field names security events may
 	// record verbatim (S3-04); every other name is recorded as *.
 	EventFieldNames []string `json:"event_field_names,omitempty"`
+	// NormalRequests are known-good requests the operator approved for the
+	// route; the policy must let each through (docs/05 section 7).
+	NormalRequests []NormalRequest `json:"normal_requests,omitempty"`
+}
+
+// NormalRequest is one approved known-good request. Path includes the
+// query; Body goes with ContentType.
+type NormalRequest struct {
+	Name        string `json:"name"`
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	ContentType string `json:"content_type,omitempty"`
+	Body        string `json:"body,omitempty"`
 }
 
 // Exception removes one CRS detection rule for one field on one exact path
@@ -162,7 +176,44 @@ func (p Policy) validate(now time.Time, requireFuture bool) error {
 		}
 		seen[strings.ToLower(n)] = true
 	}
+	if err := p.validateNormalRequests(); err != nil {
+		return err
+	}
 	return p.validateExceptions(now, requireFuture)
+}
+
+// validateNormalRequests checks that each approved request is one the
+// policy's own settings accept as input: an allowed method, a body only
+// with an allowed media type, and within the body limit. Whether CRS lets
+// it through is judged by compiling the policy (JudgeNormal).
+func (p Policy) validateNormalRequests() error {
+	names := map[string]bool{}
+	for i, r := range p.NormalRequests {
+		at := fmt.Sprintf("normal_requests[%d]", i)
+		if names[r.Name] {
+			return fmt.Errorf("%s.name repeats an earlier request", at)
+		}
+		names[r.Name] = true
+		if !slices.Contains(p.AllowedMethods, r.Method) {
+			return fmt.Errorf("%s.method %s is not in allowed_methods", at, r.Method)
+		}
+		if strings.ContainsRune(r.Path, '#') {
+			return fmt.Errorf("%s.path has a fragment", at)
+		}
+		if (r.Body != "") != (r.ContentType != "") {
+			return fmt.Errorf("%s: body and content_type go together", at)
+		}
+		if r.ContentType != "" {
+			media, _, _ := strings.Cut(r.ContentType, ";")
+			if !slices.Contains(p.ContentTypes, strings.ToLower(strings.TrimSpace(media))) {
+				return fmt.Errorf("%s.content_type is not in content_types", at)
+			}
+		}
+		if len(r.Body) > p.Limits.BodyBytes {
+			return fmt.Errorf("%s.body is larger than limits.body_bytes", at)
+		}
+	}
+	return nil
 }
 
 // Field names in exception targets become part of the generated rule
@@ -316,7 +367,7 @@ func uniqueIn(field string, values []string, max int, allowed ...string) error {
 // duplicate keys, so names are checked here before decoding.
 var schemaKeys = map[string]map[string]bool{
 	"": set("schema_version", "site_id", "route_id", "mode", "failure_mode", "crs", "limits",
-		"allowed_methods", "content_types", "exceptions", "event_field_names"),
+		"allowed_methods", "content_types", "exceptions", "event_field_names", "normal_requests"),
 	"crs": set("paranoia_level", "inbound_threshold"),
 	"limits": set("body_bytes", "json_depth", "json_keys", "field_count", "field_name_bytes",
 		"field_value_bytes", "multipart_parts", "multipart_header_bytes"),

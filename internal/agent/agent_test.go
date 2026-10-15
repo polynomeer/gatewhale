@@ -219,7 +219,11 @@ func (h *harness) deploy(t *testing.T, a *Agent, version string, b []byte, diges
 		t.Fatal(err)
 	}
 	if ack := h.ctl.lastAck(t); ack.Phase != "prepared" {
-		t.Fatalf("prepare ack %+v", ack)
+		reason := ""
+		if ack.ReasonCode != nil {
+			reason = *ack.ReasonCode
+		}
+		t.Fatalf("prepare ack %+v reason %s", ack, reason)
 	}
 	if h.activeVersion(t) == version {
 		t.Fatal("prepare activated the policy")
@@ -574,5 +578,66 @@ func TestCacheFailuresDoNotLoseBundles(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h.dir, "bundles", junkDigest+".bundle")); err != nil {
 		t.Fatal("the bundle of a broken record was pruned")
+	}
+}
+
+// policyWith returns the dev policy in canonical form after mutate.
+func policyWith(t *testing.T, mutate func(map[string]any)) []byte {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal(devPolicy(t, "block"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	mutate(doc)
+	b, _ := json.Marshal(doc)
+	canon, _, err := policy.Canonical(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return canon
+}
+
+// S5-04c: a policy that blocks a request its operator approved as
+// known-good is never prepared or activated; the active version stays, and
+// the same requests in detect-only mode are accepted (docs/05 section 7).
+func TestApprovedNormalRequestsGateActivation(t *testing.T) {
+	h := newHarness(t)
+	a := h.agent(t)
+	a.Restore()
+	b1, d1 := build(t, h.keys, manifest(ver1), devPolicy(t, "block"))
+	h.deploy(t, a, ver1, b1, d1, 1)
+
+	// At paranoia level 2 CRS blocks this markdown body (931130, 942430).
+	markdown := map[string]any{"name": "article with a link", "method": "POST", "path": "/api/articles", "content_type": "application/json",
+		"body": `{"title":"Packing list","body":"See [the guide](https://example.com/guide) for more."}`}
+	pl2 := func(mode string) []byte {
+		return policyWith(t, func(d map[string]any) {
+			d["mode"] = mode
+			d["crs"].(map[string]any)["paranoia_level"] = 2
+			d["exceptions"] = []any{}
+			d["normal_requests"] = []any{markdown}
+		})
+	}
+	b2, d2 := build(t, h.keys, manifest(ver2), pl2("block"))
+	h.ctl.command(nextDelivery(), "prepare", ver2, d2, 10, b2)
+	if err := a.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ack := h.ctl.lastAck(t); ack.Phase != "rejected" || *ack.ReasonCode != nodeproto.ReasonSelfTestFailed {
+		t.Fatalf("policy blocking an approved request: %+v", ack)
+	}
+	if h.activeVersion(t) != ver1 {
+		t.Fatal("the active version changed")
+	}
+	// Observing in detect-only mode is allowed.
+	b3, d3 := build(t, h.keys, manifest(ver2), pl2("detect_only"))
+	h.deploy(t, a, ver2, b3, d3, 20)
+	if h.activeVersion(t) != ver2 {
+		t.Fatal("a detect-only policy was refused")
+	}
+	// A restart restores it without judging again.
+	a = h.agent(t)
+	if err := a.Restore(); err != nil || h.activeVersion(t) != ver2 {
+		t.Fatalf("restore: %v %q", err, h.activeVersion(t))
 	}
 }

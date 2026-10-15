@@ -94,7 +94,7 @@ func TestValidationRunsOnceThroughTheOutbox(t *testing.T) {
 		t.Fatalf("%d workers processed the message, want 1", n)
 	}
 	got, err := f.svc.GetValidation(ctx, v.ID)
-	if err != nil || got.Status != "passed" || got.ReportHash == nil || len(got.Checks) != 3 {
+	if err != nil || got.Status != "passed" || got.ReportHash == nil || len(got.Checks) != 4 {
 		t.Fatalf("validation = %+v, %v", got, err)
 	}
 	for _, c := range got.Checks {
@@ -319,6 +319,52 @@ func finish(t *testing.T, f fixture, id, final string) {
 	if final == "FAILED" {
 		if _, err := f.pool.Exec(ctx, `UPDATE deployments SET state='FAILED', failure_reason='node_rejected' WHERE id=$1`, id); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// S5-04c: a version that blocks one of its own approved normal requests
+// fails validation before any deployment, and a version that lets them
+// through passes (docs/05 section 7).
+func TestValidationJudgesApprovedNormalRequests(t *testing.T) {
+	f := newFixture(t, "policy.detect-only.json")
+	markdown := map[string]any{"name": "article with a link", "method": "POST", "path": "/api/articles", "content_type": "application/json",
+		"body": `{"title":"Packing list","body":"See [the guide](https://example.com/guide) for more."}`}
+	version := func(label string, pl int) string {
+		b, _ := os.ReadFile("../../examples/policy.detect-only.json")
+		var doc map[string]any
+		json.Unmarshal(b, &doc)
+		doc["site_id"], doc["route_id"], doc["mode"] = f.siteID, f.routeID, "block"
+		doc["crs"].(map[string]any)["paranoia_level"] = pl
+		doc["exceptions"] = []any{}
+		doc["normal_requests"] = []any{markdown}
+		content, _ := json.Marshal(doc)
+		v, err := f.svc.CreateVersion(ctx, alice, idem("v-"+label), f.policyID, VersionInput{Content: content, Reason: "version with approved requests"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.ID
+	}
+	for _, c := range []struct {
+		label, want string
+		pl          int
+	}{{"pl1", "passed", 1}, {"pl2", "failed", 2}} {
+		id := version(c.label, c.pl)
+		v, err := f.svc.RequestValidation(ctx, alice, idem("val-"+c.label), id, ValidationInput{Reason: "check the approved requests"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.svc.ProcessOutbox(ctx)
+		got, _ := f.svc.GetValidation(ctx, v.ID)
+		codes := map[string]string{}
+		for _, ch := range got.Checks {
+			codes[ch.Name] = ch.Code
+		}
+		if got.Status != c.want {
+			t.Fatalf("%s: status %s, checks %+v", c.label, got.Status, got.Checks)
+		}
+		if c.want == "failed" && codes["normal_requests"] != "normal_request_blocked" {
+			t.Fatalf("%s: checks %+v", c.label, got.Checks)
 		}
 	}
 }

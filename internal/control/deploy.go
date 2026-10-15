@@ -219,16 +219,30 @@ func (s *Service) runValidation(ctx context.Context, tx *storage.Tx, validationI
 	ok := add("canonical_hash", cerr, "hash_mismatch")
 	_, verr := policy.Validate(ver.Canonical, s.now())
 	ok = add("schema_and_semantics", verr, "invalid_policy") && ok
+	var snap *policy.Snapshot
 	if ok {
 		var berr error
 		if s.engine == nil {
 			berr = errors.New("no validation engine configured")
 		} else {
-			_, berr = policy.Build([][]byte{ver.Canonical}, s.engine)
+			snap, berr = policy.Build([][]byte{ver.Canonical}, s.engine)
 		}
 		ok = add("engine_compile", berr, "compile_failed") && ok
 	} else {
 		checks = append(checks, CheckResult{Name: "engine_compile", Status: "skipped", Code: "earlier_check_failed"})
+	}
+	// The operator's approved known-good requests must pass with this
+	// version (docs/05 section 7); nodes judge them again before going live.
+	if ok {
+		var nerr error
+		for _, c := range snap.Policies() {
+			if err := c.JudgeNormal(ctx, 1); err != nil {
+				nerr = err
+			}
+		}
+		ok = add("normal_requests", nerr, "normal_request_blocked") && ok
+	} else {
+		checks = append(checks, CheckResult{Name: "normal_requests", Status: "skipped", Code: "earlier_check_failed"})
 	}
 	status := "failed"
 	if ok {
