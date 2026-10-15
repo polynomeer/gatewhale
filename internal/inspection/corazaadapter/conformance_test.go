@@ -2,8 +2,10 @@ package corazaadapter
 
 import (
 	"bufio"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +14,8 @@ import (
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
 
+	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
 	"github.com/polynomeer/gatewhale/third_party/coreruleset"
 )
 
@@ -258,4 +262,177 @@ func TestDetectionOnlyScoresWithoutInterrupting(t *testing.T) {
 	if s := testInboundScore(t, tx); s < 5 {
 		t.Fatalf("inbound anomaly score = %d, want >= 5", s)
 	}
+}
+
+// OQ04: how the pinned Coraza JSON processor maps a body onto ARGS_POST.
+// CRS inspects ARGS and ARGS_NAMES, so every string, number, and key of an
+// accepted body must appear there, decoded, under a predictable name. The
+// expected collection is computed independently from encoding/json:
+//   - object members: <parent>.<key> (the root parent is "json");
+//   - array elements: <parent>.<index>, and <parent> itself holds the
+//     element count;
+//   - a top-level scalar is treated as a one-element array;
+//   - numbers keep their source text, booleans are "true"/"false", null is "";
+//   - empty objects and arrays add nothing.
+//
+// Names are not unique: {"a.b":1,"a":{"b":2}} yields json.a.b twice. Both
+// values stay in the collection, so neither escapes inspection.
+func TestJSONFieldMappingToArgsPost(t *testing.T) {
+	waf := newWAFWith(t, "DetectionOnly", jsonSelector)
+	bodies := []string{
+		`{"a":{"b":{"c":"v"}}}`,
+		`{"arr":["x","y",{"k":"z"}],"n":[[1,2],[3]]}`,
+		`{"a.b":"dot","a":{"b":"nested"}}`,
+		`{"q":"' OR 1=1","key":"esc"}`,
+		`{"a":1,"A":2}`,
+		`{"n":1.5e3,"t":true,"f":false,"z":null,"s":""}`,
+		`{"e":{},"ea":[],"after":"x"}`,
+		`["top","level"]`,
+		`"scalar"`,
+		`{"x[0]":"bracket","x":["arr"]}`,
+		`{"big":12345678901234567890123,"neg":-0.0,"exp":1E400}`,
+		`{"s":"🐋 whale \"q\" \\ \/"}`,
+		`{"l":"` + strings.Repeat("a", 60000) + `"}`,
+	}
+	for _, body := range bodies {
+		name := body
+		if len(name) > 40 {
+			name = name[:40]
+		}
+		t.Run(name, func(t *testing.T) {
+			tx := jsonTx(waf, []byte(body))
+			defer finish(t, tx)
+			tx.ProcessRequestHeaders()
+			tx.WriteRequestBody([]byte(body))
+			if _, err := tx.ProcessRequestBody(); err != nil {
+				t.Fatal(err)
+			}
+			v := vars(t, tx)
+			if e := v.RequestBodyError().Get(); e != "0" {
+				t.Fatalf("REQBODY_ERROR = %q", e)
+			}
+			got := map[string]int{}
+			for _, m := range v.ArgsPost().FindAll() {
+				got[m.Key()+"\x00"+m.Value()]++
+			}
+			want := map[string]int{}
+			expectedArgs(t, body, want)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("ARGS_POST differs from the documented mapping\n got  %q\n want %q", got, want)
+			}
+			names := map[string]bool{}
+			for _, m := range v.ArgsPostNames().FindAll() {
+				names[m.Value()] = true
+			}
+			for k := range want {
+				if n, _, _ := strings.Cut(k, "\x00"); !names[n] {
+					t.Fatalf("ARGS_POST_NAMES lacks %q", n)
+				}
+			}
+		})
+	}
+}
+
+// expectedArgs walks body with encoding/json and records the name and value
+// pairs the mapping above predicts.
+func expectedArgs(t *testing.T, body string, out map[string]int) {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.UseNumber()
+	var root any
+	if err := dec.Decode(&root); err != nil {
+		t.Fatal(err)
+	}
+	var walk func(prefix string, v any)
+	walk = func(prefix string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, c := range x {
+				walk(prefix+"."+k, c)
+			}
+		case []any:
+			if len(x) == 0 {
+				return
+			}
+			out[prefix+"\x00"+strconv.Itoa(len(x))]++
+			for i, c := range x {
+				walk(prefix+"."+strconv.Itoa(i), c)
+			}
+		case json.Number:
+			out[prefix+"\x00"+x.String()]++
+		case string:
+			out[prefix+"\x00"+x]++
+		case bool:
+			out[prefix+"\x00"+strconv.FormatBool(x)]++
+		case nil:
+			out[prefix+"\x00"]++
+		}
+	}
+	switch root.(type) {
+	case map[string]any, []any:
+		walk("json", root)
+	default:
+		walk("json", []any{root})
+	}
+}
+
+// Attacks reach CRS wherever they sit in a JSON body: in a deeply nested
+// array value, behind \u escapes, or in a key name (ARGS_NAMES). The verdict
+// is a signature through the GateWhale adapter, not just a score.
+func TestJSONAttacksFoundAnywhere(t *testing.T) {
+	e := newEngine(t, 1<<20)
+	for name, body := range map[string]string{
+		"nested array value":   `{"order":{"items":[{"sku":"a"},{"note":["ok","1' OR '1'='1"]}]}}`,
+		"escaped value":        `{"q":"1' OR '1'='1"}`,
+		"key name":             `{"1' OR '1'='1":"v"}`,
+		"top-level array":      `["<script>alert(1)</script>"]`,
+		"dotted key collision": `{"a.b":"x","a":{"b":"<script>alert(1)</script>"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := inspect(t, e, httpReq("POST", "/api", "content-type", "application/json"), []byte(body))
+			if err != nil || res.Outcome != inspection.OutcomeSignature {
+				t.Fatalf("result = %+v, %v; want a signature", res, err)
+			}
+		})
+	}
+}
+
+// FuzzJSONMapping checks the OQ04 mapping on every body the strict JSON
+// validator accepts: Coraza must expose exactly the predicted names and
+// values, so no accepted field is hidden from CRS.
+func FuzzJSONMapping(f *testing.F) {
+	for _, seed := range []string{`{"a":{"b":["x",1,null]}}`, `["a",{"b":true}]`, `"s"`, `{"a.b":1,"a":{"b":2}}`, `{"ke":"🐋"}`} {
+		f.Add([]byte(seed))
+	}
+	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(
+		"SecRuleEngine DetectionOnly\nSecRequestBodyAccess On\n" + jsonSelector))
+	if err != nil {
+		f.Fatal(err)
+	}
+	limits := jsoncheck.Limits{MaxDepth: 32, MaxKeys: 1000, MaxKeyBytes: 256, MaxStringBytes: 65536}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		if jsoncheck.Validate(body, limits) != nil {
+			return
+		}
+		tx := jsonTx(waf, body)
+		defer finish(t, tx)
+		tx.ProcessRequestHeaders()
+		tx.WriteRequestBody(body)
+		if _, err := tx.ProcessRequestBody(); err != nil {
+			t.Fatal(err)
+		}
+		v := vars(t, tx)
+		if e := v.RequestBodyError().Get(); e != "0" {
+			t.Fatalf("Coraza rejects a body jsoncheck accepts: %q", body)
+		}
+		got := map[string]int{}
+		for _, m := range v.ArgsPost().FindAll() {
+			got[m.Key()+"\x00"+m.Value()]++
+		}
+		want := map[string]int{}
+		expectedArgs(t, string(body), want)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("mapping differs for %q\n got  %q\n want %q", body, got, want)
+		}
+	})
 }
