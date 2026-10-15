@@ -453,3 +453,81 @@ func (t *Tx) GetDeployment(ctx context.Context, id string) (DeploymentRow, error
 	}
 	return d, mapErr(rows.Err())
 }
+
+// Page bounds a reverse-chronological keyset page: rows strictly before
+// (BeforeTime, BeforeID) when set, newest first.
+type Page struct {
+	From, To   time.Time
+	BeforeTime *time.Time
+	BeforeID   string
+	Limit      int
+}
+
+// EventRow is a stored security event.
+type EventRow struct {
+	ID         string
+	OccurredAt time.Time
+	Payload    []byte
+}
+
+// ListSecurityEvents returns a site's events in [From, To), optionally of
+// one decision, newest first.
+func (t *Tx) ListSecurityEvents(ctx context.Context, siteID, decision string, p Page) ([]EventRow, error) {
+	rows, err := t.tx.Query(ctx, `SELECT event_id, occurred_at, payload::text FROM security_events
+		WHERE site_id = $1 AND occurred_at >= $2 AND occurred_at < $3
+		  AND ($4 = '' OR decision = $4)
+		  AND ($5::timestamptz IS NULL OR (occurred_at, event_id) < ($5, $6::uuid))
+		ORDER BY occurred_at DESC, event_id DESC LIMIT $7`,
+		siteID, p.From, p.To, decision, p.BeforeTime, nullUUID(p.BeforeID), p.Limit)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	var out []EventRow
+	for rows.Next() {
+		var e EventRow
+		if err := rows.Scan(&e.ID, &e.OccurredAt, &e.Payload); err != nil {
+			return nil, mapErr(err)
+		}
+		out = append(out, e)
+	}
+	return out, mapErr(rows.Err())
+}
+
+// AuditRow is a stored audit record.
+type AuditRow struct {
+	ID, Actor, Action, ResourceID, RequestID string
+	SiteID                                   *string
+	OccurredAt                               time.Time
+	Detail                                   []byte
+}
+
+// ListAuditEvents returns a site's audit records in [From, To), newest
+// first.
+func (t *Tx) ListAuditEvents(ctx context.Context, siteID string, p Page) ([]AuditRow, error) {
+	rows, err := t.tx.Query(ctx, `SELECT id, site_id, occurred_at, actor, action, resource_id, request_id, detail::text FROM audit_events
+		WHERE site_id = $1 AND occurred_at >= $2 AND occurred_at < $3
+		  AND ($4::timestamptz IS NULL OR (occurred_at, id) < ($4, $5::uuid))
+		ORDER BY occurred_at DESC, id DESC LIMIT $6`,
+		siteID, p.From, p.To, p.BeforeTime, nullUUID(p.BeforeID), p.Limit)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	var out []AuditRow
+	for rows.Next() {
+		var a AuditRow
+		if err := rows.Scan(&a.ID, &a.SiteID, &a.OccurredAt, &a.Actor, &a.Action, &a.ResourceID, &a.RequestID, &a.Detail); err != nil {
+			return nil, mapErr(err)
+		}
+		out = append(out, a)
+	}
+	return out, mapErr(rows.Err())
+}
+
+func nullUUID(id string) *string {
+	if id == "" {
+		return nil
+	}
+	return &id
+}

@@ -46,9 +46,10 @@ var conflictReasons = map[string]string{
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// idempotencyKey is printable ASCII without spaces: header values reach the
-// database, which needs valid UTF-8.
-var idempotencyKey = regexp.MustCompile(`^[\x21-\x7e]{1,200}$`)
+// idempotencyKey is 16 to 128 printable ASCII characters without spaces
+// (specs/openapi.yaml IdempotencyKey); header values reach the database,
+// which needs valid UTF-8.
+var idempotencyKey = regexp.MustCompile(`^[\x21-\x7e]{16,128}$`)
 
 // ValidationError is 422. Problems carry field paths and codes only.
 type ValidationError struct{ Problems []string }
@@ -66,9 +67,10 @@ type Actor struct {
 // Service implements the management use cases. Every use case commits its
 // change, its audit record, and its idempotency record in one transaction.
 type Service struct {
-	store  *storage.Store
-	now    func() time.Time
-	engine policy.EngineFactory // compiles policies during validation
+	store     *storage.Store
+	now       func() time.Time
+	engine    policy.EngineFactory // compiles policies during validation
+	cursorKey []byte               // signs page cursors
 }
 
 // NewService returns a service over store.
@@ -254,7 +256,7 @@ func (s *Service) CreateVersion(ctx context.Context, a Actor, key, policyID stri
 // leaves no key behind and can be retried.
 func (s *Service) idempotent(ctx context.Context, a Actor, key, method, path string, request any, out any, status int, do func(*storage.Tx) (any, error)) error {
 	if !idempotencyKey.MatchString(key) {
-		return &ValidationError{Problems: []string{"Idempotency-Key header is required: 1 to 200 printable ASCII characters"}}
+		return &ValidationError{Problems: []string{"Idempotency-Key header is required: 16 to 128 printable ASCII characters"}}
 	}
 	if a.Subject == "" || a.RequestID == "" {
 		// Unauthenticated calls must never share one key space.

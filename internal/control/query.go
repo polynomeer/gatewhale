@@ -1,0 +1,248 @@
+package control
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/polynomeer/gatewhale/internal/storage"
+	"github.com/polynomeer/gatewhale/internal/telemetry"
+)
+
+// Query bounds from docs/06 section 4.
+const (
+	DefaultPageSize = 50
+	MaxPageSize     = 200
+	MaxQueryPeriod  = 7 * 24 * time.Hour
+	// EventRetention and AuditRetention are the queryable history of each
+	// list (docs/06 sections 4 and 5).
+	EventRetention = 14 * 24 * time.Hour
+	AuditRetention = 180 * 24 * time.Hour
+)
+
+// ErrBadCursor is a cursor that was not issued for this query.
+var ErrBadCursor = errors.New("control: cursor not valid for this query")
+
+// SetCursorKey sets the HMAC key that signs page cursors; it must be at
+// least 32 bytes and stable across restarts for cursors to survive them.
+func (s *Service) SetCursorKey(key []byte) error {
+	if len(key) < 32 {
+		return errors.New("control: cursor key must be at least 32 bytes")
+	}
+	s.cursorKey = append([]byte(nil), key...)
+	return nil
+}
+
+// ListQuery is a time-range page request for one site.
+type ListQuery struct {
+	SiteID   string
+	From, To time.Time
+	Decision string // security events only
+	Limit    int
+	Cursor   string
+}
+
+// cursorState is what a cursor carries: the position after the last item
+// returned and a hash of the query it belongs to. The HMAC over it binds
+// the cursor to that query, so it cannot be moved to another site, period,
+// or filter, or edited (docs/06 section 4).
+type cursorState struct {
+	Query string    `json:"q"`
+	Time  time.Time `json:"t"`
+	ID    string    `json:"i"`
+}
+
+func (s *Service) queryHash(kind string, q ListQuery) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{kind, q.SiteID, q.From.UTC().Format(time.RFC3339Nano), q.To.UTC().Format(time.RFC3339Nano), q.Decision}, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Service) sign(payload []byte) string {
+	m := hmac.New(sha256.New, s.cursorKey)
+	m.Write(payload)
+	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func (s *Service) encodeCursor(kind string, q ListQuery, t time.Time, id string) (string, error) {
+	b, err := json.Marshal(cursorState{Query: s.queryHash(kind, q), Time: t.UTC(), ID: id})
+	if err != nil {
+		return "", err
+	}
+	return s.sign(b), nil
+}
+
+func (s *Service) decodeCursor(kind string, q ListQuery) (*cursorState, error) {
+	if q.Cursor == "" {
+		return nil, nil
+	}
+	body, mac, ok := strings.Cut(q.Cursor, ".")
+	payload, err1 := base64.RawURLEncoding.DecodeString(body)
+	got, err2 := base64.RawURLEncoding.DecodeString(mac)
+	if !ok || err1 != nil || err2 != nil || len(q.Cursor) > 4096 {
+		return nil, ErrBadCursor
+	}
+	m := hmac.New(sha256.New, s.cursorKey)
+	m.Write(payload)
+	if !hmac.Equal(got, m.Sum(nil)) {
+		return nil, ErrBadCursor
+	}
+	var c cursorState
+	if json.Unmarshal(payload, &c) != nil || c.Query != s.queryHash(kind, q) || !uuidPattern.MatchString(c.ID) {
+		return nil, ErrBadCursor
+	}
+	return &c, nil
+}
+
+// checkRange applies the docs/06 bounds: a period of at most seven days,
+// within the retention window, and a page of 1 to 200 items.
+func (s *Service) checkRange(q *ListQuery, retention time.Duration) error {
+	if s.cursorKey == nil {
+		return errors.New("control: no cursor key configured")
+	}
+	if !uuidPattern.MatchString(q.SiteID) {
+		return ErrNotFound
+	}
+	now := s.now()
+	switch {
+	case !q.From.Before(q.To):
+		return &ValidationError{Problems: []string{"from must be before to"}}
+	case q.To.Sub(q.From) > MaxQueryPeriod:
+		return &ValidationError{Problems: []string{"the period is longer than 7 days"}}
+	case q.From.Before(now.Add(-retention)):
+		return &ValidationError{Problems: []string{"from is outside the retention period"}}
+	}
+	if q.Limit == 0 {
+		q.Limit = DefaultPageSize
+	}
+	if q.Limit < 1 || q.Limit > MaxPageSize {
+		return &ValidationError{Problems: []string{"limit must be 1 to 200"}}
+	}
+	return nil
+}
+
+// EventPage is a page of security events (SecurityEventPage).
+type EventPage struct {
+	Items      []json.RawMessage `json:"items"`
+	NextCursor *string           `json:"next_cursor"`
+}
+
+// ListSecurityEvents returns one page of a site's security events.
+func (s *Service) ListSecurityEvents(ctx context.Context, q ListQuery) (EventPage, error) {
+	page := EventPage{Items: []json.RawMessage{}}
+	switch q.Decision {
+	case "", "allow", "block", "error", "cancelled":
+	default:
+		return page, &ValidationError{Problems: []string{"decision is not a known decision"}}
+	}
+	if err := s.checkRange(&q, EventRetention); err != nil {
+		return page, err
+	}
+	cur, err := s.decodeCursor("security", q)
+	if err != nil {
+		return page, err
+	}
+	p := storage.Page{From: q.From, To: q.To, Limit: q.Limit + 1}
+	if cur != nil {
+		p.BeforeTime, p.BeforeID = &cur.Time, cur.ID
+	}
+	var rows []storage.EventRow
+	err = s.store.InTx(ctx, func(tx *storage.Tx) error {
+		var err error
+		rows, err = tx.ListSecurityEvents(ctx, q.SiteID, q.Decision, p)
+		return err
+	})
+	if err != nil {
+		return page, err
+	}
+	if len(rows) > q.Limit {
+		last := rows[q.Limit-1]
+		c, err := s.encodeCursor("security", q, last.OccurredAt, last.ID)
+		if err != nil {
+			return page, err
+		}
+		page.NextCursor = &c
+		rows = rows[:q.Limit]
+	}
+	for _, r := range rows {
+		// Re-encode through the event type, so only fields of the security
+		// event schema are ever returned, whatever the stored payload holds.
+		var ev telemetry.Event
+		if err := json.Unmarshal(r.Payload, &ev); err != nil {
+			return page, errors.New("control: stored security event does not decode")
+		}
+		b, err := json.Marshal(ev)
+		if err != nil {
+			return page, err
+		}
+		page.Items = append(page.Items, b)
+	}
+	return page, nil
+}
+
+// AuditView is one audit record (AuditEvent).
+type AuditView struct {
+	ID         string    `json:"id"`
+	SiteID     *string   `json:"site_id"`
+	OccurredAt time.Time `json:"occurred_at"`
+	Actor      string    `json:"actor"`
+	Action     string    `json:"action"`
+	ResourceID string    `json:"resource_id"`
+	RequestID  string    `json:"request_id"`
+	Reason     string    `json:"reason"`
+}
+
+// AuditPage is a page of audit records (AuditEventPage).
+type AuditPage struct {
+	Items      []AuditView `json:"items"`
+	NextCursor *string     `json:"next_cursor"`
+}
+
+// ListAuditEvents returns one page of a site's audit records.
+func (s *Service) ListAuditEvents(ctx context.Context, q ListQuery) (AuditPage, error) {
+	page := AuditPage{Items: []AuditView{}}
+	q.Decision = ""
+	if err := s.checkRange(&q, AuditRetention); err != nil {
+		return page, err
+	}
+	cur, err := s.decodeCursor("audit", q)
+	if err != nil {
+		return page, err
+	}
+	p := storage.Page{From: q.From, To: q.To, Limit: q.Limit + 1}
+	if cur != nil {
+		p.BeforeTime, p.BeforeID = &cur.Time, cur.ID
+	}
+	var rows []storage.AuditRow
+	err = s.store.InTx(ctx, func(tx *storage.Tx) error {
+		var err error
+		rows, err = tx.ListAuditEvents(ctx, q.SiteID, p)
+		return err
+	})
+	if err != nil {
+		return page, err
+	}
+	if len(rows) > q.Limit {
+		last := rows[q.Limit-1]
+		c, err := s.encodeCursor("audit", q, last.OccurredAt, last.ID)
+		if err != nil {
+			return page, err
+		}
+		page.NextCursor = &c
+		rows = rows[:q.Limit]
+	}
+	for _, r := range rows {
+		var detail struct {
+			Reason string `json:"reason"`
+		}
+		json.Unmarshal(r.Detail, &detail)
+		page.Items = append(page.Items, AuditView{ID: r.ID, SiteID: r.SiteID, OccurredAt: r.OccurredAt.UTC(), Actor: r.Actor,
+			Action: r.Action, ResourceID: r.ResourceID, RequestID: r.RequestID, Reason: detail.Reason})
+	}
+	return page, nil
+}

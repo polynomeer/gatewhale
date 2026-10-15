@@ -33,12 +33,12 @@ func newFixture(t *testing.T, example string) fixture {
 	t.Helper()
 	svc, pool := newService(t)
 	svc.SetValidationEngine(corazaFactory)
-	site, err := svc.CreateSite(ctx, alice, "s", siteInput("shop.example"))
+	site, err := svc.CreateSite(ctx, alice, idem("s"), siteInput("shop.example"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	route := site.Routes[0].ID
-	pol, err := svc.CreatePolicy(ctx, alice, "p", site.ID, PolicyInput{RouteID: route, Name: "root", Reason: "protect the root route"})
+	pol, err := svc.CreatePolicy(ctx, alice, idem("p"), site.ID, PolicyInput{RouteID: route, Name: "root", Reason: "protect the root route"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func newFixture(t *testing.T, example string) fixture {
 	json.Unmarshal(b, &doc)
 	doc["site_id"], doc["route_id"] = site.ID, route
 	content, _ := json.Marshal(doc)
-	ver, err := svc.CreateVersion(ctx, alice, "v", pol.ID, VersionInput{Content: content, Reason: "version under test"})
+	ver, err := svc.CreateVersion(ctx, alice, idem("v"), pol.ID, VersionInput{Content: content, Reason: "version under test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func newFixture(t *testing.T, example string) fixture {
 
 func (f fixture) validate(t *testing.T, key string) ValidationView {
 	t.Helper()
-	v, err := f.svc.RequestValidation(ctx, alice, key, f.versionID, ValidationInput{Reason: "check before rollout"})
+	v, err := f.svc.RequestValidation(ctx, alice, idem(key), f.versionID, ValidationInput{Reason: "check before rollout"})
 	if err != nil || v.Status != "queued" {
 		t.Fatalf("request validation: %+v, %v", v, err)
 	}
@@ -177,25 +177,25 @@ func TestDeployments(t *testing.T) {
 	var ve *ValidationError
 	stranger := in
 	stranger.TargetNodeIDs = []string{node1, stray}
-	if _, err := f.svc.CreateDeployment(ctx, alice, "d0", stranger); !errors.As(err, &ve) {
+	if _, err := f.svc.CreateDeployment(ctx, alice, idem("d0"), stranger); !errors.As(err, &ve) {
 		t.Fatalf("node of another site: %v", err)
 	}
 	other := in
 	other.PolicyID = "00000000-0000-4000-8000-000000000999"
-	if _, err := f.svc.CreateDeployment(ctx, alice, "d0b", other); !errors.As(err, &ve) {
+	if _, err := f.svc.CreateDeployment(ctx, alice, idem("d0b"), other); !errors.As(err, &ve) {
 		t.Fatalf("version of another policy: %v", err)
 	}
 
-	d, err := f.svc.CreateDeployment(ctx, alice, "d1", in)
+	d, err := f.svc.CreateDeployment(ctx, alice, idem("d1"), in)
 	if err != nil || d.State != "CREATED" || len(d.Nodes) != 2 || d.Nodes[0].Phase != "pending" {
 		t.Fatalf("deployment = %+v, %v", d, err)
 	}
 	// T24: the same request again returns the same deployment; another
 	// request while it runs is refused, not queued.
-	if again, err := f.svc.CreateDeployment(ctx, alice, "d1", in); err != nil || again.ID != d.ID {
+	if again, err := f.svc.CreateDeployment(ctx, alice, idem("d1"), in); err != nil || again.ID != d.ID {
 		t.Fatalf("replay: %+v, %v", again, err)
 	}
-	if _, err := f.svc.CreateDeployment(ctx, alice, "d2", in); !errors.Is(err, ErrConflict) {
+	if _, err := f.svc.CreateDeployment(ctx, alice, idem("d2"), in); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second running deployment: %v", err)
 	}
 	var created int
@@ -209,7 +209,7 @@ func TestDeployments(t *testing.T) {
 	v2 := f.validate(t, "val2")
 	notYet := in
 	notYet.ValidationID = v2.ID
-	if _, err := f.svc.CreateDeployment(ctx, alice, "d3", notYet); !errors.As(err, &ve) {
+	if _, err := f.svc.CreateDeployment(ctx, alice, idem("d3"), notYet); !errors.As(err, &ve) {
 		t.Fatalf("queued validation deployed: %v", err)
 	}
 }

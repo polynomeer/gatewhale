@@ -73,7 +73,11 @@ func setup(t *testing.T) *env {
 	}
 	verifier := oidc.NewVerifier(issuer, &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{key.Public()}},
 		&oidc.Config{ClientID: audience, SupportedSigningAlgs: []string{oidc.RS256}})
-	s := NewServer(control.NewService(storage.NewStore(pool)), OIDC{Verifier: verifier}, []string{"root"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc := control.NewService(storage.NewStore(pool))
+	if err := svc.SetCursorKey([]byte("0123456789abcdef0123456789abcdef")); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(svc, OIDC{Verifier: verifier}, []string{"root"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(func() {
 		srv.Close()
@@ -166,7 +170,7 @@ func TestBearerTokensAreVerified(t *testing.T) {
 		"no subject":     e.token(t, "", nil),
 	}
 	for name, tok := range cases {
-		r := e.do(t, "POST", "/v1/sites", tok, "k-"+name, site("a.example"))
+		r := e.do(t, "POST", "/v1/sites", tok, idem("k-")+name, site("a.example"))
 		assertProblem(t, r, 401, "unauthorized")
 		if !strings.HasPrefix(r.header.Get("WWW-Authenticate"), "Bearer") {
 			t.Errorf("%s: no WWW-Authenticate", name)
@@ -185,14 +189,14 @@ func TestSiteRolesAndIsolation(t *testing.T) {
 	e := setup(t)
 	root, mallory := e.token(t, "root", nil), e.token(t, "mallory", nil)
 
-	assertProblem(t, e.do(t, "POST", "/v1/sites", mallory, "k1", site("a.example")), 403, "forbidden")
-	r := e.do(t, "POST", "/v1/sites", root, "k1", site("a.example"))
+	assertProblem(t, e.do(t, "POST", "/v1/sites", mallory, idem("k1"), site("a.example")), 403, "forbidden")
+	r := e.do(t, "POST", "/v1/sites", root, idem("k1"), site("a.example"))
 	if r.status != 201 || r.header.Get("Location") != "/v1/sites/"+r.body["id"].(string) {
 		t.Fatalf("create site: %d %s", r.status, r.rawBody)
 	}
 	siteA := r.body["id"].(string)
 	routeA := r.body["routes"].([]any)[0].(map[string]any)["id"].(string)
-	r = e.do(t, "POST", "/v1/sites", root, "k2", site("b.example"))
+	r = e.do(t, "POST", "/v1/sites", root, idem("k2"), site("b.example"))
 	siteB := r.body["id"].(string)
 
 	// The creator owns the site and can read it; mallory cannot even see it,
@@ -211,8 +215,8 @@ func TestSiteRolesAndIsolation(t *testing.T) {
 	// A viewer may read but not write; an operator may write.
 	e.pool.Exec(ctx, `INSERT INTO site_memberships (site_id,subject,role) VALUES ($1,'vera','viewer'),($1,'otto','operator'),($2,'mallory','operator')`, siteA, siteB)
 	pol := map[string]any{"route_id": routeA, "name": "root", "reason": "protect the root route"}
-	assertProblem(t, e.do(t, "POST", "/v1/sites/"+siteA+"/policies", e.token(t, "vera", nil), "p1", pol), 403, "forbidden")
-	r = e.do(t, "POST", "/v1/sites/"+siteA+"/policies", e.token(t, "otto", nil), "p1", pol)
+	assertProblem(t, e.do(t, "POST", "/v1/sites/"+siteA+"/policies", e.token(t, "vera", nil), idem("p1"), pol), 403, "forbidden")
+	r = e.do(t, "POST", "/v1/sites/"+siteA+"/policies", e.token(t, "otto", nil), idem("p1"), pol)
 	if r.status != 201 {
 		t.Fatalf("operator creates policy: %d %s", r.status, r.rawBody)
 	}
@@ -220,15 +224,15 @@ func TestSiteRolesAndIsolation(t *testing.T) {
 
 	// mallory operates site B only: site A's route through site B's path,
 	// and site A's policy, are both reported missing.
-	assertProblem(t, e.do(t, "POST", "/v1/sites/"+siteB+"/policies", mallory, "p2", pol), 404, "not_found")
+	assertProblem(t, e.do(t, "POST", "/v1/sites/"+siteB+"/policies", mallory, idem("p2"), pol), 404, "not_found")
 	content, _ := os.ReadFile("../../examples/policy.detect-only.json")
 	var doc map[string]any
 	json.Unmarshal(content, &doc)
 	doc["site_id"], doc["route_id"] = siteA, routeA
 	ver := map[string]any{"content": doc, "reason": "version from another site"}
-	assertProblem(t, e.do(t, "POST", "/v1/policies/"+policyA+"/versions", mallory, "v1", ver), 404, "not_found")
+	assertProblem(t, e.do(t, "POST", "/v1/policies/"+policyA+"/versions", mallory, idem("v1"), ver), 404, "not_found")
 
-	r = e.do(t, "POST", "/v1/policies/"+policyA+"/versions", e.token(t, "otto", nil), "v1", map[string]any{"content": doc, "reason": "first detect-only version"})
+	r = e.do(t, "POST", "/v1/policies/"+policyA+"/versions", e.token(t, "otto", nil), idem("v1"), map[string]any{"content": doc, "reason": "first detect-only version"})
 	if r.status != 201 || r.body["version_no"] != float64(1) || !strings.HasPrefix(r.header.Get("Location"), "/v1/policy-versions/") {
 		t.Fatalf("operator creates version: %d %s", r.status, r.rawBody)
 	}
@@ -237,31 +241,31 @@ func TestSiteRolesAndIsolation(t *testing.T) {
 func TestProblemResponses(t *testing.T) {
 	e := setup(t)
 	root := e.token(t, "root", nil)
-	assertProblem(t, e.do(t, "POST", "/v1/sites", root, "k", "{not json"), 400, "malformed_json")
+	assertProblem(t, e.do(t, "POST", "/v1/sites", root, idem("k"), "{not json"), 400, "malformed_json")
 	extra := site("a.example")
 	extra["topology"] = "x"
-	assertProblem(t, e.do(t, "POST", "/v1/sites", root, "k", extra), 400, "malformed_json")
-	assertProblem(t, e.do(t, "POST", "/v1/sites", root, "k", `{"name":"a"} {}`), 400, "malformed_json")
+	assertProblem(t, e.do(t, "POST", "/v1/sites", root, idem("k"), extra), 400, "malformed_json")
+	assertProblem(t, e.do(t, "POST", "/v1/sites", root, idem("k"), `{"name":"a"} {}`), 400, "malformed_json")
 	bad := site("A.example")
-	r := e.do(t, "POST", "/v1/sites", root, "k", bad)
+	r := e.do(t, "POST", "/v1/sites", root, idem("k"), bad)
 	assertProblem(t, r, 422, "validation_failed")
 	if len(r.body["validation_errors"].([]any)) == 0 {
 		t.Fatal("422 without validation_errors")
 	}
 	assertProblem(t, e.do(t, "POST", "/v1/sites", root, "", site("a.example")), 422, "validation_failed")
-	if r := e.do(t, "POST", "/v1/sites", root, "k", site("a.example")); r.status != 201 {
+	if r := e.do(t, "POST", "/v1/sites", root, idem("k"), site("a.example")); r.status != 201 {
 		t.Fatalf("create: %d %s", r.status, r.rawBody)
 	}
 	changed := site("a.example")
 	changed["name"] = "other"
-	assertProblem(t, e.do(t, "POST", "/v1/sites", root, "k", changed), 409, "idempotency_conflict")
-	r = e.do(t, "POST", "/v1/sites", root, "k2", site("a.example"))
+	assertProblem(t, e.do(t, "POST", "/v1/sites", root, idem("k"), changed), 409, "idempotency_conflict")
+	r = e.do(t, "POST", "/v1/sites", root, idem("k2"), site("a.example"))
 	assertProblem(t, r, 409, "conflict")
 	if strings.Contains(r.rawBody, "_key") || strings.Contains(r.rawBody, "duplicate") {
 		t.Fatalf("conflict leaks database detail: %s", r.rawBody)
 	}
 	assertProblem(t, e.do(t, "GET", "/v1/unknown", root, "", nil), 404, "not_found")
-	assertProblem(t, e.do(t, "POST", "/v1/policies/not-a-uuid/versions", root, "k", map[string]any{"content": map[string]any{}, "reason": "malformed policy id"}), 404, "not_found")
+	assertProblem(t, e.do(t, "POST", "/v1/policies/not-a-uuid/versions", root, idem("k"), map[string]any{"content": map[string]any{}, "reason": "malformed policy id"}), 404, "not_found")
 }
 
 func TestTokenEdgeCases(t *testing.T) {
@@ -276,7 +280,7 @@ func TestTokenEdgeCases(t *testing.T) {
 		"no expiry":  e.token(t, "root", func(c *jwt.Claims) { c.Expiry = nil }),
 		"not before": e.token(t, "root", func(c *jwt.Claims) { c.NotBefore = jwt.NewNumericDate(time.Now().Add(time.Hour)) }),
 	} {
-		assertProblem(t, e.do(t, "POST", "/v1/sites", tok, "k-"+name, site("a.example")), 401, "unauthorized")
+		assertProblem(t, e.do(t, "POST", "/v1/sites", tok, idem("k-")+name, site("a.example")), 401, "unauthorized")
 	}
 	good := e.token(t, "root", nil)
 	req, _ := http.NewRequest("GET", e.srv.URL+"/v1/sites/00000000-0000-4000-8000-000000000000", nil)
@@ -290,26 +294,26 @@ func TestTokenEdgeCases(t *testing.T) {
 	}
 	nul := site("a.example")
 	nul["reason"] = "register the shop" + string(rune(0))
-	assertProblem(t, e.do(t, "POST", "/v1/sites", good, "k-nul", nul), 422, "validation_failed")
+	assertProblem(t, e.do(t, "POST", "/v1/sites", good, idem("k-nul"), nul), 422, "validation_failed")
 }
 
 func TestValidationAndDeploymentEndpoints(t *testing.T) {
 	e := setup(t)
 	root, mallory := e.token(t, "root", nil), e.token(t, "mallory", nil)
-	r := e.do(t, "POST", "/v1/sites", root, "s", site("a.example"))
+	r := e.do(t, "POST", "/v1/sites", root, idem("s"), site("a.example"))
 	siteA := r.body["id"].(string)
 	routeA := r.body["routes"].([]any)[0].(map[string]any)["id"].(string)
-	r = e.do(t, "POST", "/v1/sites/"+siteA+"/policies", root, "p", map[string]any{"route_id": routeA, "name": "root", "reason": "protect the root route"})
+	r = e.do(t, "POST", "/v1/sites/"+siteA+"/policies", root, idem("p"), map[string]any{"route_id": routeA, "name": "root", "reason": "protect the root route"})
 	policyA := r.body["id"].(string)
 	content, _ := os.ReadFile("../../examples/policy.detect-only.json")
 	var doc map[string]any
 	json.Unmarshal(content, &doc)
 	doc["site_id"], doc["route_id"] = siteA, routeA
-	r = e.do(t, "POST", "/v1/policies/"+policyA+"/versions", root, "v", map[string]any{"content": doc, "reason": "first detect-only version"})
+	r = e.do(t, "POST", "/v1/policies/"+policyA+"/versions", root, idem("v"), map[string]any{"content": doc, "reason": "first detect-only version"})
 	versionA := r.body["id"].(string)
 
-	assertProblem(t, e.do(t, "POST", "/v1/policy-versions/"+versionA+"/validations", mallory, "x", map[string]any{"reason": "probe another site"}), 404, "not_found")
-	r = e.do(t, "POST", "/v1/policy-versions/"+versionA+"/validations", root, "x", map[string]any{"reason": "check before rollout"})
+	assertProblem(t, e.do(t, "POST", "/v1/policy-versions/"+versionA+"/validations", mallory, idem("x"), map[string]any{"reason": "probe another site"}), 404, "not_found")
+	r = e.do(t, "POST", "/v1/policy-versions/"+versionA+"/validations", root, idem("x"), map[string]any{"reason": "check before rollout"})
 	if r.status != 202 || r.body["status"] != "queued" || !strings.HasPrefix(r.header.Get("Location"), "/v1/validations/") {
 		t.Fatalf("request validation: %d %s", r.status, r.rawBody)
 	}
@@ -320,7 +324,30 @@ func TestValidationAndDeploymentEndpoints(t *testing.T) {
 	assertProblem(t, e.do(t, "GET", "/v1/validations/"+valID, mallory, "", nil), 404, "not_found")
 	dep := map[string]any{"site_id": siteA, "policy_id": policyA, "version_id": versionA, "validation_id": valID,
 		"target_node_ids": []string{"00000000-0000-4000-8000-0000000000e1"}, "reason": "roll out the first version"}
-	assertProblem(t, e.do(t, "POST", "/v1/deployments", mallory, "d", dep), 404, "not_found")
+	assertProblem(t, e.do(t, "POST", "/v1/deployments", mallory, idem("d"), dep), 404, "not_found")
 	// The validation has not run yet, so the deployment is refused.
-	assertProblem(t, e.do(t, "POST", "/v1/deployments", root, "d", dep), 422, "validation_failed")
+	assertProblem(t, e.do(t, "POST", "/v1/deployments", root, idem("d"), dep), 422, "validation_failed")
+}
+
+// idem turns a short test label into an Idempotency-Key of spec length.
+func idem(label string) string { return "idempotency-key-" + label }
+
+func TestListEndpointsCheckRoles(t *testing.T) {
+	e := setup(t)
+	root, mallory := e.token(t, "root", nil), e.token(t, "mallory", nil)
+	r := e.do(t, "POST", "/v1/sites", root, idem("s"), site("a.example"))
+	siteA := r.body["id"].(string)
+	e.pool.Exec(ctx, `INSERT INTO site_memberships (site_id,subject,role) VALUES ($1,'vera','viewer')`, siteA)
+	now := time.Now().UTC()
+	window := "&from=" + now.Add(-time.Hour).Format(time.RFC3339) + "&to=" + now.Add(time.Hour).Format(time.RFC3339)
+	if r := e.do(t, "GET", "/v1/security-events?site_id="+siteA+window, e.token(t, "vera", nil), "", nil); r.status != 200 || r.body["items"] == nil {
+		t.Fatalf("viewer lists events: %d %s", r.status, r.rawBody)
+	}
+	assertProblem(t, e.do(t, "GET", "/v1/security-events?site_id="+siteA+window, mallory, "", nil), 404, "not_found")
+	assertProblem(t, e.do(t, "GET", "/v1/audit-events?site_id="+siteA+window, e.token(t, "vera", nil), "", nil), 403, "forbidden")
+	if r := e.do(t, "GET", "/v1/audit-events?site_id="+siteA+window+"&limit=1", root, "", nil); r.status != 200 || len(r.body["items"].([]any)) != 1 {
+		t.Fatalf("owner lists audit: %d %s", r.status, r.rawBody)
+	}
+	assertProblem(t, e.do(t, "GET", "/v1/audit-events?site_id="+siteA+window+"&cursor=abc", root, "", nil), 400, "invalid_cursor")
+	assertProblem(t, e.do(t, "GET", "/v1/audit-events?site_id="+siteA+"&from=yesterday&to=today", root, "", nil), 400, "malformed_query")
 }

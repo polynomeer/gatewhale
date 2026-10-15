@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +81,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/validations/{validation_id}", s.getValidation)
 	mux.HandleFunc("POST /v1/deployments", s.createDeployment)
 	mux.HandleFunc("GET /v1/deployments/{deployment_id}", s.getDeployment)
+	mux.HandleFunc("GET /v1/security-events", s.listSecurityEvents)
+	mux.HandleFunc("GET /v1/audit-events", s.listAuditEvents)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.problem(w, r, http.StatusNotFound, "not_found", "Not found", "")
 	})
@@ -234,6 +237,60 @@ func (s *Server) getDeployment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d)
 }
 
+// listQuery reads the shared query parameters of the list endpoints.
+func (s *Server) listQuery(w http.ResponseWriter, r *http.Request) (control.ListQuery, bool) {
+	v := r.URL.Query()
+	q := control.ListQuery{SiteID: v.Get("site_id"), Decision: v.Get("decision"), Cursor: v.Get("cursor")}
+	var err error
+	if q.From, err = time.Parse(time.RFC3339, v.Get("from")); err != nil {
+		s.problem(w, r, http.StatusBadRequest, "malformed_query", "from must be an RFC 3339 time", "")
+		return q, false
+	}
+	if q.To, err = time.Parse(time.RFC3339, v.Get("to")); err != nil {
+		s.problem(w, r, http.StatusBadRequest, "malformed_query", "to must be an RFC 3339 time", "")
+		return q, false
+	}
+	if l := v.Get("limit"); l != "" {
+		if q.Limit, err = strconv.Atoi(l); err != nil || q.Limit < 1 || q.Limit > control.MaxPageSize {
+			s.problem(w, r, http.StatusBadRequest, "malformed_query", "limit must be 1 to 200", "")
+			return q, false
+		}
+	}
+	switch q.Decision {
+	case "", "allow", "block", "error", "cancelled":
+	default:
+		s.problem(w, r, http.StatusBadRequest, "malformed_query", "decision must be allow, block, error, or cancelled", "")
+		return q, false
+	}
+	return q, true
+}
+
+func (s *Server) listSecurityEvents(w http.ResponseWriter, r *http.Request) {
+	q, ok := s.listQuery(w, r)
+	if !ok || !s.allowed(w, r, q.SiteID, control.RoleViewer) {
+		return
+	}
+	page, err := s.svc.ListSecurityEvents(r.Context(), q)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
+	q, ok := s.listQuery(w, r)
+	if !ok || !s.allowed(w, r, q.SiteID, control.RoleOperator) {
+		return
+	}
+	page, err := s.svc.ListAuditEvents(r.Context(), q)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
 // accepted answers 202: the work was queued, not done (docs/07 section 2).
 func (s *Server) accepted(w http.ResponseWriter, location string, v any) {
 	w.Header().Set("Location", location)
@@ -293,6 +350,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		s.problem(w, r, http.StatusNotFound, "not_found", "Not found", "")
 	case errors.As(err, &ve):
 		s.validationProblem(w, r, ve)
+	case errors.Is(err, control.ErrBadCursor):
+		s.problem(w, r, http.StatusBadRequest, "invalid_cursor", "The cursor was not issued for this query", "")
 	case errors.Is(err, control.ErrIdempotencyConflict):
 		s.problem(w, r, http.StatusConflict, "idempotency_conflict", "The Idempotency-Key was used for a different request", "")
 	case errors.As(err, &ce):

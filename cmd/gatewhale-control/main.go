@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -106,6 +107,12 @@ func run(args []string) error {
 		return fmt.Errorf("validation engine: %w", err)
 	}
 	svc.SetValidationEngine(factory)
+	// Page cursors are signed with a key from the environment, so they
+	// survive restarts and the key never appears in process arguments.
+	cursorKey, err := hex.DecodeString(os.Getenv("GW_CURSOR_KEY"))
+	if err != nil || svc.SetCursorKey(cursorKey) != nil {
+		return errors.New("GW_CURSOR_KEY must be at least 32 bytes in hex")
+	}
 	go runOutbox(ctx, svc, log)
 	srv := &http.Server{
 		Addr:              *listen,
