@@ -4,7 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"unicode/utf8"
+	"regexp"
+	"strings"
 )
 
 // Decision is the final outcome of a request (docs/04 section 7).
@@ -85,7 +86,6 @@ const (
 	MaxRuleMatches    = 100
 	maxCategoryLen    = 64
 	maxTargetNameLen  = 256
-	truncationMarker  = "~"
 	minRuleID         = 1
 	errInvalidVerdict = "invalid verdict"
 )
@@ -218,9 +218,56 @@ func validateMatches(ms []RuleMatch) error {
 	return nil
 }
 
-// BoundMatches returns ms trimmed to the schema bounds: at most
-// MaxRuleMatches entries, with over-long category and target names truncated
-// and marked. Entries with an invalid rule ID are dropped.
+// Field names in rule matches come from the client (form keys, JSON paths,
+// header names), so only a conservative shape is ever recorded (INV08,
+// docs/09 section 6). A key that is long, contains other characters, or has
+// more than maxKeyDigits digits is withheld: API keys, tokens, and user
+// identifiers used as keys are digit-heavy, while field names rarely are.
+var (
+	targetVariable = regexp.MustCompile(`^[A-Z][A-Z_]{0,63}$`)
+	safeTargetKey  = regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,32}$`)
+	safeCategory   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+)
+
+const (
+	maxKeyDigits = 4
+	// Withheld replaces a client-chosen name that is not safe to record.
+	Withheld = "*"
+	// unknownCategory replaces a category that is not a plain tag word.
+	unknownCategory = "unknown"
+)
+
+// MaskTargetName returns name in the recordable form VARIABLE or
+// VARIABLE:key, replacing an unsafe key, or the whole name if the variable
+// part is not a plain upper-case name, with Withheld.
+func MaskTargetName(name string) string {
+	variable, key, hasKey := strings.Cut(name, ":")
+	if !targetVariable.MatchString(variable) {
+		return Withheld
+	}
+	if !hasKey {
+		return variable
+	}
+	if key != Withheld && (!safeTargetKey.MatchString(key) || countDigits(key) > maxKeyDigits) {
+		key = Withheld
+	}
+	return variable + ":" + key
+}
+
+func countDigits(s string) int {
+	n := 0
+	for _, c := range s {
+		if c >= '0' && c <= '9' {
+			n++
+		}
+	}
+	return n
+}
+
+// BoundMatches returns ms in recordable form: at most MaxRuleMatches
+// entries, target names masked with MaskTargetName, and categories that are
+// not plain tag words replaced. Entries with an invalid rule ID are dropped.
+// Every event passes through it before it is queued.
 func BoundMatches(ms []RuleMatch) []RuleMatch {
 	out := make([]RuleMatch, 0, min(len(ms), MaxRuleMatches))
 	for _, m := range ms {
@@ -230,24 +277,13 @@ func BoundMatches(ms []RuleMatch) []RuleMatch {
 		if m.RuleID < minRuleID {
 			continue
 		}
-		m.Category = truncate(m.Category, maxCategoryLen)
-		m.TargetName = truncate(m.TargetName, maxTargetNameLen)
+		if !safeCategory.MatchString(m.Category) {
+			m.Category = unknownCategory
+		}
+		m.TargetName = MaskTargetName(m.TargetName)
 		out = append(out, m)
 	}
 	return out
-}
-
-// truncate shortens s to at most n bytes without splitting a UTF-8
-// sequence, marking the cut.
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	cut := n - len(truncationMarker)
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + truncationMarker
 }
 
 func allowVerdict(mode Mode, wouldBlock bool, bodyBytes int64, matches []RuleMatch) Verdict {

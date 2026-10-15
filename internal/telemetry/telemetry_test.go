@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -262,5 +263,63 @@ func TestQueueReleasesDrainedLines(t *testing.T) {
 	}
 	if q.pass != nil || q.priority != nil || q.bytes != 0 {
 		t.Fatalf("queue not empty: pass=%d priority=%d bytes=%d", len(q.pass), len(q.priority), q.bytes)
+	}
+}
+
+// Masking happens before an event can be queued, whatever inspector produced
+// the matches: unsafe field names and categories never reach the queue
+// (docs/09 section 6, INV08).
+func TestEventMasksClientNamesBeforeQueueing(t *testing.T) {
+	const secret = "tk_fake_51H8xY2eZvKYlo2C"
+	in := allowInput()
+	in.Verdict.WouldBlock = true
+	in.Verdict.Mode = inspection.ModeDetectOnly
+	in.Verdict.Reason = inspection.ReasonSignatureMatch
+	in.Verdict.Matches = []inspection.RuleMatch{
+		{RuleID: 942100, Category: "sqli", TargetName: "ARGS:" + secret},
+		{RuleID: 941100, Category: "<" + secret + ">", TargetName: "ARGS:q"},
+		{RuleID: 932100, Category: "rce", TargetName: secret},
+	}
+	ev, err := NewEvent(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := NewQueue(0, 0)
+	q.Enqueue(ev)
+	var out bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	q.Drain(ctx, &out)
+	if strings.Contains(out.String(), secret) {
+		t.Fatalf("queued event contains the secret: %s", out.String())
+	}
+	got := ev.MatchedRules
+	if got[0].TargetName != "ARGS:*" || got[1].Category != "unknown" || got[1].TargetName != "ARGS:q" || got[2].TargetName != "*" {
+		t.Fatalf("matched rules = %+v", got)
+	}
+	b, err := os.ReadFile(filepath.Join("..", "..", "specs", "security-event.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			MatchedRules struct {
+				Items struct {
+					Properties map[string]struct {
+						Pattern string `json:"pattern"`
+					} `json:"properties"`
+				} `json:"items"`
+			} `json:"matched_rules"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(b, &schema); err != nil {
+		t.Fatal(err)
+	}
+	props := schema.Properties.MatchedRules.Items.Properties
+	target, cat := regexp.MustCompile(props["target_name"].Pattern), regexp.MustCompile(props["category"].Pattern)
+	for _, m := range got {
+		if !target.MatchString(m.TargetName) || !cat.MatchString(m.Category) {
+			t.Fatalf("%+v violates the schema patterns", m)
+		}
 	}
 }

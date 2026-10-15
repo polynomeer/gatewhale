@@ -1,8 +1,11 @@
 package corazaadapter
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"testing"
 
@@ -488,5 +491,40 @@ func TestDownstreamProtocolReachesCRS(t *testing.T) {
 	req.Protocol = ""
 	if _, err := insp.InspectHeaders(bg, req); err == nil {
 		t.Fatal("missing protocol accepted")
+	}
+}
+
+// T27 (engine part): Coraza writes nothing of its own while inspecting
+// requests that carry secrets, whether they pass, match, or fail to parse.
+// Its audit log, debug log, and error callback would all copy request data.
+func TestCorazaWritesNoOutput(t *testing.T) {
+	const secret = "gw-t27-Zq8v-secret"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = w, w
+	done := make(chan []byte)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- b
+	}()
+	func() {
+		defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+		e := newEngine(t, 1<<20)
+		for _, c := range []struct{ ct, body string }{
+			{"application/json", `{"password":"` + secret + `","q":"1' OR '1'='1"}`},
+			{"application/json", `{"password":"` + secret + `"`},
+			{"application/x-www-form-urlencoded", "token=" + secret + "&q=<script>alert(1)</script>"},
+			{"application/x-www-form-urlencoded", "token=" + secret},
+		} {
+			req := httpReq("POST", "/api?key="+secret, "content-type", c.ct, "authorization", "Bearer "+secret, "cookie", "s="+secret)
+			inspect(t, e, req, []byte(c.body))
+		}
+	}()
+	w.Close()
+	if out := <-done; len(out) != 0 {
+		t.Fatalf("Coraza wrote %d bytes while inspecting (secret present: %v)", len(out), bytes.Contains(out, []byte(secret)))
 	}
 }

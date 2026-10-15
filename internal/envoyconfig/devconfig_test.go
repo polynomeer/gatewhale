@@ -52,3 +52,26 @@ func TestDevEnvoyConfigKeepsFailClosedSettings(t *testing.T) {
 		}
 	}
 }
+
+// At debug or trace level Envoy's codec and connection manager logs print
+// full request headers, including :path with the query, authorization, and
+// cookie, so the proxy must run at info or above (INV08, docs/09 section 6).
+// T27 scans the proxy logs at this level.
+func TestDevEnvoyLogLevelKeepsRequestDataOut(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "deploy", "dev", "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`"--log-level",\s*"([a-z]+)"`).FindAllSubmatch(b, -1)
+	if len(m) != 1 {
+		t.Fatalf("deploy/dev/compose.yaml sets the Envoy --log-level %d times, want exactly once", len(m))
+	}
+	switch level := string(m[0][1]); level {
+	case "info", "warning", "error", "critical", "off":
+	default:
+		t.Fatalf("Envoy log level %q would log request headers", level)
+	}
+	if regexp.MustCompile(`--component-log-level|-l\s|--log-level\s+(trace|debug)`).Match(b) {
+		t.Fatal("deploy/dev/compose.yaml raises an Envoy log level in another way")
+	}
+}

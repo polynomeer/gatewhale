@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
@@ -401,8 +400,8 @@ func TestBoundMatches(t *testing.T) {
 	if len(out) != MaxRuleMatches || out[0].RuleID != 1 {
 		t.Fatalf("len=%d first=%d", len(out), out[0].RuleID)
 	}
-	if len(out[0].Category) != 64 || len(out[0].TargetName) != 256 || !strings.HasSuffix(out[0].TargetName, "~") {
-		t.Fatalf("bounds not applied: %d %d", len(out[0].Category), len(out[0].TargetName))
+	if out[0].Category != "unknown" || out[0].TargetName != Withheld {
+		t.Fatalf("unsafe names kept: %q %q", out[0].Category, out[0].TargetName)
 	}
 	if validateMatches(out) != nil {
 		t.Fatal("bounded matches fail validation")
@@ -465,11 +464,30 @@ func TestEnumsMatchEventSchema(t *testing.T) {
 	}
 }
 
-func TestTruncateKeepsUTF8Valid(t *testing.T) {
-	name := "ARGS:" + strings.Repeat("가", 100) // 3-byte runes
-	out := BoundMatches([]RuleMatch{{RuleID: 1, TargetName: name}})
-	if !utf8.ValidString(out[0].TargetName) || len(out[0].TargetName) > 256 {
-		t.Fatalf("truncated name invalid or too long: %d bytes", len(out[0].TargetName))
+// Client-chosen field names are masked before any event is built: only
+// short plain keys with few digits survive (INV08).
+func TestMaskTargetName(t *testing.T) {
+	for in, want := range map[string]string{
+		"ARGS":                            "ARGS",
+		"ARGS:json.order.items.0.note":    "ARGS:json.order.items.0.note",
+		"REQUEST_HEADERS:user-agent":      "REQUEST_HEADERS:user-agent",
+		"ARGS:" + strings.Repeat("가", 10): "ARGS:*",
+		"ARGS:tk_fake_51H8xY2eZvKYlo2C":   "ARGS:*",
+		"ARGS:token=abc":                  "ARGS:*",
+		"ARGS:" + strings.Repeat("a", 33): "ARGS:*",
+		"ARGS:a:b":                        "ARGS:*",
+		"ARGS:*":                          "ARGS:*",
+		"args:x":                          "*",
+		"<script>":                        "*",
+		"":                                "*",
+	} {
+		if got := MaskTargetName(in); got != want {
+			t.Errorf("MaskTargetName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	out := BoundMatches([]RuleMatch{{RuleID: 1, Category: "sqli", TargetName: "ARGS:password1234567"}})
+	if out[0].Category != "sqli" || out[0].TargetName != "ARGS:*" {
+		t.Fatalf("BoundMatches = %+v", out[0])
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -58,8 +57,8 @@ const maxArguments = 1000
 
 // NewEngine compiles the WAF. Body access is on with a hard limit whose
 // action is Reject: partial processing is never configured (docs/04 section
-// 3). Response inspection and the audit log are off; the audit log would
-// write raw request data (INV08).
+// 3). Response inspection, the audit log, and the debug log are off; they
+// would write raw request data (INV08).
 func NewEngine(cfg Config) (*Engine, error) {
 	if builtWithFSAccess {
 		return nil, errors.New("corazaadapter: build with -tags no_fs_access (see Makefile GO_TAGS) so request bodies never reach disk")
@@ -83,6 +82,9 @@ SecAction "id:900110,phase:1,pass,t:none,nolog,setvar:tx.inbound_anomaly_score_t
 		"SecArgumentsLimit " + strconv.Itoa(maxArguments),
 		"SecResponseBodyAccess Off",
 		"SecAuditEngine Off",
+		// No debug log either: its rule traces include matched values. No
+		// error callback is registered for the same reason (INV08).
+		"SecDebugLogLevel 0",
 		generatedRules,
 		crsSetup,
 		"Include crs-setup.conf.example",
@@ -387,36 +389,13 @@ func category(tags []string) (string, bool) {
 	return "", false
 }
 
-// safeKey is the field-name shape kept verbatim in events. Keys are chosen
-// by the client, so anything else (spaces, markup, long names) is withheld.
-// Names with more than maxKeyDigits digits are withheld too: API keys,
-// tokens, and user identifiers used as object keys are digit-heavy, while
-// field names rarely are (INV08).
-var safeKey = regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,32}$`)
-
-const maxKeyDigits = 4
-
-// withheldKey replaces a client-chosen key that is not safe to record.
-const withheldKey = "*"
-
+// targetName joins a Coraza variable and key; BoundMatches masks the key
+// before anything is recorded (inspection.MaskTargetName).
 func targetName(variable, key string) string {
 	if key == "" {
 		return variable
 	}
-	if !safeKey.MatchString(key) || countDigits(key) > maxKeyDigits {
-		key = withheldKey
-	}
 	return variable + ":" + key
-}
-
-func countDigits(s string) int {
-	n := 0
-	for _, c := range s {
-		if c >= '0' && c <= '9' {
-			n++
-		}
-	}
-	return n
 }
 
 // multipartError reports any multipart parse problem Coraza flags. The
