@@ -18,8 +18,10 @@ import (
 type Compiled struct {
 	Policy Policy
 	Hash   string
-	// VersionID is the control-plane policy version, set when the policy
-	// came from a signed bundle; empty for local development files.
+	// PolicyID and VersionID name the control-plane policy and version,
+	// set when the policy came from a signed bundle; empty for local
+	// development files.
+	PolicyID  string
 	VersionID string
 	Engine    inspection.Engine
 	Settings  inspection.Settings
@@ -53,6 +55,7 @@ func (s *Snapshot) markDrained() { s.drainOnce.Do(func() { close(s.drained) }) }
 // policy version the bundle names.
 type Entry struct {
 	Doc       []byte
+	PolicyID  string
 	VersionID string
 }
 
@@ -101,6 +104,7 @@ func BuildEntries(entries []Entry, factory EngineFactory) (*Snapshot, error) {
 		snap.byRoute[p.RouteID] = &Compiled{
 			Policy:    p,
 			Hash:      hash,
+			PolicyID:  entry.PolicyID,
 			VersionID: entry.VersionID,
 			Engine:    eng,
 			Settings: inspection.Settings{
@@ -206,6 +210,18 @@ func (st *Store) Acquire() (*Lease, error) {
 	}
 	st.current.refs++
 	return &Lease{store: st, snap: st.current}, nil
+}
+
+// Active returns the compiled policies of the active snapshot, for
+// reporting; requests use leases instead.
+func (st *Store) Active() []*Compiled {
+	st.mu.Lock()
+	cur := st.current
+	st.mu.Unlock()
+	if cur == nil {
+		return nil
+	}
+	return cur.Policies()
 }
 
 // Refs reports the leases held on the active and draining snapshots.

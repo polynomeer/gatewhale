@@ -51,6 +51,7 @@ func run(args []string) error {
 	owners := fs.String("install-owners", "", "comma-separated subjects allowed to create sites")
 	signingKey := fs.String("bundle-signing-key", "", "Ed25519 bundle signing key file (owner-only permissions; required)")
 	canaryWindow := fs.Duration("canary-window", control.DefaultRollout.CanaryWindow, "time the canary node runs a new version before the rest activate it")
+	metricsListen := fs.String("metrics-listen", "", "address for the unauthenticated Prometheus /metrics endpoint (node heartbeat gauges); bind to loopback or an internal network only; empty disables it")
 	nodeListen := fs.String("node-listen", "", "mTLS node API listen address; empty disables it")
 	nodeCert := fs.String("node-tls-cert", "", "node API server certificate file")
 	nodeKey := fs.String("node-tls-key", "", "node API server private key file")
@@ -162,6 +163,18 @@ func run(args []string) error {
 	rollout := control.DefaultRollout
 	rollout.CanaryWindow = *canaryWindow
 	svc.SetRollout(rollout)
+	if *metricsListen != "" {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", svc.MetricsHandler())
+		msrv := &http.Server{Addr: *metricsListen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
+		go func() {
+			log.Info("metrics endpoint listening", slog.String("addr", *metricsListen))
+			if err := msrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("metrics endpoint stopped", slog.String("error", err.Error()))
+			}
+		}()
+		defer msrv.Close()
+	}
 	go runOutbox(ctx, svc, log)
 	go runRollouts(ctx, svc, log)
 	srv := &http.Server{

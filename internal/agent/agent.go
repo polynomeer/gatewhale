@@ -54,6 +54,10 @@ type Config struct {
 	PollInterval      time.Duration
 	HeartbeatInterval time.Duration
 	Now               func() time.Time
+	// BeginSwitch, when set, is called when an activation starts; the
+	// function it returns records the result ("success", "failure", or
+	// "retry") once the attempt ends.
+	BeginSwitch func() func(result string)
 }
 
 // Agent applies delivery commands to one node.
@@ -95,6 +99,9 @@ func New(cfg Config) *Agent {
 	}
 	if cfg.SetReady == nil {
 		cfg.SetReady = func(bool) {}
+	}
+	if cfg.BeginSwitch == nil {
+		cfg.BeginSwitch = func() func(string) { return func(string) {} }
 	}
 	a := &Agent{cfg: cfg, active: map[string]activePolicy{}, broken: map[string]bool{}}
 	a.status.Store(&nodeproto.Heartbeat{ProxyGeneration: int64(cfg.ProxyGeneration), ActiveVersions: []nodeproto.ActiveVersion{}})
@@ -223,7 +230,7 @@ func (a *Agent) Ready() bool { return a.status.Load().Ready }
 func (a *Agent) build(set map[string]activePolicy) (*policy.Snapshot, error) {
 	entries := make([]policy.Entry, 0, len(set))
 	for _, ap := range set {
-		entries = append(entries, policy.Entry{Doc: ap.policyBytes, VersionID: ap.rec.VersionID})
+		entries = append(entries, policy.Entry{Doc: ap.policyBytes, PolicyID: ap.rec.PolicyID, VersionID: ap.rec.VersionID})
 	}
 	return policy.BuildEntries(entries, a.cfg.Factory)
 }
@@ -365,6 +372,25 @@ func reject(c nodeproto.Command, reason string) *nodeproto.AckRequest {
 // error to retry later. A malformed command is skipped without an ACK: its
 // fields cannot be echoed back safely.
 func (a *Agent) handle(ctx context.Context, c nodeproto.Command, desiredGeneration int64) (*nodeproto.AckRequest, error) {
+	if c.Phase != "activate" {
+		return a.handleCommand(ctx, c, desiredGeneration)
+	}
+	// An activation is timed from its start, download included, to the
+	// swap; while it runs it is visible as in progress (docs/12 section 3).
+	finish := a.cfg.BeginSwitch()
+	ack, err := a.handleCommand(ctx, c, desiredGeneration)
+	switch {
+	case err != nil:
+		finish("retry")
+	case ack != nil && ack.Phase == "active":
+		finish("success")
+	default:
+		finish("failure")
+	}
+	return ack, err
+}
+
+func (a *Agent) handleCommand(ctx context.Context, c nodeproto.Command, desiredGeneration int64) (*nodeproto.AckRequest, error) {
 	if !uuidPattern.MatchString(c.DeliveryID) || !uuidPattern.MatchString(c.DeploymentID) || !uuidPattern.MatchString(c.SiteID) ||
 		!uuidPattern.MatchString(c.PolicyID) || !uuidPattern.MatchString(c.VersionID) || !digestPattern.MatchString(c.BundleDigest) ||
 		c.BundlePath != nodeproto.BundlesPath+c.BundleDigest || c.ProxyGeneration <= 0 || (c.Phase != "prepare" && c.Phase != "activate") ||

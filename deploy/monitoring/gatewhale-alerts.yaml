@@ -1,0 +1,87 @@
+# GateWhale alert rules (docs/12 section 3), Prometheus rule file format.
+# Scrape jobs assumed: gatewhale-engine (engine -metrics-listen),
+# gatewhale-control (control -metrics-listen), and envoy (Envoy admin
+# /stats/prometheus). Thresholds are the documented initial values, not
+# tuned results. A rise in blocked attacks is not an alert by itself.
+groups:
+  - name: gatewhale
+    rules:
+      - alert: GatewhaleEngineScrapeDown
+        expr: up{job="gatewhale-engine"} == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: An inspection engine cannot be scraped; treat it as unreachable.
+      - alert: GatewhaleProxyHasNoHealthyEngine
+        expr: envoy_cluster_membership_healthy{envoy_cluster_name="gatewhale_engine"} == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Envoy has no healthy inspection engine; every request fails closed.
+      - alert: GatewhaleNoValidPolicy
+        expr: gatewhale_policies_active == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: A node has no valid policy and stays unready.
+      - alert: GatewhaleInternalErrorRate
+        # Rate and absolute count together, so a handful of errors at low
+        # traffic does not page and a high rate at high traffic does.
+        expr: |
+          (sum(increase(gatewhale_engine_errors_total[5m]))
+            / clamp_min(sum(increase(gatewhale_requests_total[5m])), 1)) > 0.001
+          and sum(increase(gatewhale_engine_errors_total[5m])) >= 5
+        labels:
+          severity: warning
+        annotations:
+          summary: Internal inspection errors exceed 0.1 percent over 5 minutes.
+      - alert: GatewhaleQueueSaturation
+        expr: gatewhale_queue_depth / clamp_min(gatewhale_queue_capacity, 1) > 0.8
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: The inspection wait queue is over 80 percent full for 1 minute.
+      - alert: GatewhaleEventLoss
+        expr: increase(gatewhale_event_dropped_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Security events are being dropped.
+      - alert: GatewhaleControlScrapeDown
+        # Without the control plane's metrics the heartbeat alert below is
+        # silent, so losing them is an alert of its own.
+        expr: up{job="gatewhale-control"} == 0 or absent(gatewhale_node_heartbeat_age_seconds)
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Control plane metrics are missing; node heartbeat alerts cannot fire.
+      - alert: GatewhaleNodeHeartbeatLate
+        expr: gatewhale_node_heartbeat_age_seconds >= 30
+        labels:
+          severity: warning
+        annotations:
+          summary: A node has not sent a heartbeat for 30 seconds.
+      - alert: GatewhaleActivationSlow
+        expr: |
+          (increase(gatewhale_policy_switch_seconds_count[15m])
+            - on(instance, job, result) increase(gatewhale_policy_switch_seconds_bucket{le="60"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: A policy activation took longer than 60 seconds.
+      - alert: GatewhaleActivationStuck
+        # An activation that never finishes records no duration; its start
+        # time shows it.
+        expr: gatewhale_policy_switch_started_timestamp_seconds > 0 and (time() - gatewhale_policy_switch_started_timestamp_seconds) > 60
+        labels:
+          severity: warning
+        annotations:
+          summary: A policy activation has been running for more than 60 seconds.
+      - alert: GatewhaleActivationFailed
+        expr: increase(gatewhale_policy_switch_seconds_count{result="failure"}[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: A policy activation failed; the previous policy stays active.

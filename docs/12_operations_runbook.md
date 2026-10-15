@@ -22,11 +22,13 @@
 | gatewhale_policy_info | 활성 정책 해시 정보입니다 | node_id, policy_id, version_id입니다 |
 | gatewhale_policy_switch_seconds | 활성화에 걸린 시간입니다 | result입니다 |
 
-request_id, 원문 URL, IP, 규칙별 임의 메시지는 메트릭 라벨로 사용하지 않습니다. 노드와 사이트 수가 증가하면 라벨 조합 수도 예산에 포함합니다. 프록시의 전체 수신 수와 엔진 수신 수의 차이는 프록시 단계 거부를 포함하므로 접근 로그의 사유와 함께 해석합니다.
+엔진과 제어 서버는 `-metrics-listen`으로 지정한 별도 리스너의 /metrics에 Prometheus 텍스트 형식으로 노출합니다(ADR018). 경보에 필요한 gatewhale_policies_active, gatewhale_queue_capacity와 제어 서버의 gatewhale_node_heartbeat_age_seconds, gatewhale_node_ready를 함께 노출합니다. request_id, 원문 URL, IP, 규칙별 임의 메시지는 메트릭 라벨로 사용하지 않습니다. 노드와 사이트 수가 증가하면 라벨 조합 수도 예산에 포함합니다. 프록시의 전체 수신 수와 엔진 수신 수의 차이는 프록시 단계 거부를 포함하므로 접근 로그의 사유와 함께 해석합니다.
 
 ## 3 경보 기준
 
 검사 서비스 연결 실패와 유효 정책 없음은 즉시 경보 대상입니다. 초기 기준은 5분 동안 내부 오류율 0.1 퍼센트 초과, 큐 사용률 80 퍼센트 초과 1분 지속, 이벤트 손실 증가, 노드 heartbeat 30초 이상 지연, 활성화 기한 60초 초과입니다. 낮은 요청 수에서는 비율만 보지 않고 절대 건수와 함께 판단합니다.
+
+이 기준은 deploy/monitoring/gatewhale-alerts.yaml의 Prometheus 규칙으로 제공하며 임계값은 측정으로 조정하지 않은 초기값입니다.
 
 공격 차단 건수 증가 자체를 장애로 분류하지 않습니다. 정상 회귀 요청 실패, 특정 라우트에서 새 정책 이후 차단 증가, 원본 오류 증가와 함께 분석합니다. 민감 요청의 원문 저장을 임시 디버깅 수단으로 켜지 않습니다.
 

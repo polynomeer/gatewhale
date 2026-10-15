@@ -63,6 +63,8 @@ type Config struct {
 	BodyTimeout BodyTimeout
 	// Watchdog, when set, times every inspector call (docs/04 section 6).
 	Watchdog *Watchdog
+	// Metrics, when set, counts every finalized request (docs/12 section 2).
+	Metrics *telemetry.Metrics
 }
 
 // BodyTimeout extends the proxy's per-message timeout for one buffered body
@@ -167,6 +169,16 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 			slog.Int64("body_bytes_seen", v.BodyBytesSeen),
 			slog.Duration("duration", time.Since(started)),
 		)
+		if s.cfg.Metrics != nil {
+			// Only an identity that matched a loaded policy becomes a label;
+			// anything else is "unknown", so stream senders cannot create
+			// unbounded series.
+			var siteLabel, routeLabel string
+			if compiled != nil {
+				siteLabel, routeLabel = route.SiteID, route.RouteID
+			}
+			s.cfg.Metrics.ObserveRequest(siteLabel, routeLabel, v, time.Since(started))
+		}
 		s.emit(telemetry.EventInput{
 			RequestID: requestID, NodeID: s.cfg.NodeID,
 			SiteID: route.SiteID, RouteID: route.RouteID, PolicyHash: policyHash, PolicyVersionID: versionID,

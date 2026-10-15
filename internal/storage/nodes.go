@@ -134,3 +134,29 @@ func (t *Tx) RecordHeartbeat(ctx context.Context, nodeID string, ready bool, pro
 	}
 	return nil
 }
+
+// NodeHeartbeat is a node's last heartbeat for monitoring.
+type NodeHeartbeat struct {
+	NodeID     string
+	Ready      bool
+	AgeSeconds float64
+}
+
+// NodeHeartbeats returns every node's readiness and the seconds since its
+// last heartbeat, or since registration when it never sent one.
+func (t *Tx) NodeHeartbeats(ctx context.Context) ([]NodeHeartbeat, error) {
+	rows, err := t.tx.Query(ctx, `SELECT id, ready, extract(epoch FROM now() - coalesce(last_seen_at, created_at))::float8 FROM nodes ORDER BY id`)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	var out []NodeHeartbeat
+	for rows.Next() {
+		var h NodeHeartbeat
+		if err := rows.Scan(&h.NodeID, &h.Ready, &h.AgeSeconds); err != nil {
+			return nil, mapErr(err)
+		}
+		out = append(out, h)
+	}
+	return out, mapErr(rows.Err())
+}

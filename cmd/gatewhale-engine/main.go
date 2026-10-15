@@ -60,6 +60,7 @@ func run(args []string) error {
 	logLevel := fs.String("log-level", "info", "debug, info, warn, or error")
 	proxyGeneration := fs.Uint64("proxy-generation", 0, "proxy configuration generation this engine serves (required)")
 	nodeID := fs.String("node-id", "", "UUID of this data node, recorded in security events (required)")
+	metricsListen := fs.String("metrics-listen", "", "address for the unauthenticated Prometheus /metrics endpoint (counters and gauges only, no request data); bind to loopback or an internal network only; empty disables it")
 	debugListen := fs.String("debug-listen", "", "development only: address for the /debug/state endpoint used by integration tests")
 	policyDir := fs.String("policy-dir", "", "development only: directory of policy JSON files loaded at start and on SIGHUP")
 	bundleDir := fs.String("bundle-dir", "", "node agent cache of verified signed bundles (last known good policies)")
@@ -121,6 +122,7 @@ func run(args []string) error {
 		return errors.New("-policy-dir is only allowed in the development profile; production loads signed bundles (-bundle-dir)")
 	}
 	policies := &policy.Store{}
+	metrics := telemetry.NewMetrics(*nodeID)
 	var nodeAgent *agent.Agent
 	// The proxy health-checks this service and stops sending requests when
 	// it reports NOT_SERVING (readiness, docs/04 section 6).
@@ -150,6 +152,7 @@ func run(args []string) error {
 			}
 			health.SetServingStatus("", st)
 		}
+		cfg.BeginSwitch = metrics.BeginSwitch
 		cfg.SetReady(false)
 		nodeAgent = agent.New(cfg)
 		if err := nodeAgent.Restore(); err != nil {
@@ -222,9 +225,17 @@ func run(args []string) error {
 		Slots:           slots,
 		BodyTimeout:     extproc.BodyTimeout{Base: *bodyBase, PerKiB: *bodyPerKiB, Max: *bodyMax},
 		Watchdog:        watchdog,
+		Metrics:         metrics,
 	}, log)
 	extprocv3.RegisterExternalProcessorServer(srv, server)
 
+	metrics.SetSources(telemetry.Sources{
+		ActiveJobs: slots.InUse, QueueDepth: slots.Waiting, QueueCapacity: slots.Capacity,
+		EventsDropped: events.Dropped, Policies: func() []telemetry.PolicyInfo { return policyInfo(policies) },
+	})
+	if *metricsListen != "" {
+		go serveMetrics(*metricsListen, metrics, log)
+	}
 	if *debugListen != "" {
 		go serveDebug(*debugListen, server, slots, policies, events, log)
 	}
@@ -237,7 +248,12 @@ func run(args []string) error {
 		signal.Notify(hup, syscall.SIGHUP)
 		go func() {
 			for range hup {
-				reloadPolicies(*policyDir, factory, policies, log)
+				finish := metrics.BeginSwitch()
+				result := telemetry.SwitchFailure
+				if reloadPolicies(*policyDir, factory, policies, log) {
+					result = telemetry.SwitchSuccess
+				}
+				finish(result)
 			}
 		}()
 	}
@@ -292,6 +308,34 @@ func serveDebug(addr string, server *extproc.Server, slots *extproc.Slots, polic
 	if err := srv.ListenAndServe(); err != nil {
 		log.Error("debug endpoint stopped", slog.String("error", err.Error()))
 	}
+}
+
+// serveMetrics serves the Prometheus endpoint on its own listener. It
+// exposes bounded counters and gauges only, never request data
+// (docs/12 section 2).
+func serveMetrics(addr string, m *telemetry.Metrics, log *slog.Logger) {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", m.Handler())
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
+	log.Info("metrics endpoint listening", slog.String("addr", addr))
+	if err := srv.ListenAndServe(); err != nil {
+		log.Error("metrics endpoint stopped", slog.String("error", err.Error()))
+	}
+}
+
+// policyInfo lists the active policies for gatewhale_policy_info. Local
+// development files have no policy ID and report "local" with their
+// derived version ID (docs/06 section 3).
+func policyInfo(store *policy.Store) []telemetry.PolicyInfo {
+	var out []telemetry.PolicyInfo
+	for _, c := range store.Active() {
+		p := telemetry.PolicyInfo{PolicyID: c.PolicyID, VersionID: c.VersionID}
+		if p.PolicyID == "" {
+			p.PolicyID, p.VersionID = "local", telemetry.LocalPolicyVersionID(c.Hash)
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // drainTimeout bounds the final security event flush at shutdown.

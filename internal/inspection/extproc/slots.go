@@ -75,5 +75,11 @@ func (s *Slots) releaser() func() {
 // InUse reports the slots currently held.
 func (s *Slots) InUse() int { return len(s.sem) }
 
+// Waiting reports the callers waiting for a slot.
+func (s *Slots) Waiting() int { return int(min(max(s.waiting.Load(), 0), s.maxWaiting)) }
+
+// Capacity reports how many callers may wait.
+func (s *Slots) Capacity() int { return int(s.maxWaiting) }
+
 // Refused reports how many acquisitions were refused for overload.
 func (s *Slots) Refused() int64 { return s.refused.Load() }

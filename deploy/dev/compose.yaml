@@ -37,6 +37,7 @@ services:
       - -node-id=00000000-0000-4000-8000-0000000000d1
       - -policy-dir=/etc/gatewhale/policies
       - -debug-listen=0.0.0.0:9902
+      - -metrics-listen=0.0.0.0:9903
       - -log-level=debug
       # Must equal the rendered Envoy message_timeout (make GW_MESSAGE_TIMEOUT).
       - -body-timeout-base=${GW_MESSAGE_TIMEOUT:-0.200s}
@@ -46,6 +47,7 @@ services:
       - ${GW_POLICY_DIR:-./policies}:/etc/gatewhale/policies:ro
     ports:
       - "127.0.0.1:19902:9902"
+      - "127.0.0.1:19903:9903"
     networks:
       inspect:
         ipv4_address: 10.231.72.10
