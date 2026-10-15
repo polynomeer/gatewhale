@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -115,6 +115,12 @@ test-multinode: build-linux envoy-render ## Run the two-node signed-bundle tests
 	  for s in control engine-a engine-b envoy-a envoy-b origin; do $(MULTI_ENV) $(MULTI_COMPOSE) logs --no-color --no-log-prefix $$s > $(MULTI_OUT)/$$s.log 2>&1; done; \
 	  if [ -z "$(KEEP)" ]; then $(MULTI_ENV) $(MULTI_COMPOSE) --profile probe --profile tools down -v --remove-orphans >/dev/null 2>&1; fi; \
 	  exit $$status
+
+ui-install: ## Install the management UI's pinned dependencies from the lockfile (Node 24, scripts disabled)
+	cd ui && npm ci
+
+ui-check: ## Typecheck, test, and build the management UI (run ui-install first)
+	cd ui && npm run typecheck && npm test && npm run build
 
 test-differential: ## Compare backend parsers (python3, node, ruby) with the WAF on accepted bodies
 	$(GO) test -tags differential,$(GO_TAGS) -count=1 -v ./tests/differential/

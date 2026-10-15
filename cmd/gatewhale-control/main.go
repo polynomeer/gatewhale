@@ -31,6 +31,7 @@ import (
 	"github.com/polynomeer/gatewhale/internal/nodeapi"
 	"github.com/polynomeer/gatewhale/internal/policy"
 	"github.com/polynomeer/gatewhale/internal/storage"
+	"github.com/polynomeer/gatewhale/internal/uiserve"
 )
 
 func main() {
@@ -53,6 +54,9 @@ func run(args []string) error {
 	canaryWindow := fs.Duration("canary-window", control.DefaultRollout.CanaryWindow, "time the canary node runs a new version before the rest activate it")
 	canaryMin := fs.Int64("canary-min-requests", control.DefaultRollout.CanaryMinRequests, "requests the canary must judge with a new version before the rest activate it")
 	canaryDeadline := fs.Duration("canary-deadline", control.DefaultRollout.CanaryDeadline, "time after the canary observation starts by which it must meet the traffic criteria")
+	uiDir := fs.String("ui-dir", "", "directory of the built management UI (ui/dist), served under /ui/; empty disables it")
+	uiClientID := fs.String("ui-client-id", "", "OIDC public client ID the UI signs in with (required with -ui-dir)")
+	uiScope := fs.String("ui-scope", "openid", "OIDC scope the UI requests")
 	metricsListen := fs.String("metrics-listen", "", "address for the unauthenticated Prometheus /metrics endpoint (node heartbeat gauges); bind to loopback or an internal network only; empty disables it")
 	nodeListen := fs.String("node-listen", "", "mTLS node API listen address; empty disables it")
 	nodeCert := fs.String("node-tls-cert", "", "node API server certificate file")
@@ -179,9 +183,22 @@ func run(args []string) error {
 	}
 	go runOutbox(ctx, svc, log)
 	go runRollouts(ctx, svc, log)
+	handler := api.NewServer(svc, api.OIDC{Verifier: verifier}, strings.Split(*owners, ","), log).Handler()
+	if *uiDir != "" {
+		// The UI shares the API's origin, so it needs no CORS and its token
+		// never goes to another origin (ADR019).
+		ui, err := uiserve.Handler(os.DirFS(*uiDir), uiserve.Config{Issuer: *issuer, ClientID: *uiClientID, Scope: *uiScope})
+		if err != nil {
+			return err
+		}
+		mux := http.NewServeMux()
+		mux.Handle("/ui/", ui)
+		mux.Handle("/", handler)
+		handler = mux
+	}
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           api.NewServer(svc, api.OIDC{Verifier: verifier}, strings.Split(*owners, ","), log).Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

@@ -27,3 +27,7 @@ coverage.*
 
 # Claude Code local-only settings
 .claude/settings.local.json
+
+# Management UI dependencies and build output
+/ui/node_modules/
+/ui/dist/
