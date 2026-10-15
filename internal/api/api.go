@@ -73,7 +73,14 @@ type ctxKey struct{}
 // Handler returns the routed, authenticated handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/sites", s.listSites)
 	mux.HandleFunc("POST /v1/sites", s.createSite)
+	mux.HandleFunc("GET /v1/sites/{site_id}/policies", s.listPolicies)
+	mux.HandleFunc("GET /v1/policies/{policy_id}", s.getPolicy)
+	mux.HandleFunc("GET /v1/policies/{policy_id}/versions", s.listVersions)
+	mux.HandleFunc("GET /v1/policy-versions/{version_id}", s.getVersion)
+	mux.HandleFunc("GET /v1/nodes", s.listNodes)
+	mux.HandleFunc("GET /v1/deployments", s.listDeployments)
 	mux.HandleFunc("GET /v1/sites/{site_id}", s.getSite)
 	mux.HandleFunc("POST /v1/sites/{site_id}/policies", s.createPolicy)
 	mux.HandleFunc("POST /v1/policies/{policy_id}/versions", s.createVersion)
@@ -311,6 +318,144 @@ func (s *Server) createRollback(w http.ResponseWriter, r *http.Request) {
 }
 
 // accepted answers 202: the work was queued, not done (docs/07 section 2).
+// pageParams reads limit and cursor; both are optional.
+func (s *Server) pageParams(w http.ResponseWriter, r *http.Request) (int, string, bool) {
+	v := r.URL.Query()
+	limit := 0
+	if l := v.Get("limit"); l != "" {
+		var err error
+		if limit, err = strconv.Atoi(l); err != nil || limit < 1 || limit > control.MaxPageSize {
+			s.problem(w, r, http.StatusBadRequest, "malformed_query", "limit must be 1 to 200", "")
+			return 0, "", false
+		}
+	}
+	if len(v.Get("cursor")) > 4096 {
+		s.problem(w, r, http.StatusBadRequest, "malformed_query", "cursor is too long", "")
+		return 0, "", false
+	}
+	return limit, v.Get("cursor"), true
+}
+
+func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
+	limit, cursor, ok := s.pageParams(w, r)
+	if !ok {
+		return
+	}
+	// Only sites the caller has a role on are listed.
+	p, err := s.svc.ListSites(r.Context(), actor(r), limit, cursor)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) listPolicies(w http.ResponseWriter, r *http.Request) {
+	siteID := r.PathValue("site_id")
+	limit, cursor, ok := s.pageParams(w, r)
+	if !ok || !s.allowed(w, r, siteID, control.RoleViewer) {
+		return
+	}
+	p, err := s.svc.ListPolicies(r.Context(), siteID, limit, cursor)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) getPolicy(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("policy_id")
+	role, err := s.svc.PolicyRole(r.Context(), actor(r), id)
+	if !s.permit(w, r, role, err, control.RoleViewer) {
+		return
+	}
+	p, err := s.svc.GetPolicy(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) listVersions(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("policy_id")
+	limit, cursor, ok := s.pageParams(w, r)
+	if !ok {
+		return
+	}
+	role, err := s.svc.PolicyRole(r.Context(), actor(r), id)
+	if !s.permit(w, r, role, err, control.RoleViewer) {
+		return
+	}
+	p, err := s.svc.ListVersions(r.Context(), id, limit, cursor)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) getVersion(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("version_id")
+	role, err := s.svc.ResourceRole(r.Context(), actor(r), "version", id)
+	if !s.permit(w, r, role, err, control.RoleViewer) {
+		return
+	}
+	v, err := s.svc.GetVersion(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
+	limit, cursor, ok := s.pageParams(w, r)
+	if !ok {
+		return
+	}
+	// Install owners see every node; others the nodes of sites where they
+	// are operators, each node showing only those sites and their
+	// policies (docs/07 section 2).
+	all := s.owners[actor(r).Subject]
+	siteID := r.URL.Query().Get("site_id")
+	if siteID != "" && !all && !s.allowed(w, r, siteID, control.RoleOperator) {
+		return
+	}
+	p, err := s.svc.ListNodes(r.Context(), actor(r), siteID, all, limit, cursor)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) listDeployments(w http.ResponseWriter, r *http.Request) {
+	limit, cursor, ok := s.pageParams(w, r)
+	if !ok {
+		return
+	}
+	v := r.URL.Query()
+	siteID, policyID := v.Get("site_id"), v.Get("policy_id")
+	if !s.allowed(w, r, siteID, control.RoleViewer) {
+		return
+	}
+	if policyID != "" {
+		// A policy of another site is answered like a missing one.
+		if ps, err := s.svc.PolicySite(r.Context(), policyID); err != nil || ps != siteID {
+			s.problem(w, r, http.StatusNotFound, "not_found", "Not found", "")
+			return
+		}
+	}
+	p, err := s.svc.ListDeployments(r.Context(), siteID, policyID, limit, cursor)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
 func (s *Server) accepted(w http.ResponseWriter, location string, v any) {
 	w.Header().Set("Location", location)
 	writeJSON(w, http.StatusAccepted, v)

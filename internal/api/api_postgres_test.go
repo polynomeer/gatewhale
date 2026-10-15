@@ -11,10 +11,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -350,4 +352,102 @@ func TestListEndpointsCheckRoles(t *testing.T) {
 	}
 	assertProblem(t, e.do(t, "GET", "/v1/audit-events?site_id="+siteA+window+"&cursor=abc", root, "", nil), 400, "invalid_cursor")
 	assertProblem(t, e.do(t, "GET", "/v1/audit-events?site_id="+siteA+"&from=yesterday&to=today", root, "", nil), 400, "malformed_query")
+}
+
+// The read endpoints the UI uses show only what the caller's site roles
+// allow, answer hidden and missing resources alike, and page with signed
+// cursors bound to their list (docs/07, docs/08).
+func TestReadEndpointsForTheUI(t *testing.T) {
+	e := setup(t)
+	root, mallory := e.token(t, "root", nil), e.token(t, "mallory", nil)
+	var sites, routes []string
+	for i, host := range []string{"a.example", "b.example", "c.example"} {
+		r := e.do(t, "POST", "/v1/sites", root, idem(fmt.Sprintf("s%d", i)), site(host))
+		sites = append(sites, r.body["id"].(string))
+		routes = append(routes, r.body["routes"].([]any)[0].(map[string]any)["id"].(string))
+	}
+	e.pool.Exec(ctx, `INSERT INTO site_memberships (site_id,subject,role) VALUES ($1,'mallory','operator'),($2,'vera','viewer')`, sites[1], sites[0])
+
+	// Sites: only those with a role, paged newest first.
+	r := e.do(t, "GET", "/v1/sites?limit=2", root, "", nil)
+	if r.status != 200 || len(r.body["items"].([]any)) != 2 || r.body["next_cursor"] == nil {
+		t.Fatalf("first page: %d %s", r.status, r.rawBody)
+	}
+	if first := r.body["items"].([]any)[0].(map[string]any); first["id"] != sites[2] || first["created_at"] == nil {
+		t.Fatalf("not newest first: %v", first)
+	}
+	next := r.body["next_cursor"].(string)
+	r = e.do(t, "GET", "/v1/sites?limit=2&cursor="+url.QueryEscape(next), root, "", nil)
+	if items := r.body["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != sites[0] || r.body["next_cursor"] != nil {
+		t.Fatalf("second page: %s", r.rawBody)
+	}
+	// A cursor is bound to its caller and list.
+	assertProblem(t, e.do(t, "GET", "/v1/sites?limit=2&cursor="+url.QueryEscape(next), mallory, "", nil), 400, "invalid_cursor")
+	assertProblem(t, e.do(t, "GET", "/v1/sites/"+sites[0]+"/policies?cursor="+url.QueryEscape(next), root, "", nil), 400, "invalid_cursor")
+	if r := e.do(t, "GET", "/v1/sites", mallory, "", nil); len(r.body["items"].([]any)) != 1 || r.body["items"].([]any)[0].(map[string]any)["id"] != sites[1] {
+		t.Fatalf("mallory's sites: %s", r.rawBody)
+	}
+
+	// Policies and versions of a site mallory cannot see are missing.
+	r = e.do(t, "POST", "/v1/sites/"+sites[0]+"/policies", root, idem("p0"), map[string]any{"route_id": routes[0], "name": "root", "reason": "protect the root route"})
+	policyA := r.body["id"].(string)
+	content, _ := os.ReadFile("../../examples/policy.detect-only.json")
+	var doc map[string]any
+	json.Unmarshal(content, &doc)
+	doc["site_id"], doc["route_id"] = sites[0], routes[0]
+	r = e.do(t, "POST", "/v1/policies/"+policyA+"/versions", root, idem("v0"), map[string]any{"content": doc, "reason": "first detect-only version"})
+	versionA := r.body["id"].(string)
+	if r := e.do(t, "GET", "/v1/sites/"+sites[0]+"/policies", root, "", nil); len(r.body["items"].([]any)) != 1 {
+		t.Fatalf("policies: %s", r.rawBody)
+	}
+	if r := e.do(t, "GET", "/v1/policies/"+policyA, root, "", nil); r.status != 200 || r.body["name"] != "root" || r.body["route_id"] != routes[0] {
+		t.Fatalf("policy: %d %s", r.status, r.rawBody)
+	}
+	if r := e.do(t, "GET", "/v1/policies/"+policyA+"/versions", root, "", nil); len(r.body["items"].([]any)) != 1 {
+		t.Fatalf("versions: %s", r.rawBody)
+	}
+	r = e.do(t, "GET", "/v1/policy-versions/"+versionA, root, "", nil)
+	if r.status != 200 || r.body["version_no"] != float64(1) || r.body["content"].(map[string]any)["mode"] != "detect_only" || r.body["created_by"] != "root" {
+		t.Fatalf("version: %d %s", r.status, r.rawBody)
+	}
+	for _, path := range []string{"/v1/sites/" + sites[0] + "/policies", "/v1/policies/" + policyA, "/v1/policies/" + policyA + "/versions",
+		"/v1/policy-versions/" + versionA, "/v1/nodes?site_id=" + sites[0], "/v1/deployments?site_id=" + sites[0]} {
+		assertProblem(t, e.do(t, "GET", path, mallory, "", nil), 404, "not_found")
+	}
+
+	// Nodes: a node serving sites A and B shows mallory only site B and
+	// none of site A's policies.
+	const node = "00000000-0000-4000-8000-0000000000e1"
+	e.pool.Exec(ctx, `INSERT INTO nodes (id,name,certificate_subject,proxy_generation) VALUES ($1,'n1','n1',1)`, node)
+	e.pool.Exec(ctx, `INSERT INTO node_sites (node_id,site_id) VALUES ($1,$2),($1,$3)`, node, sites[0], sites[1])
+	e.pool.Exec(ctx, `INSERT INTO node_policy_state (node_id,policy_id,site_id,active_version_id,generation) VALUES ($1,$2,$3,$4,1)`, node, policyA, sites[0], versionA)
+	r = e.do(t, "GET", "/v1/nodes", root, "", nil)
+	n := r.body["items"].([]any)[0].(map[string]any)
+	if len(n["assigned_site_ids"].([]any)) != 2 || len(n["active_versions"].([]any)) != 1 {
+		t.Fatalf("root's node view: %s", r.rawBody)
+	}
+	r = e.do(t, "GET", "/v1/nodes", mallory, "", nil)
+	n = r.body["items"].([]any)[0].(map[string]any)
+	if ids := n["assigned_site_ids"].([]any); len(ids) != 1 || ids[0] != sites[1] || len(n["active_versions"].([]any)) != 0 {
+		t.Fatalf("mallory sees another site's assignment or policy: %s", r.rawBody)
+	}
+	// Node status needs an operator role (docs/07 section 2): a viewer of
+	// site A sees no nodes and is refused site A's nodes.
+	vera := e.token(t, "vera", nil)
+	if r := e.do(t, "GET", "/v1/nodes", vera, "", nil); r.status != 200 || len(r.body["items"].([]any)) != 0 {
+		t.Fatalf("viewer's nodes: %d %s", r.status, r.rawBody)
+	}
+	assertProblem(t, e.do(t, "GET", "/v1/nodes?site_id="+sites[0], vera, "", nil), 403, "forbidden")
+
+	// Deployments of a site.
+	if r := e.do(t, "GET", "/v1/deployments?site_id="+sites[0], root, "", nil); r.status != 200 || len(r.body["items"].([]any)) != 0 {
+		t.Fatalf("deployments: %d %s", r.status, r.rawBody)
+	}
+	assertProblem(t, e.do(t, "GET", "/v1/deployments", root, "", nil), 404, "not_found")
+	// mallory's own site with site A's policy: missing, like a policy that
+	// does not exist.
+	other := e.do(t, "GET", "/v1/deployments?site_id="+sites[1]+"&policy_id="+policyA, mallory, "", nil)
+	none := e.do(t, "GET", "/v1/deployments?site_id="+sites[1]+"&policy_id=00000000-0000-4000-8000-000000000000", mallory, "", nil)
+	assertProblem(t, other, 404, "not_found")
+	assertProblem(t, none, 404, "not_found")
 }

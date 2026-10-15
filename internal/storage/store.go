@@ -220,6 +220,7 @@ func (t *Tx) PolicySite(ctx context.Context, policyID string) (string, error) {
 type SiteRow struct {
 	ID, Name, Hostname string
 	ProxyGeneration    int64
+	CreatedAt          time.Time
 	Routes             []RouteRow
 }
 
@@ -231,8 +232,8 @@ type RouteRow struct {
 // GetSite returns a site and its routes, or ErrNotFound.
 func (t *Tx) GetSite(ctx context.Context, siteID string) (SiteRow, error) {
 	var s SiteRow
-	err := t.tx.QueryRow(ctx, `SELECT id, name, hostname, proxy_generation FROM sites WHERE id=$1`, siteID).
-		Scan(&s.ID, &s.Name, &s.Hostname, &s.ProxyGeneration)
+	err := t.tx.QueryRow(ctx, `SELECT id, name, hostname, proxy_generation, created_at FROM sites WHERE id=$1`, siteID).
+		Scan(&s.ID, &s.Name, &s.Hostname, &s.ProxyGeneration, &s.CreatedAt)
 	if err != nil {
 		return s, mapErr(err)
 	}

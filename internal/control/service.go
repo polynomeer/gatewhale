@@ -398,6 +398,7 @@ type SiteView struct {
 	Hostname        string      `json:"hostname"`
 	ProxyGeneration int64       `json:"proxy_generation"`
 	Routes          []RouteView `json:"routes"`
+	CreatedAt       time.Time   `json:"created_at"`
 }
 
 // RouteView is one route of a site view.
@@ -423,10 +424,7 @@ func (s *Service) GetSite(ctx context.Context, siteID string) (SiteView, error) 
 		if err != nil {
 			return err
 		}
-		v = SiteView{ID: row.ID, Name: row.Name, Hostname: row.Hostname, ProxyGeneration: row.ProxyGeneration, Routes: []RouteView{}}
-		for _, r := range row.Routes {
-			v.Routes = append(v.Routes, RouteView{ID: r.ID, SiteID: row.ID, PathType: r.PathType, PathValue: r.PathValue, OriginRef: r.OriginRef})
-		}
+		v = siteView(row)
 		return nil
 	})
 	return v, err

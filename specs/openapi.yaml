@@ -41,6 +41,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: 대상이 없거나 접근 권한이 없습니다.
           content:
@@ -93,6 +99,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
           content:
             application/problem+json:
               schema:
@@ -165,6 +177,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
           content:
             application/problem+json:
               schema:
@@ -243,6 +261,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: 대상이 없거나 접근 권한이 없습니다.
           content:
@@ -300,6 +324,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
           content:
             application/problem+json:
               schema:
@@ -372,6 +402,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
           content:
             application/problem+json:
               schema:
@@ -450,6 +486,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: 대상이 없거나 접근 권한이 없습니다.
           content:
@@ -507,6 +549,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
           content:
             application/problem+json:
               schema:
@@ -583,6 +631,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: 대상이 없거나 접근 권한이 없습니다.
           content:
@@ -641,6 +695,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
           content:
             application/problem+json:
               schema:
@@ -717,6 +777,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: 대상이 없거나 접근 권한이 없습니다.
           content:
@@ -754,6 +820,91 @@ paths:
               schema:
                 $ref: '#/components/schemas/Validation'
   /v1/deployments:
+    get:
+      operationId: listDeployments
+      summary: 사이트의 배포 목록입니다.
+      description: 사이트별 권한과 참조 소속을 검사합니다.
+      parameters:
+      - name: site_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: policy_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 4096
+      responses:
+        '400':
+          description: 요청 형식 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 상태 또는 멱등키 충돌입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: 스키마 또는 의미 검증 오류입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeploymentPage'
     post:
       operationId: createDeployment
       summary: 정책을 배포합니다.
@@ -769,6 +920,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
           content:
             application/problem+json:
               schema:
@@ -845,6 +1002,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: 대상이 없거나 접근 권한이 없습니다.
           content:
@@ -903,6 +1066,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
           content:
             application/problem+json:
               schema:
@@ -1014,6 +1183,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: 대상이 없거나 접근 권한이 없습니다.
           content:
@@ -1084,6 +1259,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
           content:
             application/problem+json:
               schema:
@@ -1170,6 +1351,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
           content:
             application/problem+json:
               schema:
@@ -2240,6 +2427,24 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Node'
+          minItems: 0
+          maxItems: 200
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 4096
+      required:
+      - items
+      - next_cursor
+    DeploymentPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Deployment'
           minItems: 0
           maxItems: 200
         next_cursor:

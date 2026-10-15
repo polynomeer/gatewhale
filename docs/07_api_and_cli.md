@@ -26,6 +26,7 @@
 | POST /v1/policy-versions/{version_id}/validations | operator 이상입니다 | 비동기 검증을 시작합니다 |
 | GET /v1/validations/{validation_id} | viewer 이상입니다 | 검증 상태와 보고서입니다 |
 | POST /v1/deployments | operator 이상입니다 | 검증된 버전 배포를 시작합니다 |
+| GET /v1/deployments | 해당 사이트 viewer 이상입니다 | 사이트의 배포 목록이며 policy_id로 좁힐 수 있습니다 |
 | GET /v1/deployments/{deployment_id} | viewer 이상입니다 | 단계와 노드별 ACK입니다 |
 | POST /v1/deployments/{deployment_id}/rollback | operator 이상입니다 | 명시한 이전 버전으로 새 배포를 만듭니다 |
 | GET /v1/security-events | viewer 이상입니다 | 사이트 및 기간별 보안 이벤트입니다 |
@@ -38,7 +39,7 @@
 
 `examples/policy.detect-only.json`은 버전 생성에 넣을 content 예제입니다. 서버는 content의 site_id와 route_id가 policy_id의 소속과 같은지 확인합니다. `examples/deployment.request.json`은 배포 요청이며 version_id, validation_id, target_node_ids, reason을 지정합니다. validation이 가리키는 content_hash가 현재 버전과 같아야 합니다.
 
-400은 JSON 형식 오류, 401은 인증 실패, 404는 조회 권한이 없거나 대상 없음, 409는 배포 충돌과 멱등키 충돌, 422는 스키마 또는 의미 검증 실패, 429는 관리 API 요청 제한, 503은 필수 의존 서비스 불능입니다. 정책을 수정해서 409를 피하는 자동 재시도는 하지 않습니다.
+400은 JSON 형식 오류, 401은 인증 실패, 403은 사이트를 볼 수 있지만 역할이 그 동작을 허용하지 않음(설치 owner가 아닌 사이트 생성 포함), 404는 조회 권한이 없거나 대상 없음, 409는 배포 충돌과 멱등키 충돌, 422는 스키마 또는 의미 검증 실패, 429는 관리 API 요청 제한, 503은 필수 의존 서비스 불능입니다. 정책을 수정해서 409를 피하는 자동 재시도는 하지 않습니다.
 
 배포 재요청은 같은 멱등키를 사용해 결과를 확인합니다. 사용자가 다른 배포를 의도한 경우에만 새 키를 사용합니다. 롤백 요청에는 target_version_id와 validation_id 및 사유를 명시합니다. 서버는 목표 버전이 해당 정책의 이전 정상 배포 버전이며 현재 프록시 세대와 호환되는지 확인합니다.
 
