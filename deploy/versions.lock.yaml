@@ -2,7 +2,7 @@
 # status records the highest stage whose exit tests passed against these exact
 # versions. s4_verified covers Envoy, Go, the ext_proc API, Coraza, CRS, and
 # PostgreSQL (validation_report_sha256 is reports/s4_test_report.md). go-ftw
-# is still unselected. null means not selected yet.
+# is the CRS regression runner (ADR020). null means not selected yet.
 schema_version: 1
 status: s4_verified
 go_toolchain: go1.26.0
@@ -15,7 +15,7 @@ grpc_go_module: google.golang.org/grpc@v1.82.0
 coraza_module_version: github.com/corazawaf/coraza/v3@v3.8.1
 crs_commit: b9818c3718bc75b99403aed6c4b23773004c5412
 crs_tree_sha256: f30036d8e23493abde7b49488502388921cec8a2aca538e1ddeb0b8df6b8ebd5
-go_ftw_version: null
+go_ftw_version: github.com/coreruleset/go-ftw/v2@v2.6.0
 postgres_image_digest: docker.io/library/postgres@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
 validated_at: 2026-10-15T06:51:10Z
 validation_report_sha256: 3c776768741ece417f6d7cc6cb9fa3fd92dfc8ce8e87f37894c574bf1569edd8

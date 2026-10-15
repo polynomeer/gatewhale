@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -28,13 +29,21 @@ type Config struct {
 	ParanoiaLevel int
 	// InboundThreshold is the CRS inbound anomaly score threshold (5 in v0.1).
 	InboundThreshold int
+	// Trace, development only, receives at the end of every request the IDs
+	// of all rules that matched and the value of the MarkerHeader request
+	// header, for the CRS regression runner (go-ftw, S5-04a). It never
+	// receives matched values or other request data (INV08).
+	Trace        func(marker string, ruleIDs []int)
+	MarkerHeader string
 }
 
 // Engine is an immutable Coraza WAF with the embedded CRS. It is safe for
 // concurrent use; each request gets its own transaction.
 type Engine struct {
-	waf       coraza.WAF
-	threshold int
+	waf          coraza.WAF
+	threshold    int
+	trace        func(marker string, ruleIDs []int)
+	markerHeader string
 }
 
 // GateWhale-generated rule IDs use 10000-19999, outside the CRS ranges.
@@ -100,7 +109,7 @@ SecAction "id:900110,phase:1,pass,t:none,nolog,setvar:tx.inbound_anomaly_score_t
 	if err != nil {
 		return nil, fmt.Errorf("corazaadapter: compile WAF: %w", err)
 	}
-	return &Engine{waf: waf, threshold: cfg.InboundThreshold}, nil
+	return &Engine{waf: waf, threshold: cfg.InboundThreshold, trace: cfg.Trace, markerHeader: cfg.MarkerHeader}, nil
 }
 
 // NewRequest starts a per-request inspector. The Coraza transaction is
@@ -114,6 +123,7 @@ type request struct {
 	tx        types.Transaction
 	processor string // expected REQBODY_PROCESSOR for a body, "" when none
 	closed    bool
+	marker    string // development trace only
 }
 
 var errNoTransaction = errors.New("corazaadapter: body phase without a headers phase")
@@ -162,6 +172,11 @@ func applyExceptions(tx types.Transaction, es []inspection.RuleException) error 
 func (r *request) InspectHeaders(_ context.Context, req *inspection.Request) (inspection.PhaseResult, error) {
 	if r.tx != nil || r.closed {
 		return inspection.PhaseResult{}, errors.New("corazaadapter: headers phase repeated")
+	}
+	if r.engine.trace != nil && r.engine.markerHeader != "" {
+		if v, ok := req.Get(r.engine.markerHeader); ok {
+			r.marker = string(v)
+		}
 	}
 	method, okM := req.Get(":method")
 	path, okP := req.Get(":path")
@@ -295,6 +310,18 @@ func (r *request) Close() error {
 		return nil
 	}
 	r.tx.ProcessLogging()
+	if r.engine.trace != nil {
+		seen := map[int]bool{}
+		var ids []int
+		for _, mr := range r.tx.MatchedRules() {
+			if id := mr.Rule().ID(); !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+		sort.Ints(ids)
+		r.engine.trace(r.marker, ids)
+	}
 	err := r.tx.Close()
 	r.tx = nil
 	return err

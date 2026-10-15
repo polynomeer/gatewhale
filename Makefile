@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -121,6 +121,32 @@ ui-install: ## Install the management UI's pinned dependencies from the lockfile
 
 ui-check: ## Typecheck, test, and build the management UI (run ui-install first)
 	cd ui && npm run typecheck && npm test && npm run build
+
+GO_FTW_VERSION = v2.6.0
+FTW_OUT = tests/ftw/out
+FTW_ENV = GW_ENVOY_CONFIG=$(CURDIR)/$(FTW_OUT)/envoy.yaml GW_FTW_POLICIES=$(CURDIR)/tests/ftw/policies GW_FTW_OUT=$(CURDIR)/$(FTW_OUT) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) GW_INSPECTOR=coraza-crs
+FTW_COMPOSE = docker compose -f deploy/dev/compose.yaml -f deploy/ftw/compose.yaml
+
+ftw-tool: ## Install the pinned go-ftw (ADR020) into bin/tools
+	GOBIN=$(CURDIR)/bin/tools GOFLAGS= $(GO) install github.com/coreruleset/go-ftw/v2@$(GO_FTW_VERSION)
+
+test-crs: build-linux envoy-render ## Run the pinned CRS regression tests with go-ftw through the dev Envoy (S5-04a)
+	@go version -m bin/tools/go-ftw 2>/dev/null | grep -q "go-ftw/v2	$(GO_FTW_VERSION)" || { echo "bin/tools/go-ftw is missing or not $(GO_FTW_VERSION); run make ftw-tool" >&2; exit 1; }
+	@$(MAKE) dev-down >/dev/null 2>&1 || true
+	@rm -rf $(FTW_OUT) && mkdir -p $(FTW_OUT) && chmod 0777 $(FTW_OUT)
+	@$(GO) run -tags $(GO_TAGS) ./tests/ftw/cmd/ftwprep 10000 $(FTW_OUT)/ftw.yaml
+	@# CRS tests address the WAF as localhost; serve the dev site under that name too.
+	@sed 's/domains: \["app.gatewhale.test"\]/domains: ["app.gatewhale.test", "localhost"]/' $(ENVOY_RENDERED) > $(FTW_OUT)/envoy.yaml
+	@grep -q '"localhost"' $(FTW_OUT)/envoy.yaml
+	@$(FTW_ENV) $(FTW_COMPOSE) up -d --build --wait
+	@status=0; bin/tools/go-ftw run --config $(FTW_OUT)/ftw.yaml -d third_party/coreruleset/tests/regression/tests -l $(FTW_OUT)/ftw.log -o json > $(FTW_OUT)/result.json 2> $(FTW_OUT)/go-ftw.log || status=$$?; \
+	  $(GO) run ./tests/ftw/cmd/ftwsummary $(FTW_OUT)/result.json $(FTW_OUT)/failed.re > $(FTW_OUT)/summary.json || status=4; \
+	  bin/tools/go-ftw run --config $(FTW_OUT)/ftw.yaml -d third_party/coreruleset/tests/regression/tests -l $(FTW_OUT)/ftw.log -i "$$(cat $(FTW_OUT)/failed.re)" --debug > $(FTW_OUT)/failed-debug.log 2>&1; \
+	  $(GO) run ./tests/ftw/cmd/ftwclassify $(FTW_OUT)/failed-debug.log tests/ftw/expected-delivered.txt > $(FTW_OUT)/classified.json || status=$$?; \
+	  $(FTW_ENV) $(FTW_COMPOSE) logs --no-color --no-log-prefix engine > $(FTW_OUT)/engine.log 2>&1; \
+	  if [ -z "$(KEEP)" ]; then $(FTW_ENV) $(FTW_COMPOSE) down --remove-orphans >/dev/null 2>&1; fi; \
+	  echo "summary in $(FTW_OUT)/summary.json, classification in $(FTW_OUT)/classified.json"; \
+	  case "$$status" in 3) echo "new deliveries to the origin; see classified.json" >&2; exit 3;; 4) echo "go-ftw produced no result; see go-ftw.log" >&2; exit 4;; esac
 
 test-differential: ## Compare backend parsers (python3, node, ruby) with the WAF on accepted bodies
 	$(GO) test -tags differential,$(GO_TAGS) -count=1 -v ./tests/differential/

@@ -213,6 +213,7 @@ type originRecord struct {
 	BodyReadErrors   int      `json:"body_read_errors"`
 	HandlerCompleted int      `json:"handler_completed"`
 	ProxyRequestIDs  []string `json:"proxy_request_ids"`
+	LastHeaderNames  []string `json:"last_header_names"`
 }
 
 type originStats struct {

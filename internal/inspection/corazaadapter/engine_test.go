@@ -581,3 +581,45 @@ func TestExceptionRemovesOneRuleForOneField(t *testing.T) {
 		t.Fatal("an empty exception name would remove the whole collection; it must fail")
 	}
 }
+
+// The development trace reports every matched rule ID and the marker
+// header, and nothing when it is not configured (S5-04a).
+func TestTraceReportsRuleIDsAndMarker(t *testing.T) {
+	var got []struct {
+		marker string
+		ids    []int
+	}
+	e, err := NewEngine(Config{MaxBodyBytes: 1 << 16, ParanoiaLevel: 1, InboundThreshold: 5, MarkerHeader: "X-CRS-Test",
+		Trace: func(m string, ids []int) {
+			got = append(got, struct {
+				marker string
+				ids    []int
+			}{m, ids})
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspect(t, e, httpReq("GET", "/search?q=1%27%20OR%20%271%27%3D%271"), nil)
+	inspect(t, e, httpReq("GET", "/", "x-crs-test", "stage-1-start"), nil)
+	if len(got) != 2 {
+		t.Fatalf("%d traces, want 2", len(got))
+	}
+	has := func(ids []int, id int) bool {
+		for _, x := range ids {
+			if x == id {
+				return true
+			}
+		}
+		return false
+	}
+	if got[0].marker != "" || !has(got[0].ids, 942100) || !has(got[0].ids, 949110) {
+		t.Fatalf("attack trace %+v", got[0])
+	}
+	if got[1].marker != "stage-1-start" {
+		t.Fatalf("marker trace %+v", got[1])
+	}
+	// Without a trace function nothing is collected (the production path).
+	if res, err := inspect(t, newEngine(t, 1<<16), httpReq("GET", "/search?q=whale"), nil); err != nil || res.Outcome != inspection.OutcomePass {
+		t.Fatalf("untraced: %+v %v", res, err)
+	}
+}

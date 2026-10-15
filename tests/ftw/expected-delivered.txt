@@ -1,0 +1,30 @@
+# CRS regression tests whose request reached the origin although the test
+# failed (S5-04a, reports/s5/crs-regression.json). make test-crs fails when
+# another test joins this list. Remove an ID once it no longer happens.
+920100-16
+920210-2
+920210-3
+920210-4
+920210-6
+920210-7
+920360-1
+920370-1
+920380-1
+920390-1
+921140-1
+932161-10
+932161-11
+932161-12
+932161-7
+932161-9
+932239-19
+932239-27
+932239-29
+932239-6
+932239-7
+932390-9
+941101-1
+941110-4
+941120-49
+941120-50
+942280-3

@@ -19,6 +19,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,6 +51,10 @@ type Record struct {
 	TrailerKeysSeen   []string  `json:"trailer_keys_seen,omitempty"`
 	LastCompletedAt   time.Time `json:"last_completed_at"`
 	ObservedProtocols []string  `json:"observed_protocols"`
+	// LastHeaderNames are the lowercase names of the last request's
+	// headers, never their values, so tests can show what the proxy
+	// forwarded (S5-04a).
+	LastHeaderNames []string `json:"last_header_names"`
 }
 
 // Stats are origin-wide counters, including traffic that never became a
@@ -209,6 +215,11 @@ func (r *Recorder) headersArrived(id string, req *http.Request) {
 	}
 	rec.LastMethod = req.Method
 	rec.LastPath = req.URL.Path
+	rec.LastHeaderNames = rec.LastHeaderNames[:0]
+	for name := range req.Header {
+		rec.LastHeaderNames = append(rec.LastHeaderNames, strings.ToLower(name))
+	}
+	sort.Strings(rec.LastHeaderNames)
 	rec.ObservedProtocols = appendUnique(rec.ObservedProtocols, req.Proto)
 }
 

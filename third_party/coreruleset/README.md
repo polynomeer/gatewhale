@@ -14,3 +14,7 @@
 ```bash
 cd third_party/coreruleset && find LICENSE crs-setup.conf.example rules -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256
 ```
+
+## 회귀 시험
+
+tests/regression/tests는 같은 커밋의 CRS 회귀 시험 YAML 321개입니다(S5-04a, ADR020). GitHub API의 커밋 트리에서 각 파일을 내려받아 git blob 해시가 트리와 같은지 확인한 뒤 복사했으며 Python 보조 스크립트와 skeleton 파일은 넣지 않았습니다. 이 디렉터리는 바이너리에 포함하지 않고(embed 대상 아님) 트리 해시는 tests_test.go가 확인합니다.

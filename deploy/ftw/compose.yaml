@@ -1,0 +1,19 @@
+# Overlay on deploy/dev/compose.yaml for the CRS regression run
+# (make test-crs, S5-04a): the engine judges with the most permissive
+# policy GateWhale supports (paranoia level 2, every method and content
+# type) and writes the go-ftw log of matched rule IDs and markers.
+services:
+  engine:
+    command:
+      - -listen=10.231.72.10:9000
+      - -profile=development
+      - -inspector=coraza-crs
+      - -proxy-generation=1
+      - -node-id=00000000-0000-4000-8000-0000000000d1
+      - -policy-dir=/etc/gatewhale/policies
+      - -ftw-log=/ftw/ftw.log
+      - -log-level=warn
+      - -body-timeout-base=${GW_MESSAGE_TIMEOUT:-0.200s}
+    volumes:
+      - ${GW_FTW_POLICIES:?run make test-crs}:/etc/gatewhale/policies:ro
+      - ${GW_FTW_OUT:?run make test-crs}:/ftw

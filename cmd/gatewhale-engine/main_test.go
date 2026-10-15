@@ -31,7 +31,7 @@ func TestSelectInspector(t *testing.T) {
 		{"development", "coraza-crs", true, false},
 	}
 	for _, c := range cases {
-		_, err := selectInspector(c.profile, c.name, c.crash)
+		_, err := selectInspector(c.profile, c.name, c.crash, nil, "")
 		if (err == nil) != c.ok {
 			t.Errorf("selectInspector(%q, %q) err=%v, want ok=%v", c.profile, c.name, err, c.ok)
 		}
@@ -39,7 +39,7 @@ func TestSelectInspector(t *testing.T) {
 }
 
 func TestLoadPolicies(t *testing.T) {
-	factory, err := selectInspector("development", "coraza-crs", false)
+	factory, err := selectInspector("development", "coraza-crs", false, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestDebugListenRefusedInProduction(t *testing.T) {
 // A reload swaps the snapshot only when every policy loads and the previous
 // snapshot has drained; otherwise the active one stays (T17 precondition).
 func TestReloadPolicies(t *testing.T) {
-	factory, err := selectInspector("development", "s0-marker", false)
+	factory, err := selectInspector("development", "s0-marker", false, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,5 +153,23 @@ func TestPolicySourceFlags(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v: err %v, want %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+// The go-ftw log carries markers and rule IDs only, and the flag is
+// refused outside the development profile (S5-04a).
+func TestFTWLog(t *testing.T) {
+	var b strings.Builder
+	l := &ftwLog{w: &b, header: "X-CRS-Test"}
+	l.trace("", []int{920350, 949110})
+	l.trace("abc-start\n[id \"1\"]", []int{913100})
+	want := "gatewhale-ftw [id \"920350\"]\ngatewhale-ftw [id \"949110\"]\ngatewhale-ftw marker X-CRS-Test: abc-start__id__1__\n"
+	if b.String() != want {
+		t.Fatalf("log %q, want %q", b.String(), want)
+	}
+	err := run([]string{"-profile", "production", "-inspector", "coraza-crs", "-proxy-generation", "1",
+		"-node-id", "00000000-0000-4000-8000-0000000000d1", "-ftw-log", t.TempDir() + "/ftw.log", "-listen", "127.0.0.1:0"})
+	if err == nil || !strings.Contains(err.Error(), "-ftw-log") {
+		t.Fatalf("err %v, want -ftw-log refusal", err)
 	}
 }

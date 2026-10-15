@@ -1,0 +1,82 @@
+{
+  "run": {
+    "tool": "github.com/coreruleset/go-ftw/v2@v2.6.0",
+    "crs_commit": "b9818c3718bc75b99403aed6c4b23773004c5412",
+    "policy": "tests/ftw/policies/ftw-root.json (block, paranoia level 2, every method and supported content type)",
+    "path": "dev Envoy v1.39.4 to the engine (coraza-crs) to the recording origin",
+    "message_timeout": "1s"
+  },
+  "totals": {
+    "run": 4987,
+    "passed": 3404,
+    "failed": 813,
+    "skipped": 0,
+    "ignored": 770,
+    "forced_pass": 0
+  },
+  "failed_by_kind_and_outcome": {
+    "expected_rule_missing/blocked_by_gatewhale": 694,
+    "expected_rule_missing/delivered": 26,
+    "expected_rule_missing/refused_by_proxy": 71,
+    "log_text_differs/blocked_by_gatewhale": 10,
+    "log_text_differs/refused_by_proxy": 1,
+    "other/refused_by_proxy": 1,
+    "status_differs/blocked_by_gatewhale": 3,
+    "status_differs/delivered": 1,
+    "status_differs/refused_by_proxy": 6
+  },
+  "delivered_without_expected_rule": {
+    "absolute_form_request_line_normalized_by_proxy": [
+      "920100-16"
+    ],
+    "hop_by_hop_connection_header_consumed_by_proxy": [
+      "920210-2",
+      "920210-3",
+      "920210-4",
+      "920210-6",
+      "920210-7"
+    ],
+    "crs_optional_argument_limits_not_configured": [
+      "920360-1",
+      "920370-1",
+      "920380-1",
+      "920390-1"
+    ],
+    "invalid_referer_removed_by_proxy": [
+      "932161-10",
+      "932161-11",
+      "932161-12",
+      "932161-7",
+      "932161-9",
+      "932239-19",
+      "932239-27",
+      "932239-29",
+      "932239-6",
+      "932239-7",
+      "932390-9",
+      "941101-1",
+      "941110-4",
+      "941120-49",
+      "941120-50",
+      "942280-3"
+    ]
+  },
+  "meaning": {
+    "blocked_by_gatewhale": "GateWhale refused the request before or instead of the expected CRS rule (415 unsupported media, 400 invalid input, 405, 403 by another rule); not delivered",
+    "refused_by_proxy": "Envoy answered without inspection or forwarding (421 unknown host, 400, 426); not delivered",
+    "invalid_referer_removed_by_proxy": "Envoy dropped a Referer that is not a valid URI before the engine and the origin; TestS5RefererIsInspectedOrNotForwarded shows the origin does not receive it and an attack in a valid Referer is blocked",
+    "absolute_form_request_line_normalized_by_proxy": "Envoy turns an absolute-form request line into origin-form, so rule 920100 never sees it",
+    "hop_by_hop_connection_header_consumed_by_proxy": "Envoy consumes the Connection header; the origin does not receive it",
+    "crs_optional_argument_limits_not_configured": "920360 to 920390 enforce tx.arg_name_length and similar optional CRS settings, which GateWhale leaves unset; the policy's own field and body limits apply instead"
+  },
+  "delivered_with_other_status": {
+    "921140-1": "a header value with a bare CR: CRS expects 400, Envoy normalizes it and forwards one header; TestS5BareCRDoesNotInjectHeaders shows no header is injected"
+  },
+  "summary": {
+    "stopped_before_origin": 786,
+    "blocked_by_gatewhale": 707,
+    "refused_by_proxy": 79,
+    "delivered_without_expected_rule": 26,
+    "delivered_with_other_status": 1
+  }
+}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"sync"
 	"syscall"
 	"time"
 
@@ -70,6 +72,8 @@ func run(args []string) error {
 	nodeCert := fs.String("node-cert", "", "node client certificate file for the node API")
 	nodeKey := fs.String("node-key", "", "node client private key file")
 	controlCA := fs.String("control-ca", "", "PEM bundle of CAs that issue the node API server certificate")
+	ftwLogPath := fs.String("ftw-log", "", "development only: file to which every request's matched CRS rule IDs and go-ftw marker are appended, for the CRS regression runner (make test-crs)")
+	ftwMarker := fs.String("ftw-marker-header", "X-CRS-Test", "development only: request header go-ftw marks its log markers with")
 	allowCrash := fs.Bool("s0-allow-crash", false, "development only: let s0-marker crash markers terminate the process (T14)")
 	// Inspection limits from ADR012. Rule evaluation is CPU bound, so slots
 	// default to the usable CPUs.
@@ -94,7 +98,19 @@ func run(args []string) error {
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
-	factory, err := selectInspector(*profile, *inspectorName, *allowCrash)
+	var trace func(string, []int)
+	if *ftwLogPath != "" {
+		if *profile != "development" || *inspectorName != "coraza-crs" {
+			return errors.New("-ftw-log is only allowed with -profile development and -inspector coraza-crs")
+		}
+		f, err := os.OpenFile(*ftwLogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		trace = (&ftwLog{w: f, header: ftwMarkerChars.ReplaceAllString(*ftwMarker, "_")}).trace
+	}
+	factory, err := selectInspector(*profile, *inspectorName, *allowCrash, trace, *ftwMarker)
 	if err != nil {
 		return err
 	}
@@ -445,7 +461,7 @@ func loadPolicies(dir string, factory policy.EngineFactory) (*policy.Snapshot, e
 // engine can never run as an allow-everything service, and refuses
 // test-only inspectors in the production profile. It returns the factory
 // that compiles an engine for each policy's settings.
-func selectInspector(profile, name string, allowCrash bool) (policy.EngineFactory, error) {
+func selectInspector(profile, name string, allowCrash bool, trace func(string, []int), marker string) (policy.EngineFactory, error) {
 	switch profile {
 	case "development", "production":
 	default:
@@ -461,6 +477,7 @@ func selectInspector(profile, name string, allowCrash bool) (policy.EngineFactor
 		return func(c policy.EngineConfig) (inspection.Engine, error) {
 			return corazaadapter.NewEngine(corazaadapter.Config{
 				MaxBodyBytes: c.MaxBodyBytes, ParanoiaLevel: c.ParanoiaLevel, InboundThreshold: c.InboundThreshold,
+				Trace: trace, MarkerHeader: marker,
 			})
 		}, nil
 	case "s0-marker":
@@ -519,4 +536,32 @@ func agentConfig(bundleDir, trustDir, controlURL, certFile, keyFile, caFile stri
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return agent.Config{ControlURL: u, Client: client, Cache: cache, Trusted: trusted}, nil
+}
+
+// ftwLog writes the go-ftw log (development only): a marker line for a
+// request carrying the marker header, otherwise one ModSecurity-style
+// [id "N"] line per matched rule, which go-ftw reads between its start and
+// end markers. Only rule IDs and the sanitized marker are written, never
+// request data (INV08).
+type ftwLog struct {
+	mu     sync.Mutex
+	w      io.Writer
+	header string // go-ftw finds a marker line by the header name and value
+}
+
+var ftwMarkerChars = regexp.MustCompile(`[^A-Za-z0-9._:-]`)
+
+func (l *ftwLog) trace(marker string, ids []int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if marker != "" {
+		if len(marker) > 128 {
+			marker = marker[:128]
+		}
+		fmt.Fprintf(l.w, "gatewhale-ftw marker %s: %s\n", l.header, ftwMarkerChars.ReplaceAllString(marker, "_"))
+		return
+	}
+	for _, id := range ids {
+		fmt.Fprintf(l.w, "gatewhale-ftw [id \"%d\"]\n", id)
+	}
 }
