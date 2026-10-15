@@ -14,7 +14,7 @@ prepare와 activate는 서로 다른 delivery_id를 사용합니다. 제어 서�
 
 GET `/internal/v1/bundles/{digest}`는 해당 노드에 허용된 번들을 application/octet-stream으로 제공합니다. Content Length는 최대 32 MiB를 넘지 않아야 하며 노드는 스트리밍 수신 중에도 한도를 적용합니다. 압축 해제 총량은 128 MiB, 파일 수는 10000개로 제한하는 초기 설정입니다. 해시와 서명 검증을 통과하기 전 파일을 활성 디렉터리에 배치하지 않습니다.
 
-manifest.json은 schema_version, policy_version_id, content_hash, engine_version, crs_commit, proxy_generation, files, key_id를 포함합니다. files의 각 항목은 path, size_bytes, sha256입니다. manifest.sig는 manifest.json의 정확한 UTF 8 바이트에 대한 Ed25519 서명으로 제안합니다. 압축 경로에는 절대 경로와 상위 이동 및 심볼릭 링크를 허용하지 않습니다. 알고리즘 변경은 번들 스키마 버전과 ADR로 관리합니다.
+manifest.json은 schema_version, site_id, policy_id, policy_version_id, content_hash, engine_version, crs_commit, proxy_generation, files, key_id를 포함합니다. 노드는 서명된 site_id와 policy_id 및 policy_version_id가 명령의 값과 같아야 번들을 받습니다(S4-01). files의 각 항목은 path, size_bytes, sha256입니다. manifest.sig는 manifest.json의 정확한 UTF 8 바이트에 대한 Ed25519 서명으로 제안합니다. 압축 경로에는 절대 경로와 상위 이동 및 심볼릭 링크를 허용하지 않습니다. 알고리즘 변경은 번들 스키마 버전과 ADR로 관리합니다.
 
 ## 3 적용 확인
 
