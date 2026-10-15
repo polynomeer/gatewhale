@@ -15,6 +15,7 @@ import (
 	"github.com/corazawaf/coraza/v3/types"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/internal/inspection/formcheck"
 	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
 	"github.com/polynomeer/gatewhale/third_party/coreruleset"
 )
@@ -283,7 +284,7 @@ func TestJSONFieldMappingToArgsPost(t *testing.T) {
 		`{"a":{"b":{"c":"v"}}}`,
 		`{"arr":["x","y",{"k":"z"}],"n":[[1,2],[3]]}`,
 		`{"a.b":"dot","a":{"b":"nested"}}`,
-		`{"q":"' OR 1=1","key":"esc"}`,
+		`{"q":"\u0027 OR 1=1","k\u0065y":"esc"}`,
 		`{"a":1,"A":2}`,
 		`{"n":1.5e3,"t":true,"f":false,"z":null,"s":""}`,
 		`{"e":{},"ea":[],"after":"x"}`,
@@ -291,7 +292,7 @@ func TestJSONFieldMappingToArgsPost(t *testing.T) {
 		`"scalar"`,
 		`{"x[0]":"bracket","x":["arr"]}`,
 		`{"big":12345678901234567890123,"neg":-0.0,"exp":1E400}`,
-		`{"s":"🐋 whale \"q\" \\ \/"}`,
+		`{"s":"\ud83d\udc0b whale \"q\" \\ \/"}`,
 		`{"l":"` + strings.Repeat("a", 60000) + `"}`,
 	}
 	for _, body := range bodies {
@@ -383,7 +384,7 @@ func TestJSONAttacksFoundAnywhere(t *testing.T) {
 	e := newEngine(t, 1<<20)
 	for name, body := range map[string]string{
 		"nested array value":   `{"order":{"items":[{"sku":"a"},{"note":["ok","1' OR '1'='1"]}]}}`,
-		"escaped value":        `{"q":"1' OR '1'='1"}`,
+		"escaped value":        `{"q":"\u0031\u0027 OR \u00271\u0027=\u00271"}`,
 		"key name":             `{"1' OR '1'='1":"v"}`,
 		"top-level array":      `["<script>alert(1)</script>"]`,
 		"dotted key collision": `{"a.b":"x","a":{"b":"<script>alert(1)</script>"}}`,
@@ -401,7 +402,7 @@ func TestJSONAttacksFoundAnywhere(t *testing.T) {
 // validator accepts: Coraza must expose exactly the predicted names and
 // values, so no accepted field is hidden from CRS.
 func FuzzJSONMapping(f *testing.F) {
-	for _, seed := range []string{`{"a":{"b":["x",1,null]}}`, `["a",{"b":true}]`, `"s"`, `{"a.b":1,"a":{"b":2}}`, `{"ke":"🐋"}`} {
+	for _, seed := range []string{`{"a":{"b":["x",1,null]}}`, `["a",{"b":true}]`, `"s"`, `{"a.b":1,"a":{"b":2}}`, `{"k\u0065":"\ud83d\udc0b"}`} {
 		f.Add([]byte(seed))
 	}
 	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(
@@ -433,6 +434,60 @@ func FuzzJSONMapping(f *testing.F) {
 		expectedArgs(t, string(body), want)
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("mapping differs for %q\n got  %q\n want %q", body, got, want)
+		}
+	})
+}
+
+// Coraza v3.8.1 interrupts when the buffered body length reaches
+// SecRequestBodyLimit, so its limit is exclusive; the adapter configures one
+// byte more than the inclusive policy limit.
+func TestCorazaBodyLimitIsExclusive(t *testing.T) {
+	waf := newWAFWith(t, "On", "SecRequestBodyLimit 8", "SecRequestBodyLimitAction Reject")
+	tx := begin(waf, "POST", "/api", "Content-Type", "application/x-www-form-urlencoded")
+	defer finish(t, tx)
+	tx.ProcessRequestHeaders()
+	it, _, err := tx.WriteRequestBody([]byte("a=123456"))
+	if err != nil || it == nil || it.Status != 413 {
+		t.Fatalf("8-byte body at limit 8: %+v, %v; Coraza's limit is no longer exclusive, revisit NewEngine", it, err)
+	}
+}
+
+// FuzzFormMapping pins the strict form parser to Coraza's URLENCODED body
+// processor: for every body formcheck accepts, ARGS_POST holds exactly the
+// same name and value pairs, so the backend comparison in tests/differential
+// (which compares backends with formcheck) carries over to what CRS sees.
+func FuzzFormMapping(f *testing.F) {
+	for _, seed := range []string{"a=1&b=2&a=3", "q=hello+world", "x=%E2%9C%93", "a=%00b", "a.b=1&a+b=2", "flag&e="} {
+		f.Add([]byte(seed))
+	}
+	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(
+		"SecRuleEngine DetectionOnly\nSecRequestBodyAccess On\nSecArgumentsLimit 1000"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	limits := formcheck.Limits{MaxFields: 1000, MaxNameBytes: 256, MaxValueBytes: 65536}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		fields, err := formcheck.Parse(body, limits)
+		if err != nil {
+			return
+		}
+		tx := begin(waf, "POST", "/api", "Content-Type", "application/x-www-form-urlencoded", "Content-Length", strconv.Itoa(len(body)))
+		defer finish(t, tx)
+		tx.ProcessRequestHeaders()
+		tx.WriteRequestBody(body)
+		if _, err := tx.ProcessRequestBody(); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]int{}
+		for _, m := range vars(t, tx).ArgsPost().FindAll() {
+			got[m.Key()+"\x00"+m.Value()]++
+		}
+		want := map[string]int{}
+		for _, fl := range fields {
+			want[fl.Name+"\x00"+fl.Value]++
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("Coraza reads %q differently\n coraza    %q\n formcheck %q", body, got, want)
 		}
 	})
 }

@@ -19,6 +19,6 @@
     "multipart_header_bytes": 8192
   },
   "allowed_methods": ["GET", "POST"],
-  "content_types": ["application/json", "application/x-www-form-urlencoded"],
+  "content_types": ["application/json", "application/x-www-form-urlencoded", "multipart/form-data"],
   "exceptions": []
 }

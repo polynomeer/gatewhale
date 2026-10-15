@@ -134,9 +134,10 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
   - 증거: `make check` 통과, `make test-integration GW_MESSAGE_TIMEOUT=1s` 두 묶음 통과 88개, 실패 0개입니다. T27은 HTTP/1.1과 h2c에서 쿼리와 경로, Authorization, Cookie, 사용자 헤더, JSON과 폼 본문, 필드 이름에 실행마다 다른 비밀 문자열을 심은 허용과 차단 및 형식 오류 요청을 보낸 뒤 debug 수준 엔진 로그와 보안 이벤트, Envoy 로그 전체에서 원문을 찾지 못했습니다. Coraza는 검사 중 표준 출력과 오류에 아무것도 쓰지 않았습니다. invariant-reviewer 불변조건 위반 없음, 지적 3건을 반영했습니다. 필드 이름 허용 목록 전환은 정책 스키마 변경이 필요하므로 S3-04로 옮기고 잔여 위험을 docs/09 6절에 기록했습니다. 반영 후 재실행에서도 `make check`와 통합 시험 88개가 모두 통과했고(재시도 1회), Coraza 묶음의 T27은 비밀 문자열을 필드 이름으로 쓴 요청의 보안 이벤트에서 그 이름이 `*`로 가려진 것을 확인했습니다.
 - [x] S2-08 CPU 점유 작업의 감시와 준비 상태 철회 및 재시작 절차를 구현합니다. OQ05입니다.
   - 증거: `make check` 통과, `make test-integration GW_MESSAGE_TIMEOUT=1s` 두 묶음 통과 89개, 실패 0개(S0 묶음 per-message timeout 재시도 4회, 모두 원본 미전달 확인 후)입니다. 끝나지 않는 검사(s0 spin 표식)는 5xx로 원본 미도달이었고, 엔진은 10초 기한 뒤 stall 기록을 남기고 종료해 요청 후 약 13초에 재시작되었으며 이후 정상 요청이 전달되었습니다. 엔진 gRPC health와 Envoy health_check 및 panic 임계 0은 envoyconfig 시험이 고정합니다. invariant-reviewer 위반 없음, 종료 전 이벤트 비우기와 손실 기록 누락 1건을 반영했고 잔여 위험은 docs/14 OQ05에 적었습니다.
-- [ ] S2-09 T05부터 T15와 T30 통합 시험 및 백엔드 해석 차등 비교를 작성합니다.
+- [x] S2-09 T05부터 T15와 T30 통합 시험 및 백엔드 해석 차등 비교를 작성합니다.
   - 추가 범위: 대소문자만 다른 JSON 키({"a":1,"A":2})와 NUL을 포함한 키를 백엔드가 다르게 묶는지 비교합니다. jsoncheck는 RFC 8259대로 허용하고 Coraza는 두 값을 모두 검사합니다(S2-01 검토).
   - 추가 범위: 폼과 쿼리의 %00 바이트와 PHP의 이름 변형('.'과 공백을 '_'로 바꿈)을 백엔드와 비교합니다(S2-02 검토).
+  - 증거: `make check` 통과, `make test-differential` 통과(Python 3.14, Node 23, Ruby 3.2가 WAF가 받아들인 폼 21개와 JSON 14개를 WAF와 같은 이름과 값으로 읽음. 대소문자만 다른 키, NUL 키와 %00, '.'과 공백 이름 포함), `make test-integration GW_MESSAGE_TIMEOUT=1s` 두 묶음 통과 115개, 실패 0개입니다. T05에서 Coraza 본문 상한이 배타적이라 정확히 상한인 본문이 413이 되는 결함을 찾아 Coraza에 상한+1을 주고 도메인이 포함 상한을 먼저 검사하도록 고쳤습니다. T15 폭주 150건은 1.1초 안에 모두 끝났고 140건이 503 overloaded, 나머지는 504 또는 완전 검사 후 200이었으며 거부된 요청은 원본 미도달입니다. FuzzFormMapping 60초(약 15만 실행)로 formcheck와 Coraza ARGS_POST의 일치를 고정했습니다. PHP는 이 장비에 없어 이름 변형 비교는 미실행입니다. invariant-reviewer 위반 없음, 시험 지적 5건 반영(작성 도구가 \u 이스케이프를 풀어 버린 시험 문자열 복구 포함)입니다.
 - [ ] S2-10 S2 시험 보고서를 작성하고 단계를 종료합니다.
 
 ## 7 S3 정책 버전과 관리 API

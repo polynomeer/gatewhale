@@ -528,3 +528,16 @@ func TestCorazaWritesNoOutput(t *testing.T) {
 		t.Fatalf("Coraza wrote %d bytes while inspecting (secret present: %v)", len(out), bytes.Contains(out, []byte(secret)))
 	}
 }
+
+// The policy body limit is inclusive (T05): a body of exactly MaxBodyBytes
+// is inspected, one more byte is refused (T06).
+func TestBodyLimitIsInclusive(t *testing.T) {
+	e := newEngine(t, 64)
+	req := httpReq("POST", "/api", "content-type", "application/x-www-form-urlencoded")
+	if res, err := inspect(t, e, req, []byte("q="+strings.Repeat("a", 62))); err != nil || res.Outcome != inspection.OutcomePass {
+		t.Fatalf("64-byte body: %+v, %v; want pass", res, err)
+	}
+	if res, err := inspect(t, e, req, []byte("q="+strings.Repeat("a", 63))); err != nil || res.Reason != inspection.ReasonBodyTooLarge {
+		t.Fatalf("65-byte body: %+v, %v; want body_too_large", res, err)
+	}
+}

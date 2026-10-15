@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -67,8 +67,9 @@ dev-logs: ## Show dev stack logs
 
 vet-integration: ## Type-check the integration tests without running them
 	$(GO) vet -tags integration,$(GO_TAGS) ./tests/integration/...
+	$(GO) vet -tags differential,$(GO_TAGS) ./tests/differential/...
 
-test-integration: ## Run both Envoy integration suites on fresh dev stacks (KEEP=1 keeps the last up)
+test-integration: ## Run both Envoy integration suites on fresh dev stacks (KEEP=1 keeps the last up, RUN=regex filters tests)
 	@$(MAKE) --no-print-directory integration-suite SUITE=s0 GW_INSPECTOR=s0-marker GW_S0_ALLOW_CRASH=true
 	@$(MAKE) --no-print-directory integration-suite SUITE=s1 GW_INSPECTOR=coraza-crs GW_S0_ALLOW_CRASH=false
 
@@ -77,7 +78,7 @@ test-integration: ## Run both Envoy integration suites on fresh dev stacks (KEEP
 integration-suite:
 	@$(MAKE) dev-down >/dev/null 2>&1 || true
 	@GW_INSPECTOR=$(GW_INSPECTOR) GW_S0_ALLOW_CRASH=$(GW_S0_ALLOW_CRASH) $(MAKE) dev-up
-	@status=0; GW_SUITE=$(SUITE) GW_INSPECTOR=$(GW_INSPECTOR) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) $(GO) test -tags integration,$(GO_TAGS) -count=1 -v ./tests/integration/... || status=$$?; \
+	@status=0; GW_SUITE=$(SUITE) GW_INSPECTOR=$(GW_INSPECTOR) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) $(GO) test -tags integration,$(GO_TAGS) -count=1 -v $(if $(RUN),-run '$(RUN)') ./tests/integration/... || status=$$?; \
 	  mkdir -p tests/integration/out; \
 	  $(COMPOSE) logs --no-color --no-log-prefix envoy > tests/integration/out/$(SUITE)-envoy.log 2>&1; \
 	  $(COMPOSE) logs --no-color --no-log-prefix engine > tests/integration/out/$(SUITE)-engine.log 2>&1; \
@@ -86,8 +87,12 @@ integration-suite:
 
 FUZZTIME ?= 30s
 
+test-differential: ## Compare backend parsers (python3, node, ruby) with the WAF on accepted bodies
+	$(GO) test -tags differential,$(GO_TAGS) -count=1 -v ./tests/differential/
+
 fuzz: ## Run every fuzz target for FUZZTIME each (not part of check)
 	$(GO) test -tags $(GO_TAGS) ./internal/inspection/jsoncheck/ -run '^$$' -fuzz FuzzValidate -fuzztime $(FUZZTIME)
 	$(GO) test -tags $(GO_TAGS) ./internal/inspection/formcheck/ -run '^$$' -fuzz FuzzParse -fuzztime $(FUZZTIME)
 	$(GO) test -tags $(GO_TAGS) ./internal/inspection/multipartcheck/ -run '^$$' -fuzz FuzzParse -fuzztime $(FUZZTIME)
 	$(GO) test -tags $(GO_TAGS) ./internal/inspection/corazaadapter/ -run '^$$' -fuzz FuzzJSONMapping -fuzztime $(FUZZTIME)
+	$(GO) test -tags $(GO_TAGS) ./internal/inspection/corazaadapter/ -run '^$$' -fuzz FuzzFormMapping -fuzztime $(FUZZTIME)

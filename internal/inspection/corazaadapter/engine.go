@@ -76,8 +76,12 @@ SecAction "id:900110,phase:1,pass,t:none,nolog,setvar:tx.inbound_anomaly_score_t
 	directives := strings.Join([]string{
 		"SecRuleEngine On",
 		"SecRequestBodyAccess On",
-		"SecRequestBodyLimit " + strconv.Itoa(cfg.MaxBodyBytes),
-		"SecRequestBodyInMemoryLimit " + strconv.Itoa(cfg.MaxBodyBytes),
+		// Coraza rejects a body whose length reaches the limit, while the
+		// policy limit is inclusive and enforced by the domain before Coraza
+		// runs. One more byte keeps a body of exactly the limit inspectable
+		// and still rejects anything larger (TestCorazaBodyLimitIsExclusive).
+		"SecRequestBodyLimit " + strconv.Itoa(cfg.MaxBodyBytes+1),
+		"SecRequestBodyInMemoryLimit " + strconv.Itoa(cfg.MaxBodyBytes+1),
 		"SecRequestBodyLimitAction Reject",
 		"SecArgumentsLimit " + strconv.Itoa(maxArguments),
 		"SecResponseBodyAccess Off",
