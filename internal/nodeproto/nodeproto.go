@@ -52,7 +52,28 @@ type Heartbeat struct {
 	ActiveJobs      int64           `json:"active_jobs"`
 	QueueDepth      int64           `json:"queue_depth"`
 	RSSBytes        int64           `json:"rss_bytes"`
+	// BootID identifies the engine process; counters in Traffic restart
+	// from zero when it changes.
+	BootID  string         `json:"boot_id,omitempty"`
+	Traffic []RouteTraffic `json:"traffic,omitempty"`
 }
+
+// RouteTraffic is the cumulative inspection counters of one route and
+// policy version since the engine started, for the canary traffic criteria
+// (docs/05 section 7). Only requests judged with a signed policy version
+// the engine still runs count.
+type RouteTraffic struct {
+	RouteID      string `json:"route_id"`
+	VersionID    string `json:"version_id"`
+	Requests     int64  `json:"requests"`
+	EngineErrors int64  `json:"engine_errors"`
+	// LatencyBuckets counts requests per LatencyBounds bucket, plus a last
+	// bucket for anything slower; it is not cumulative.
+	LatencyBuckets []int64 `json:"latency_buckets"`
+}
+
+// LatencyBounds are the upper bounds, in seconds, of the latency buckets.
+var LatencyBounds = []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10}
 
 // ActiveVersion is one policy a node reports as active.
 type ActiveVersion struct {

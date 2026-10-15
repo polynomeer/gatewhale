@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/polynomeer/gatewhale/internal/buildinfo"
 	"github.com/polynomeer/gatewhale/internal/bundle"
+	"github.com/polynomeer/gatewhale/internal/nodeproto"
 	"github.com/polynomeer/gatewhale/internal/storage"
 )
 
@@ -183,8 +185,9 @@ func TestRolloutThroughCanaryToSuccess(t *testing.T) {
 	}
 	var transitions int
 	r.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE resource_id=$1 AND actor='system:deployment-worker'`, r.depID).Scan(&transitions)
-	if transitions != 4 {
-		t.Fatalf("%d worker audit records, want 4", transitions)
+	// prepare, canary, canary_result, roll_out, succeed
+	if transitions != 5 {
+		t.Fatalf("%d worker audit records, want 5", transitions)
 	}
 }
 
@@ -201,7 +204,7 @@ func TestCanaryGate(t *testing.T) {
 		t.Fatal("rolled out before the canary window")
 	}
 	// A canary that stopped reporting ready holds the rollout.
-	r.svc.SetRollout(RolloutConfig{PrepareTimeout: time.Hour, ActivateTimeout: time.Hour, CanaryWindow: 0, HeartbeatFresh: time.Hour})
+	r.svc.SetRollout(RolloutConfig{PrepareTimeout: time.Hour, ActivateTimeout: time.Hour, CanaryWindow: 0, HeartbeatFresh: time.Hour, CanaryDeadline: time.Hour})
 	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1, 1) })
 	if r.advance(t) != 0 || r.state(t).State != "CANARY" {
 		t.Fatal("rolled out with an unready canary")
@@ -603,5 +606,174 @@ func TestSuccessNeedsReadyNodes(t *testing.T) {
 	r.heartbeat(t, r.nodes[1])
 	if r.advance(t) != 1 || r.state(t).State != "SUCCEEDED" {
 		t.Fatalf("not succeeded once ready: %s", r.state(t).State)
+	}
+}
+
+// traffic records a node's cumulative counters for the fixture's route,
+// all requests in one latency bucket.
+func (r rollout) traffic(t *testing.T, node, boot string, requests, errs int64, bucket int) {
+	t.Helper()
+	buckets := make([]int64, len(nodeproto.LatencyBounds)+1)
+	buckets[bucket] = requests
+	if err := r.svc.store.InTx(ctx, func(tx *storage.Tx) error {
+		return tx.RecordTraffic(ctx, node, boot, []storage.RouteCounters{{RouteID: r.routeID, VersionID: r.versionID, Requests: requests, EngineErrors: errs, LatencyBuckets: buckets}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// toCanary runs a two-node rollout up to an active, healthy canary with
+// the given canary criteria.
+func toCanary(t *testing.T, cfg RolloutConfig) rollout {
+	t.Helper()
+	r := newRollout(t, 2)
+	cfg.PrepareTimeout, cfg.ActivateTimeout, cfg.HeartbeatFresh = time.Hour, time.Hour, time.Hour
+	r.svc.SetRollout(cfg)
+	drain(t, r.svc)
+	r.ack(t, r.nodes[0], "prepare", "prepared")
+	r.ack(t, r.nodes[1], "prepare", "prepared")
+	r.advance(t)
+	r.ack(t, r.nodes[0], "activate", "active")
+	return r
+}
+
+func (r rollout) canaryResult(t *testing.T) map[string]any {
+	t.Helper()
+	var raw []byte
+	r.pool.QueryRow(ctx, `SELECT detail FROM audit_events WHERE resource_id=$1 AND action='deployment.canary_result' ORDER BY occurred_at DESC LIMIT 1`, r.depID).Scan(&raw)
+	var m map[string]any
+	json.Unmarshal(raw, &m)
+	return m
+}
+
+const bootA, bootA2, bootB = "00000000-0000-4000-8000-0000000b0071", "00000000-0000-4000-8000-0000000b0072", "00000000-0000-4000-8000-0000000b0073"
+
+// The canary expands only after it judged enough requests with few
+// errors and comparable latency (docs/05 section 7).
+func TestCanaryTrafficCriteria(t *testing.T) {
+	t.Run("passes with enough clean traffic", func(t *testing.T) {
+		r := toCanary(t, RolloutConfig{CanaryMinRequests: 100, CanaryDeadline: time.Hour})
+		r.traffic(t, r.nodes[0], bootA, 40, 0, 3)
+		r.traffic(t, r.nodes[1], bootB, 500, 0, 3)
+		if r.advance(t) != 0 || r.state(t).State != "CANARY" {
+			t.Fatal("expanded without canary traffic")
+		}
+		r.traffic(t, r.nodes[0], bootA, 139, 0, 3) // 99 since the observation began
+		if r.advance(t) != 0 {
+			t.Fatal("expanded below the minimum request count")
+		}
+		r.traffic(t, r.nodes[0], bootA, 160, 0, 3)
+		r.traffic(t, r.nodes[1], bootB, 700, 0, 3)
+		if r.advance(t) != 1 || r.state(t).State != "ROLLING_OUT" {
+			t.Fatalf("not expanded: %s", r.state(t).State)
+		}
+		if res := r.canaryResult(t); res["result"] != "passed" || res["requests"] != float64(120) || res["baseline_p95_seconds"] == nil {
+			t.Fatalf("canary result %v", res)
+		}
+	})
+	t.Run("errors stop it early", func(t *testing.T) {
+		r := toCanary(t, RolloutConfig{CanaryMinRequests: 1000, CanaryWindow: time.Hour, CanaryDeadline: time.Hour})
+		r.traffic(t, r.nodes[0], bootA, 0, 0, 3)
+		r.advance(t)
+		r.traffic(t, r.nodes[0], bootA, 50, 5, 3)
+		if r.advance(t) != 1 || r.state(t).State != "FAILED" || *r.state(t).FailureReason != FailCanary || r.canaryResult(t)["result"] != "error_rate" {
+			t.Fatalf("errors did not stop the canary: %s %v", r.state(t).State, r.canaryResult(t))
+		}
+	})
+	t.Run("slower than the other nodes", func(t *testing.T) {
+		r := toCanary(t, RolloutConfig{CanaryMinRequests: 100, CanaryDeadline: time.Hour})
+		r.traffic(t, r.nodes[0], bootA, 0, 0, 3)
+		r.traffic(t, r.nodes[1], bootB, 0, 0, 3)
+		r.advance(t)
+		r.traffic(t, r.nodes[0], bootA, 200, 0, 6) // up to 100 ms
+		r.traffic(t, r.nodes[1], bootB, 200, 0, 3) // up to 10 ms
+		if r.advance(t) != 1 || *r.state(t).FailureReason != FailCanary || r.canaryResult(t)["result"] != "latency" {
+			t.Fatalf("slow canary not failed: %v", r.canaryResult(t))
+		}
+	})
+	t.Run("too little traffic by the deadline", func(t *testing.T) {
+		r := toCanary(t, RolloutConfig{CanaryMinRequests: 100, CanaryDeadline: 50 * time.Millisecond})
+		r.traffic(t, r.nodes[0], bootA, 10, 0, 3)
+		r.advance(t)
+		time.Sleep(100 * time.Millisecond)
+		if r.advance(t) != 1 || *r.state(t).FailureReason != FailCanary || r.canaryResult(t)["result"] != "insufficient_traffic" {
+			t.Fatalf("idle canary not failed: %v", r.canaryResult(t))
+		}
+	})
+	t.Run("a restarted canary starts the observation over", func(t *testing.T) {
+		r := toCanary(t, RolloutConfig{CanaryMinRequests: 100, CanaryDeadline: time.Hour})
+		r.traffic(t, r.nodes[0], bootA, 0, 0, 3)
+		r.advance(t)
+		r.traffic(t, r.nodes[0], bootA, 90, 0, 3)
+		r.advance(t)
+		r.traffic(t, r.nodes[0], bootA2, 50, 0, 3) // restarted: counters reset
+		if r.advance(t) != 0 || r.state(t).State != "CANARY" {
+			t.Fatal("requests from before a restart counted")
+		}
+		r.traffic(t, r.nodes[0], bootA2, 149, 0, 3)
+		if r.advance(t) != 0 {
+			t.Fatal("expanded with 99 requests since the restart")
+		}
+		r.traffic(t, r.nodes[0], bootA2, 150, 0, 3)
+		if r.advance(t) != 1 || r.state(t).State != "ROLLING_OUT" {
+			t.Fatalf("not expanded after the restart: %s", r.state(t).State)
+		}
+	})
+}
+
+func TestCanaryCriteriaEdges(t *testing.T) {
+	t.Run("traffic for another version does not count", func(t *testing.T) {
+		r := toCanary(t, RolloutConfig{CanaryMinRequests: 100, CanaryDeadline: time.Hour})
+		r.traffic(t, r.nodes[0], bootA, 0, 0, 3)
+		r.advance(t)
+		buckets := make([]int64, len(nodeproto.LatencyBounds)+1)
+		buckets[3] = 500
+		r.svc.store.InTx(ctx, func(tx *storage.Tx) error {
+			return tx.RecordTraffic(ctx, r.nodes[0], bootA, []storage.RouteCounters{{RouteID: r.routeID,
+				VersionID: "00000000-0000-4000-8000-0000000000ff", Requests: 500, LatencyBuckets: buckets}})
+		})
+		if r.advance(t) != 0 || r.state(t).State != "CANARY" {
+			t.Fatal("another version's requests counted for the canary")
+		}
+	})
+	t.Run("a crash-looping canary fails", func(t *testing.T) {
+		r := toCanary(t, RolloutConfig{CanaryMinRequests: 100, CanaryDeadline: time.Hour})
+		r.traffic(t, r.nodes[0], bootA, 0, 0, 3)
+		r.advance(t)
+		for i := 0; i < 4; i++ {
+			r.traffic(t, r.nodes[0], fmt.Sprintf("00000000-0000-4000-8000-0000000c000%d", i), 1, 0, 3)
+			r.advance(t)
+		}
+		if r.state(t).State != "FAILED" || r.canaryResult(t)["result"] != "restarts" {
+			t.Fatalf("crash loop: %s %v", r.state(t).State, r.canaryResult(t))
+		}
+	})
+	t.Run("an unready canary fails at the observation deadline", func(t *testing.T) {
+		r := toCanary(t, RolloutConfig{CanaryMinRequests: 100, CanaryDeadline: 50 * time.Millisecond})
+		r.traffic(t, r.nodes[0], bootA, 0, 0, 3)
+		r.advance(t)
+		r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1, 1) })
+		time.Sleep(100 * time.Millisecond)
+		if r.advance(t) != 1 || *r.state(t).FailureReason != FailCanary || r.canaryResult(t)["result"] != "unhealthy" {
+			t.Fatalf("unready canary: %v", r.canaryResult(t))
+		}
+	})
+	t.Run("criteria off are recorded as off", func(t *testing.T) {
+		r := toCanary(t, RolloutConfig{})
+		if r.advance(t) != 1 || r.canaryResult(t)["result"] != "criteria_disabled" {
+			t.Fatalf("result %v", r.canaryResult(t))
+		}
+	})
+}
+
+func TestQuantile(t *testing.T) {
+	b := make([]int64, len(nodeproto.LatencyBounds)+1)
+	b[3] = 100 // all in (0.005, 0.01]
+	if q := quantile(b, 0.95); q < 0.0097 || q > 0.0098 {
+		t.Fatalf("p95 %v", q)
+	}
+	b[len(b)-1] = 1000 // most slower than the last bound
+	if q := quantile(b, 0.95); !math.IsInf(q, 1) {
+		t.Fatalf("p95 %v, want +Inf", q)
 	}
 }

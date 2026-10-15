@@ -2040,6 +2040,7 @@ components:
           - deadline_exceeded
           - rollback_requested
           - internal_error
+          - canary_failed
           - null
         partially_applied:
           description: True when a FAILED deployment was activated on some of its nodes.

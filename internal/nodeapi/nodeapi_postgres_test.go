@@ -26,6 +26,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/polynomeer/gatewhale/internal/nodeproto"
 	"github.com/polynomeer/gatewhale/internal/storage"
 )
 
@@ -345,5 +346,54 @@ func TestDeliveriesStayInTheirSite(t *testing.T) {
 	}
 	if _, err := e.pool.Exec(ctx, insert, nodeA, dep, siteB, polB, verB, digestOf(other)); err == nil {
 		t.Fatal("a site B delivery referenced a site A deployment")
+	}
+}
+
+// Heartbeat traffic counters must add up; a node cannot report more
+// errors or slow requests than requests (docs/05 section 7).
+func TestHeartbeatTraffic(t *testing.T) {
+	e := setup(t)
+	a := e.ca.issue(t, "node-a", false)
+	c := e.client(&a)
+	buckets := make([]int64, len(nodeproto.LatencyBounds)+1)
+	buckets[2] = 10
+	good := Heartbeat{Ready: true, ProxyGeneration: 1, ActiveVersions: []ActiveVersion{}, BootID: "00000000-0000-4000-8000-0000000b0071",
+		Traffic: []nodeproto.RouteTraffic{{RouteID: route, VersionID: ver, Requests: 10, EngineErrors: 1, LatencyBuckets: buckets}}}
+	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/heartbeat", good); code != 204 {
+		t.Fatalf("heartbeat with traffic: %d", code)
+	}
+	var requests, errs int64
+	e.pool.QueryRow(ctx, "SELECT requests, engine_errors FROM node_traffic WHERE node_id=$1 AND route_id=$2", nodeA, route).Scan(&requests, &errs)
+	if requests != 10 || errs != 1 {
+		t.Fatalf("stored %d %d", requests, errs)
+	}
+	bad := map[string]func(h *Heartbeat){
+		"buckets do not add up": func(h *Heartbeat) { h.Traffic[0].Requests = 11 },
+		"more errors":           func(h *Heartbeat) { h.Traffic[0].EngineErrors = 11 },
+		"missing bucket":        func(h *Heartbeat) { h.Traffic[0].LatencyBuckets = h.Traffic[0].LatencyBuckets[1:] },
+		"no boot id":            func(h *Heartbeat) { h.BootID = "" },
+		"bad route":             func(h *Heartbeat) { h.Traffic[0].RouteID = "x" },
+		"no version":            func(h *Heartbeat) { h.Traffic[0].VersionID = "" },
+		"repeated route":        func(h *Heartbeat) { h.Traffic = append(h.Traffic, h.Traffic[0]) },
+	}
+	// Too many entries keep the heartbeat and drop the counters.
+	many := good
+	many.Traffic = make([]nodeproto.RouteTraffic, 1001)
+	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/heartbeat", many); code != 204 {
+		t.Fatalf("oversized traffic: %d", code)
+	}
+	var rows int
+	e.pool.QueryRow(ctx, "SELECT count(*) FROM node_traffic WHERE node_id=$1", nodeA).Scan(&rows)
+	if rows != 0 {
+		t.Fatalf("%d traffic rows kept after oversized counters", rows)
+	}
+	for name, mutate := range bad {
+		h := good
+		h.Traffic = []nodeproto.RouteTraffic{good.Traffic[0]}
+		h.Traffic[0].LatencyBuckets = append([]int64(nil), buckets...)
+		mutate(&h)
+		if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/heartbeat", h); code != 400 {
+			t.Errorf("%s: %d", name, code)
+		}
 	}
 }

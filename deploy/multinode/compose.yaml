@@ -76,6 +76,8 @@ services:
       - -oidc-jwks-url=https://idp.gatewhale.invalid/jwks
       - -bundle-signing-key=/etc/gatewhale/secrets/signing/test-release-1.key
       - -canary-window=2s
+      # The test drives this many requests through the canary per rollout.
+      - -canary-min-requests=50
       - -node-listen=0.0.0.0:8444
       - -node-tls-cert=/etc/gatewhale/secrets/control.crt
       - -node-tls-key=/etc/gatewhale/secrets/control.key

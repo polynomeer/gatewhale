@@ -51,6 +51,8 @@ func run(args []string) error {
 	owners := fs.String("install-owners", "", "comma-separated subjects allowed to create sites")
 	signingKey := fs.String("bundle-signing-key", "", "Ed25519 bundle signing key file (owner-only permissions; required)")
 	canaryWindow := fs.Duration("canary-window", control.DefaultRollout.CanaryWindow, "time the canary node runs a new version before the rest activate it")
+	canaryMin := fs.Int64("canary-min-requests", control.DefaultRollout.CanaryMinRequests, "requests the canary must judge with a new version before the rest activate it")
+	canaryDeadline := fs.Duration("canary-deadline", control.DefaultRollout.CanaryDeadline, "time after the canary observation starts by which it must meet the traffic criteria")
 	metricsListen := fs.String("metrics-listen", "", "address for the unauthenticated Prometheus /metrics endpoint (node heartbeat gauges); bind to loopback or an internal network only; empty disables it")
 	nodeListen := fs.String("node-listen", "", "mTLS node API listen address; empty disables it")
 	nodeCert := fs.String("node-tls-cert", "", "node API server certificate file")
@@ -69,8 +71,8 @@ func run(args []string) error {
 	if *signingKey == "" {
 		return errors.New("-bundle-signing-key is required")
 	}
-	if *canaryWindow < 0 {
-		return errors.New("-canary-window must not be negative")
+	if *canaryWindow < 0 || *canaryMin < 1 || *canaryDeadline <= 0 {
+		return errors.New("-canary-window must not be negative, -canary-min-requests must be at least 1, and -canary-deadline must be positive")
 	}
 	signer, err := bundle.LoadSigner(*signingKey)
 	if err != nil {
@@ -161,7 +163,7 @@ func run(args []string) error {
 	}
 	svc.SetBundleSigner(signer)
 	rollout := control.DefaultRollout
-	rollout.CanaryWindow = *canaryWindow
+	rollout.CanaryWindow, rollout.CanaryMinRequests, rollout.CanaryDeadline = *canaryWindow, *canaryMin, *canaryDeadline
 	svc.SetRollout(rollout)
 	if *metricsListen != "" {
 		mux := http.NewServeMux()

@@ -243,6 +243,45 @@ type Heartbeat = nodeproto.Heartbeat
 // ActiveVersion is the protocol type of the same name.
 type ActiveVersion = nodeproto.ActiveVersion
 
+// trafficOf checks a heartbeat's traffic counters: a boot ID with them,
+// one entry per route, every latency bucket present, and counts that add
+// up, so a node cannot report more errors or slow requests than requests.
+func trafficOf(h Heartbeat) ([]storage.RouteCounters, bool) {
+	if len(h.Traffic) == 0 {
+		return nil, h.BootID == "" || uuidPattern.MatchString(h.BootID)
+	}
+	if !uuidPattern.MatchString(h.BootID) {
+		return nil, false
+	}
+	if len(h.Traffic) > maxActiveEntries {
+		// Too many entries to judge with: keep the readiness part of the
+		// heartbeat and drop the counters.
+		return []storage.RouteCounters{}, true
+	}
+	seen := map[[2]string]bool{}
+	out := make([]storage.RouteCounters, 0, len(h.Traffic))
+	for _, t := range h.Traffic {
+		key := [2]string{t.RouteID, t.VersionID}
+		if !uuidPattern.MatchString(t.RouteID) || !uuidPattern.MatchString(t.VersionID) || seen[key] || t.Requests < 0 || t.EngineErrors < 0 ||
+			t.EngineErrors > t.Requests || len(t.LatencyBuckets) != len(nodeproto.LatencyBounds)+1 {
+			return nil, false
+		}
+		seen[key] = true
+		var sum int64
+		for _, b := range t.LatencyBuckets {
+			if b < 0 {
+				return nil, false
+			}
+			sum += b
+		}
+		if sum != t.Requests {
+			return nil, false
+		}
+		out = append(out, storage.RouteCounters{RouteID: t.RouteID, VersionID: t.VersionID, Requests: t.Requests, EngineErrors: t.EngineErrors, LatencyBuckets: t.LatencyBuckets})
+	}
+	return out, true
+}
+
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	raw, ok := s.body(w, r)
 	if !ok {
@@ -259,8 +298,21 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	routes, ok := trafficOf(h)
+	if !ok {
+		http.Error(w, "invalid heartbeat", http.StatusBadRequest)
+		return
+	}
 	err := s.store.InTx(r.Context(), func(tx *storage.Tx) error {
-		return tx.RecordHeartbeat(r.Context(), nodeOf(r), h.Ready, h.ProxyGeneration, len(h.ActiveVersions))
+		if err := tx.RecordHeartbeat(r.Context(), nodeOf(r), h.Ready, h.ProxyGeneration, len(h.ActiveVersions)); err != nil {
+			return err
+		}
+		if h.BootID == "" {
+			return nil
+		}
+		// The counters replace the node's previous ones, so versions it no
+		// longer runs disappear.
+		return tx.RecordTraffic(r.Context(), nodeOf(r), h.BootID, routes)
 	})
 	if err != nil {
 		s.fail(w, err)

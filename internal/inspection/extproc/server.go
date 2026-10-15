@@ -65,6 +65,9 @@ type Config struct {
 	Watchdog *Watchdog
 	// Metrics, when set, counts every finalized request (docs/12 section 2).
 	Metrics *telemetry.Metrics
+	// Traffic, when set, counts requests judged with a loaded policy per
+	// route for the canary criteria (docs/05 section 7).
+	Traffic *telemetry.Traffic
 }
 
 // BodyTimeout extends the proxy's per-message timeout for one buffered body
@@ -178,6 +181,9 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 				siteLabel, routeLabel = route.SiteID, route.RouteID
 			}
 			s.cfg.Metrics.ObserveRequest(siteLabel, routeLabel, v, time.Since(started))
+		}
+		if s.cfg.Traffic != nil && compiled != nil {
+			s.cfg.Traffic.Observe(route.RouteID, versionID, v, time.Since(started))
 		}
 		s.emit(telemetry.EventInput{
 			RequestID: requestID, NodeID: s.cfg.NodeID,

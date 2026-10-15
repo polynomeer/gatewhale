@@ -245,12 +245,23 @@ func (s *stack) deploy(t *testing.T, key string, nodes ...string) control.Deploy
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The canary must judge -canary-min-requests requests with the new
+	// version before the rollout expands (docs/05 section 7), so benign
+	// traffic goes through the target nodes while it runs.
+	targets := map[string]string{nodeA: "a", nodeB: "b"}
 	eventually(t, 120*time.Second, "deployment to succeed", func() bool {
 		v, err := s.svc.GetDeployment(ctx, d.ID)
 		if err == nil && v.State == "FAILED" {
 			t.Fatalf("deployment failed: %+v", v)
 		}
 		d = v
+		if err == nil && v.State == "CANARY" {
+			for _, n := range nodes {
+				for i := 0; i < 20; i++ {
+					send(t, targets[n], "/search?q=whale", fmt.Sprintf("canary-%s-%d", key, time.Now().UnixNano()))
+				}
+			}
+		}
 		return err == nil && v.State == "SUCCEEDED"
 	})
 	return d

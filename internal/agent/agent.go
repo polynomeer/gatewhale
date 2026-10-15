@@ -58,6 +58,8 @@ type Config struct {
 	// function it returns records the result ("success", "failure", or
 	// "retry") once the attempt ends.
 	BeginSwitch func() func(result string)
+	// Traffic, when set, supplies the per-route counters heartbeats carry.
+	Traffic func() (bootID string, routes []nodeproto.RouteTraffic)
 }
 
 // Agent applies delivery commands to one node.
@@ -526,7 +528,11 @@ func (a *Agent) flushAcks(ctx context.Context) error {
 
 // Heartbeat reports readiness and the active versions.
 func (a *Agent) Heartbeat(ctx context.Context) error {
-	code, err := a.postJSON(ctx, nodeproto.NodesPath+a.cfg.NodeID+"/heartbeat", a.status.Load())
+	hb := *a.status.Load()
+	if a.cfg.Traffic != nil {
+		hb.BootID, hb.Traffic = a.cfg.Traffic()
+	}
+	code, err := a.postJSON(ctx, nodeproto.NodesPath+a.cfg.NodeID+"/heartbeat", hb)
 	if err != nil {
 		return err
 	}

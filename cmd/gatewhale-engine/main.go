@@ -33,6 +33,7 @@ import (
 	"github.com/polynomeer/gatewhale/internal/inspection/corazaadapter"
 	"github.com/polynomeer/gatewhale/internal/inspection/extproc"
 	"github.com/polynomeer/gatewhale/internal/inspection/s0marker"
+	"github.com/polynomeer/gatewhale/internal/nodeproto"
 	"github.com/polynomeer/gatewhale/internal/policy"
 	"github.com/polynomeer/gatewhale/internal/telemetry"
 )
@@ -123,6 +124,7 @@ func run(args []string) error {
 	}
 	policies := &policy.Store{}
 	metrics := telemetry.NewMetrics(*nodeID)
+	traffic := telemetry.NewTraffic()
 	var nodeAgent *agent.Agent
 	// The proxy health-checks this service and stops sending requests when
 	// it reports NOT_SERVING (readiness, docs/04 section 6).
@@ -153,6 +155,13 @@ func run(args []string) error {
 			health.SetServingStatus("", st)
 		}
 		cfg.BeginSwitch = metrics.BeginSwitch
+		cfg.Traffic = func() (string, []nodeproto.RouteTraffic) {
+			active := map[[2]string]bool{}
+			for _, c := range policies.Active() {
+				active[[2]string{c.Policy.RouteID, c.VersionID}] = true
+			}
+			return traffic.Snapshot(active)
+		}
 		cfg.SetReady(false)
 		nodeAgent = agent.New(cfg)
 		if err := nodeAgent.Restore(); err != nil {
@@ -226,6 +235,7 @@ func run(args []string) error {
 		BodyTimeout:     extproc.BodyTimeout{Base: *bodyBase, PerKiB: *bodyPerKiB, Max: *bodyMax},
 		Watchdog:        watchdog,
 		Metrics:         metrics,
+		Traffic:         traffic,
 	}, log)
 	extprocv3.RegisterExternalProcessorServer(srv, server)
 

@@ -3,10 +3,12 @@ package control
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/polynomeer/gatewhale/internal/buildinfo"
 	"github.com/polynomeer/gatewhale/internal/bundle"
+	"github.com/polynomeer/gatewhale/internal/nodeproto"
 	"github.com/polynomeer/gatewhale/internal/storage"
 )
 
@@ -21,12 +23,24 @@ type RolloutConfig struct {
 	// nodes activate it (docs/05 section 7).
 	CanaryWindow   time.Duration
 	HeartbeatFresh time.Duration
+	// CanaryMinRequests is how many requests the canary must judge with
+	// the new version during the window; without them by CanaryDeadline
+	// after the observation started, the deployment fails.
+	CanaryMinRequests int64
+	CanaryDeadline    time.Duration
 }
 
-// DefaultRollout are the initial values: two minutes per phase and the
-// five minute canary window of docs/05 section 7.
+// Canary traffic thresholds of docs/05 section 7.
+const (
+	canaryMaxErrorRate   = 0.001 // inspection errors per request
+	canaryMinErrorEvents = 5     // absolute errors before the rate stops a canary early
+	canaryLatencyFactor  = 1.2   // canary p95 over the other nodes' p95
+)
+
+// DefaultRollout are the initial values: two minutes per phase, and the
+// five minute window and 1000 requests of docs/05 section 7.
 var DefaultRollout = RolloutConfig{PrepareTimeout: 2 * time.Minute, ActivateTimeout: 2 * time.Minute,
-	CanaryWindow: 5 * time.Minute, HeartbeatFresh: 15 * time.Second}
+	CanaryWindow: 5 * time.Minute, HeartbeatFresh: 15 * time.Second, CanaryMinRequests: 1000, CanaryDeadline: 30 * time.Minute}
 
 // workerActor records the worker's transitions in the audit log.
 var workerActor = Actor{Subject: "system:deployment-worker"}
@@ -36,6 +50,9 @@ const (
 	FailNodeRejected     = "node_rejected"
 	FailDeadlineExceeded = "deadline_exceeded"
 	FailInternalError    = "internal_error"
+	// FailCanary ends a deployment whose canary broke the traffic criteria
+	// or did not see enough traffic in time.
+	FailCanary = "canary_failed"
 	// FailRollbackRequested ends a running deployment that is rolled back.
 	FailRollbackRequested = "rollback_requested"
 )
@@ -268,14 +285,45 @@ func (s *Service) advance(ctx context.Context, tx *storage.Tx, d storage.Deploym
 		if err != nil {
 			return false, err
 		}
-		if now.Sub(canary.UpdatedAt) < s.rollout.CanaryWindow || !ok {
-			// A canary that is not healthy by the end of the window plus
-			// the activate timeout ends the deployment instead of holding
-			// the policy forever (docs/05 section 7).
+		if !ok {
+			// A canary that is not healthy ends the deployment instead of
+			// holding the policy forever (docs/05 section 7): by the end of
+			// the window plus the activate timeout before its observation
+			// started, and by the observation deadline after.
+			base, err := tx.CanaryBaselines(ctx, d.ID)
+			if err != nil {
+				return false, err
+			}
+			if b, started := base[canary.NodeID]; started {
+				if !now.Before(b.ObservationStarted.Add(s.rollout.CanaryDeadline)) {
+					if err := s.fail(ctx, tx, d, FailCanary); err != nil {
+						return false, err
+					}
+					return true, s.audit(ctx, tx, workerActor, &d.SiteID, "deployment.canary_result", d.ID,
+						map[string]any{"canary_node_id": canary.NodeID, "result": "unhealthy"})
+				}
+				return false, nil
+			}
 			if !now.Before(canary.UpdatedAt.Add(s.rollout.CanaryWindow + s.rollout.ActivateTimeout)) {
 				return true, s.fail(ctx, tx, d, FailDeadlineExceeded)
 			}
 			return false, nil
+		}
+		verdict, detail, err := s.judgeCanary(ctx, tx, d, now)
+		if err != nil {
+			return false, err
+		}
+		switch verdict {
+		case canaryWait:
+			return false, nil
+		case canaryFail:
+			if err := s.fail(ctx, tx, d, FailCanary); err != nil {
+				return false, err
+			}
+			return true, s.audit(ctx, tx, workerActor, &d.SiteID, "deployment.canary_result", d.ID, detail)
+		}
+		if err := s.audit(ctx, tx, workerActor, &d.SiteID, "deployment.canary_result", d.ID, detail); err != nil {
+			return false, err
 		}
 		for _, n := range d.Nodes[1:] {
 			if err := activate(n); err != nil {
@@ -330,4 +378,210 @@ func proxyGenerationOf(issued []storage.IssuedDelivery, nodeID string) int64 {
 		}
 	}
 	return 0
+}
+
+type canaryVerdict int
+
+const (
+	canaryWait canaryVerdict = iota
+	canaryPass
+	canaryFail
+)
+
+// canaryMaxRestarts is how often the canary's engine may restart during
+// its observation before the canary fails.
+const canaryMaxRestarts = 3
+
+// judgeCanary applies the traffic criteria of docs/05 section 7 to the
+// canary's counters for the deployed version since the observation
+// started. The first call captures the baselines of every target node and
+// starts the observation; a restart of the canary's engine recaptures the
+// counters and starts the window over but never moves the observation
+// deadline, and more than three restarts fail the canary. The canary
+// passes once the window has passed and it judged at least
+// CanaryMinRequests requests with the deployed version, at most 0.1
+// percent of them inspection errors, and its p95 latency is within 20
+// percent of the other nodes' p95 (all versions they run on the route)
+// when they judged as many requests. Too many errors fail it at once; too
+// little traffic by the observation deadline fails it. Known-good
+// regression requests are not part of this judgement yet (S5-04).
+func (s *Service) judgeCanary(ctx context.Context, tx *storage.Tx, d storage.DeploymentRow, now time.Time) (canaryVerdict, map[string]any, error) {
+	route, err := tx.PolicyRoute(ctx, d.PolicyID)
+	if err != nil {
+		return canaryWait, nil, err
+	}
+	nodes := make([]string, 0, len(d.Nodes))
+	for _, n := range d.Nodes {
+		nodes = append(nodes, n.NodeID)
+	}
+	canary := d.Nodes[0].NodeID
+	rows, err := tx.NodeTraffic(ctx, route, nodes)
+	if err != nil {
+		return canaryWait, nil, err
+	}
+	cur := map[string]storage.TrafficSample{}
+	for _, n := range nodes {
+		version := "" // other nodes: every version they run on the route
+		if n == canary {
+			version = d.VersionID
+		}
+		if sample, ok := pick(rows[n], version); ok {
+			cur[n] = sample
+		}
+	}
+	base, err := tx.CanaryBaselines(ctx, d.ID)
+	if err != nil {
+		return canaryWait, nil, err
+	}
+	b, ok := base[canary]
+	if restarted := ok && !sameBoot(b, cur[canary]); !ok || restarted {
+		if err := tx.CaptureCanaryBaselines(ctx, d.ID, route, nodes, cur, len(nodeproto.LatencyBounds)+1, restarted); err != nil {
+			return canaryWait, nil, err
+		}
+		if base, err = tx.CanaryBaselines(ctx, d.ID); err != nil {
+			return canaryWait, nil, err
+		}
+		b = base[canary]
+	}
+	delta := diff(cur[canary], b)
+	detail := map[string]any{"canary_node_id": canary, "requests": delta.Requests, "engine_errors": delta.EngineErrors,
+		"observed_seconds": int64(now.Sub(b.ObservationStarted).Seconds()), "canary_restarts": b.CanaryRestarts}
+
+	if b.CanaryRestarts > canaryMaxRestarts {
+		detail["result"] = "restarts"
+		return canaryFail, detail, nil
+	}
+	errorRateHigh := float64(delta.EngineErrors) > canaryMaxErrorRate*float64(delta.Requests)
+	if errorRateHigh && delta.EngineErrors >= canaryMinErrorEvents {
+		detail["result"] = "error_rate"
+		return canaryFail, detail, nil
+	}
+	if now.Sub(b.At) < s.rollout.CanaryWindow {
+		return canaryWait, detail, nil
+	}
+	if s.rollout.CanaryMinRequests <= 0 {
+		// Configured off: recorded as such, never as a traffic-verified pass.
+		detail["result"] = "criteria_disabled"
+		return canaryPass, detail, nil
+	}
+	if delta.Requests < s.rollout.CanaryMinRequests {
+		if !now.Before(b.ObservationStarted.Add(s.rollout.CanaryDeadline)) {
+			detail["result"] = "insufficient_traffic"
+			return canaryFail, detail, nil
+		}
+		return canaryWait, detail, nil
+	}
+	if errorRateHigh {
+		detail["result"] = "error_rate"
+		return canaryFail, detail, nil
+	}
+	others := storage.TrafficSample{LatencyBuckets: make([]int64, len(nodeproto.LatencyBounds)+1)}
+	for _, n := range nodes[1:] {
+		if bn, ok := base[n]; ok && sameBoot(bn, cur[n]) {
+			others = sum(others, diff(cur[n], bn))
+		}
+	}
+	p95 := quantile(delta.LatencyBuckets, 0.95)
+	detail["p95_seconds"] = seconds(p95)
+	if others.Requests >= s.rollout.CanaryMinRequests {
+		baseline := quantile(others.LatencyBuckets, 0.95)
+		detail["baseline_p95_seconds"] = seconds(baseline)
+		if p95 > canaryLatencyFactor*baseline {
+			detail["result"] = "latency"
+			return canaryFail, detail, nil
+		}
+	} else {
+		// One node, or too little traffic elsewhere: no latency baseline.
+		detail["baseline_p95_seconds"] = nil
+	}
+	detail["result"] = "passed"
+	return canaryPass, detail, nil
+}
+
+// pick returns a node's counters for one version, or summed over every
+// version when version is empty. All rows of a node share its boot ID.
+func pick(rows []storage.VersionSample, version string) (storage.TrafficSample, bool) {
+	out := storage.TrafficSample{LatencyBuckets: make([]int64, len(nodeproto.LatencyBounds)+1)}
+	found := false
+	for _, r := range rows {
+		if version != "" && r.VersionID != version {
+			continue
+		}
+		found = true
+		out.BootID, out.At = r.BootID, r.At
+		out = sum(out, r.TrafficSample)
+	}
+	return out, found
+}
+
+// seconds encodes a latency for the audit record; JSON has no infinity.
+func seconds(v float64) any {
+	if math.IsInf(v, 1) {
+		return "+Inf"
+	}
+	return v
+}
+
+// sameBoot reports whether a sample continues the baseline's counters.
+func sameBoot(base, cur storage.TrafficSample) bool {
+	if cur.BootID == nil {
+		return base.BootID == nil
+	}
+	return base.BootID == nil && base.Requests == 0 || base.BootID != nil && *base.BootID == *cur.BootID
+}
+
+func diff(cur, base storage.TrafficSample) storage.TrafficSample {
+	out := storage.TrafficSample{Requests: cur.Requests - base.Requests, EngineErrors: cur.EngineErrors - base.EngineErrors,
+		LatencyBuckets: make([]int64, len(nodeproto.LatencyBounds)+1)}
+	for i := range out.LatencyBuckets {
+		var c, b int64
+		if i < len(cur.LatencyBuckets) {
+			c = cur.LatencyBuckets[i]
+		}
+		if i < len(base.LatencyBuckets) {
+			b = base.LatencyBuckets[i]
+		}
+		out.LatencyBuckets[i] = max(c-b, 0)
+	}
+	out.Requests, out.EngineErrors = max(out.Requests, 0), max(out.EngineErrors, 0)
+	return out
+}
+
+func sum(a, b storage.TrafficSample) storage.TrafficSample {
+	a.Requests += b.Requests
+	a.EngineErrors += b.EngineErrors
+	for i := range a.LatencyBuckets {
+		if i < len(b.LatencyBuckets) {
+			a.LatencyBuckets[i] += b.LatencyBuckets[i]
+		}
+	}
+	return a
+}
+
+// quantile estimates a quantile from non-cumulative bucket counts with
+// linear interpolation inside the bucket, as Prometheus does; the last
+// bucket has no upper bound and reports +Inf.
+func quantile(buckets []int64, q float64) float64 {
+	var total int64
+	for _, c := range buckets {
+		total += c
+	}
+	if total == 0 {
+		return 0
+	}
+	rank := q * float64(total)
+	var cum int64
+	lower := 0.0
+	for i, c := range buckets {
+		if i == len(nodeproto.LatencyBounds) {
+			return math.Inf(1)
+		}
+		upper := nodeproto.LatencyBounds[i]
+		if float64(cum+c) >= rank && c > 0 {
+			return lower + (upper-lower)*(rank-float64(cum))/float64(c)
+		}
+		cum += c
+		lower = upper
+	}
+	return math.Inf(1)
 }

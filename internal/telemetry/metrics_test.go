@@ -109,3 +109,36 @@ func sample(out, series string) float64 {
 	}
 	return -1
 }
+
+// Traffic counts requests per route into latency buckets that add up to
+// the request count, with errors from the same classes as the metrics.
+func TestTrafficCounters(t *testing.T) {
+	tr := NewTraffic()
+	ok := inspection.Verdict{Decision: inspection.DecisionAllow, Inspection: inspection.CoverageComplete, Reason: inspection.ReasonPassed}
+	bad := inspection.Verdict{Decision: inspection.DecisionError, Inspection: inspection.CoverageIncomplete, Reason: inspection.ReasonTimeout}
+	const ver = "00000000-0000-4000-8000-0000000000a3"
+	tr.Observe(mRoute, ver, ok, 3*time.Millisecond)
+	tr.Observe(mRoute, ver, ok, 20*time.Second)
+	tr.Observe(mRoute, ver, bad, 300*time.Millisecond)
+	tr.Observe(mRoute, "", ok, time.Millisecond) // a local development policy
+	tr.Observe(mRoute, "00000000-0000-4000-8000-0000000000b3", ok, time.Millisecond)
+	active := map[[2]string]bool{{mRoute, ver}: true}
+	boot, routes := tr.Snapshot(active)
+	if len(boot) != 36 || len(routes) != 1 {
+		t.Fatalf("boot %q routes %v", boot, routes)
+	}
+	r := routes[0]
+	var sum int64
+	for _, b := range r.LatencyBuckets {
+		sum += b
+	}
+	if r.Requests != 3 || r.EngineErrors != 1 || sum != 3 || r.LatencyBuckets[2] != 1 || r.LatencyBuckets[len(r.LatencyBuckets)-1] != 1 {
+		t.Fatalf("counters %+v", r)
+	}
+	if _, again := tr.Snapshot(active); len(again) != 1 {
+		t.Fatal("a version the engine no longer runs was kept")
+	}
+	if b2, _ := NewTraffic().Snapshot(nil); b2 == boot {
+		t.Fatal("two engines share a boot ID")
+	}
+}

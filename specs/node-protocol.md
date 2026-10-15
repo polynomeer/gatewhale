@@ -26,7 +26,7 @@ ACK는 단순 타이머 종료가 아니라 실제 메모리 참조 교체 이�
 
 ## 4 상태 보고
 
-POST `/internal/v1/nodes/{node_id}/heartbeat`는 ready, proxy_generation, active_versions, active_jobs, queue_depth, rss_bytes를 포함합니다. active_versions는 policy_id, version_id, bundle_digest, content_hash로 구성한 배열입니다. 초기 주기는 5초, 최대 배열 크기는 1000입니다. 응답은 204이고 last_seen_at은 제어 서버 수신 시각입니다. 제어 서버는 보고된 proxy_generation을 노드 행에 기록하고 배포와 롤백 생성 시 대상 노드가 사이트의 현재 프록시 세대를 보고했는지 확인합니다(docs/07 3절).
+POST `/internal/v1/nodes/{node_id}/heartbeat`는 ready, proxy_generation, active_versions, active_jobs, queue_depth, rss_bytes를 포함합니다. 선택 필드 boot_id와 traffic은 엔진 기동 이후 경로와 정책 버전(route_id, version_id)별 누적 계수(requests, engine_errors, latency_buckets)이며 엔진이 실행 중인 서명 정책 버전으로 판정한 요청만 셉니다. boot_id가 있는 heartbeat의 traffic은 노드의 이전 계수를 대체하며, 항목이 1000개를 넘으면 heartbeat는 받고 계수는 버립니다. latency_buckets는 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10초 상한의 13개와 그보다 느린 1개, 모두 14개의 비누적 개수이며 합이 requests와 같아야 하고 engine_errors는 requests 이하여야 합니다. traffic이 있으면 boot_id(UUID)가 필요하고 boot_id가 바뀌면 계수가 0부터 다시 시작한 것입니다. active_versions는 policy_id, version_id, bundle_digest, content_hash로 구성한 배열입니다. 초기 주기는 5초, 최대 배열 크기는 1000입니다. 응답은 204이고 last_seen_at은 제어 서버 수신 시각입니다. 제어 서버는 보고된 proxy_generation을 노드 행에 기록하고 배포와 롤백 생성 시 대상 노드가 사이트의 현재 프록시 세대를 보고했는지 확인합니다(docs/07 3절).
 
 ready=true 보고만으로 데이터 노드의 준비 상태를 신뢰하지 않습니다. 로컬 헬스 검사와 로드밸런서 상태 및 실제 합성 요청을 함께 확인합니다. 노드 API에는 사용자 요청 원문을 전송하지 않습니다.
 
