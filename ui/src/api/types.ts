@@ -1,0 +1,134 @@
+// Response shapes of specs/openapi.yaml used by the screens.
+
+export interface Page<T> {
+  items: T[];
+  next_cursor: string | null;
+}
+
+export interface Route {
+  id: string;
+  site_id: string;
+  path_type: string;
+  path_value: string;
+  origin_ref: string;
+}
+
+export interface Site {
+  id: string;
+  name: string;
+  hostname: string;
+  proxy_generation: number;
+  routes: Route[];
+  created_at: string;
+}
+
+export interface Policy {
+  id: string;
+  site_id: string;
+  route_id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface Exception {
+  id: string;
+  exact_path: string;
+  method: string;
+  rule_id: number;
+  target: { collection: string; name: string };
+  reason: string;
+  owner: string;
+  expires_at: string;
+}
+
+export interface PolicyContent {
+  site_id: string;
+  route_id: string;
+  mode: string;
+  exceptions?: Exception[];
+  [key: string]: unknown;
+}
+
+export interface PolicyVersion {
+  id: string;
+  site_id: string;
+  policy_id: string;
+  version_no: number;
+  content: PolicyContent;
+  content_hash: string;
+  created_at: string;
+  created_by: string;
+}
+
+export interface Validation {
+  id: string;
+  version_id: string;
+  content_hash: string;
+  status: "queued" | "running" | "passed" | "failed";
+  checks: { name: string; status: string; code: string }[];
+}
+
+export interface DeploymentNode {
+  node_id: string;
+  desired_version_id: string;
+  active_version_id: string | null;
+  phase: "pending" | "prepared" | "active" | "rejected";
+  reason_code: string | null;
+  updated_at: string;
+}
+
+export interface Deployment {
+  id: string;
+  site_id: string;
+  policy_id: string;
+  version_id: string;
+  validation_id: string;
+  kind: "rollout" | "rollback";
+  rollback_of: string | null;
+  state: string;
+  failure_reason: string | null;
+  partially_applied: boolean;
+  nodes: DeploymentNode[];
+  created_at: string;
+  reason: string;
+}
+
+export interface NodeStatus {
+  id: string;
+  name: string;
+  proxy_generation: number;
+  last_seen_at: string | null;
+  ready: boolean;
+  assigned_site_ids: string[];
+  active_versions: { policy_id: string; version_id: string; content_hash: string }[];
+}
+
+export interface MatchedRule {
+  rule_id: number;
+  category: string;
+  target_name: string;
+}
+
+export interface SecurityEvent {
+  event_id: string;
+  request_id: string;
+  occurred_at: string;
+  site_id: string | null;
+  route_id: string | null;
+  policy_version_id: string | null;
+  decision: string;
+  inspection: string;
+  reason_code: string;
+  mode: string | null;
+  would_block: boolean;
+  matched_rules: MatchedRule[];
+}
+
+export interface AuditEvent {
+  id: string;
+  actor: string;
+  action: string;
+  resource_id: string;
+  occurred_at: string;
+  detail: Record<string, unknown>;
+}

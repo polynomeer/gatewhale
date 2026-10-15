@@ -1,0 +1,12 @@
+/* Status is always written in text too; colour only reinforces it
+   (docs/08 section 4). */
+body { font-family: system-ui, sans-serif; margin: 1rem; }
+table { border-collapse: collapse; margin: 0.5rem 0; }
+th, td { border: 1px solid #ccc; padding: 0.25rem 0.5rem; text-align: left; }
+tr.stale { color: #777; background: #f2f2f2; }
+.mode { padding: 0 0.3rem; border-radius: 3px; border: 1px solid; }
+.mode-block { color: #8a1c1c; border-color: #8a1c1c; }
+.mode-detect_only { color: #7a5b00; border-color: #7a5b00; }
+[role="alert"] { color: #8a1c1c; }
+label { display: block; margin: 0.25rem 0; }
+a:focus, button:focus, input:focus, select:focus { outline: 2px solid #1a4fa0; }

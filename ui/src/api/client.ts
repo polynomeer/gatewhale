@@ -4,7 +4,9 @@ import { getToken, setToken } from "../auth/session";
 export interface Problem {
   status: number;
   title: string;
+  code?: string;
   detail?: string;
+  validation_errors?: { path: string; code: string }[];
 }
 
 export class APIError extends Error {
@@ -28,9 +30,27 @@ export async function api<T>(path: string, init: RequestInit = {}, fetchImpl: ty
     let problem: Problem = { status: resp.status, title: resp.statusText || "request failed" };
     if ((resp.headers.get("Content-Type") ?? "").startsWith("application/problem+json")) {
       const p = (await resp.json()) as Partial<Problem>;
-      problem = { status: resp.status, title: typeof p.title === "string" ? p.title : problem.title, detail: typeof p.detail === "string" ? p.detail : undefined };
+      problem = {
+        status: resp.status,
+        title: typeof p.title === "string" ? p.title : problem.title,
+        code: typeof p.code === "string" ? p.code : undefined,
+        detail: typeof p.detail === "string" ? p.detail : undefined,
+        validation_errors: Array.isArray(p.validation_errors) ? p.validation_errors : undefined,
+      };
     }
     throw new APIError(problem);
   }
   return (await resp.json()) as T;
+}
+
+// newIdempotencyKey returns a key for one user action; a retry of the same
+// action reuses it so the server returns the same result (docs/07).
+export function newIdempotencyKey(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  return "ui-" + Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+// send posts JSON with an idempotency key.
+export function send<T>(path: string, body: unknown, key: string, fetchImpl?: typeof fetch): Promise<T> {
+  return api<T>(path, { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(body) }, fetchImpl);
 }

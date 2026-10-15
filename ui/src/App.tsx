@@ -1,9 +1,47 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { authorizeURL, browserDeps, completeLogin, discover, type Endpoints, type UIConfig } from "./auth/pkce";
 import { getToken, onTokenChange, setToken } from "./auth/session";
+import { parseRoute, usePath } from "./router";
+import { AuditScreen } from "./screens/Audit";
+import { DeploymentScreen, DeploymentsScreen } from "./screens/Deployments";
+import { EventsScreen } from "./screens/Events";
+import { NodesScreen } from "./screens/Nodes";
+import { OverviewScreen } from "./screens/Overview";
+import { PoliciesScreen, PolicyScreen, VersionScreen } from "./screens/Policies";
+import { SiteScreen, SitesScreen } from "./screens/Sites";
+import { Link } from "./ui/common";
 
-// Screens of docs/08 section 1; S5-03 implements them.
-export const screens = ["개요", "사이트", "정책", "탐지 이벤트", "배포", "노드", "감사 기록"] as const;
+// Screen renders the route; every screen reads the same /v1 API the CLI
+// uses, and the server checks every role again (docs/08 section 5).
+export function Screen() {
+  const route = parseRoute(usePath().split("?")[0] ?? "");
+  switch (route.screen) {
+    case "overview":
+      return <OverviewScreen />;
+    case "sites":
+      return <SitesScreen />;
+    case "site":
+      return <SiteScreen siteId={route.siteId} />;
+    case "policies":
+      return <PoliciesScreen siteId={route.siteId} />;
+    case "policy":
+      return <PolicyScreen policyId={route.policyId} />;
+    case "version":
+      return <VersionScreen versionId={route.versionId} />;
+    case "events":
+      return <EventsScreen siteId={route.siteId} />;
+    case "deployments":
+      return <DeploymentsScreen siteId={route.siteId} />;
+    case "deployment":
+      return <DeploymentScreen deploymentId={route.deploymentId} />;
+    case "nodes":
+      return <NodesScreen />;
+    case "audit":
+      return <AuditScreen siteId={route.siteId} />;
+    default:
+      return <p role="alert">없는 화면입니다.</p>;
+  }
+}
 
 type Load = { kind: "loading" } | { kind: "ready"; cfg: UIConfig; ep: Endpoints } | { kind: "error"; message: string };
 
@@ -46,13 +84,10 @@ export function App() {
         {token ? <button onClick={signOut}>로그아웃</button> : <button onClick={signIn}>로그인</button>}
       </header>
       <nav aria-label="화면">
-        <ul>
-          {screens.map((s) => (
-            <li key={s}>{s}</li>
-          ))}
-        </ul>
+        <Link to="/ui/">개요</Link> · <Link to="/ui/sites">사이트</Link> · <Link to="/ui/nodes">노드</Link>
+        <p>정책, 탐지 이벤트, 배포, 감사 기록은 사이트 화면에서 엽니다.</p>
       </nav>
-      <main>{token ? <p>화면은 S5-03에서 구현합니다.</p> : <p>로그인이 필요합니다.</p>}</main>
+      <main>{token ? <Screen /> : <p>로그인이 필요합니다.</p>}</main>
     </div>
   );
 }

@@ -1,0 +1,273 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Deployment, MatchedRule, NodeStatus, PolicyVersion } from "../api/types";
+import { App } from "../App";
+import { getToken, setToken } from "../auth/session";
+import { parseRoute } from "../router";
+import { diffPolicy } from "../ui/diff";
+import { DeploymentScreen, DeploymentsScreen, rollbackCandidate } from "./Deployments";
+import { EventsScreen, ExceptionDraft, targetOf } from "./Events";
+import { NodesScreen } from "./Nodes";
+import { SiteScreen } from "./Sites";
+
+const siteA = "00000000-0000-4000-8000-00000000000a";
+const siteB = "00000000-0000-4000-8000-00000000000b";
+const route = "00000000-0000-4000-8000-0000000000a1";
+const v1 = "c1c1c1c1-0000-4000-8000-0000000000c1";
+const v2 = "c2c2c2c2-0000-4000-8000-0000000000c2";
+const n1 = "e1e1e1e1-0000-4000-8000-0000000000e1";
+const n2 = "e2e2e2e2-0000-4000-8000-0000000000e2";
+
+type Handler = (url: string, init?: RequestInit) => Response | undefined;
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": status < 400 ? "application/json" : "application/problem+json" } });
+
+function serve(handler: Handler) {
+  const f = vi.fn(async (url: string, init?: RequestInit) => handler(url, init) ?? json({ title: "Not found", code: "not_found" }, 404));
+  vi.stubGlobal("fetch", f);
+  return f;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  setToken(null);
+  window.history.replaceState(null, "", "/");
+});
+
+const failed: Deployment = {
+  id: "00000000-0000-4000-8000-0000000000d1", site_id: siteA, policy_id: "00000000-0000-4000-8000-0000000000b1", version_id: v2,
+  validation_id: "00000000-0000-4000-8000-0000000000f1", kind: "rollout", rollback_of: null, state: "FAILED", failure_reason: "node_rejected",
+  partially_applied: true, created_at: "2026-10-15T00:00:00Z", reason: "roll out the second version",
+  nodes: [
+    { node_id: n1, desired_version_id: v2, active_version_id: v2, phase: "active", reason_code: null, updated_at: "2026-10-15T00:01:00Z" },
+    { node_id: n2, desired_version_id: v2, active_version_id: v1, phase: "rejected", reason_code: "compile_failed", updated_at: "2026-10-15T00:01:00Z" },
+  ],
+};
+
+describe("screens", () => {
+  it("shows another site's ID in the URL as missing, without its data", async () => {
+    setToken("tok");
+    serve((url) => (url === `/v1/sites/${siteA}` ? json({ id: siteA, name: "a", hostname: "a.example", proxy_generation: 1, routes: [], created_at: "2026-10-15T00:00:00Z" }) : undefined));
+    render(<SiteScreen siteId={siteB} />);
+    expect((await screen.findByRole("alert")).textContent).toContain("대상이 없거나 조회 권한이 없습니다");
+    expect(document.body.textContent).not.toContain("a.example");
+  });
+
+  it("drops an expired session and asks to sign in again", async () => {
+    setToken("tok");
+    window.history.replaceState(null, "", "/ui/sites");
+    serve((url) => {
+      if (url === "/ui/config.json") return json({ issuer: "https://idp.example", client_id: "ui", scope: "openid" });
+      if (url.startsWith("https://idp.example/")) return json({ issuer: "https://idp.example", authorization_endpoint: "https://idp.example/a", token_endpoint: "https://idp.example/t" });
+      if (url.startsWith("/v1/")) return json({ title: "Unauthorized", code: "unauthorized" }, 401);
+      return undefined;
+    });
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "로그인" })).toBeDefined();
+    expect(getToken()).toBeNull();
+  });
+
+  it("shows a partial failure node by node and never as success", async () => {
+    setToken("tok");
+    serve((url) => (url === `/v1/deployments/${failed.id}` ? json(failed) : undefined));
+    render(<DeploymentScreen deploymentId={failed.id} />);
+    const heading = await screen.findByRole("heading", { level: 2 });
+    expect(heading.textContent).toContain("실패(node_rejected), 일부 노드에 적용됨");
+    expect(heading.textContent).not.toContain("성공");
+    const rows = screen.getAllByRole("row").map((r) => r.textContent ?? "");
+    const canary = rows.find((r) => r.includes("e1e1e1e1"))!;
+    const other = rows.find((r) => r.includes("e2e2e2e2"))!;
+    expect(canary).toContain("active");
+    expect(canary).toContain("c2c2c2c2");
+    expect(other).toContain("거부(compile_failed)");
+    // The rejecting node still shows what it actually runs: v1.
+    expect(other).toContain("c1c1c1c1");
+  });
+
+  it("reports rollback conflicts and validation errors, and acceptance as not yet success", async () => {
+    setToken("tok");
+    let answer: Response = json({ title: "Conflict", code: "deployment_in_progress" }, 409);
+    serve((url, init) => {
+      if (url === `/v1/deployments/${failed.id}`) return json(failed);
+      if (url === `/v1/deployments/${failed.id}/rollback` && init?.method === "POST") return answer;
+      return undefined;
+    });
+    render(<DeploymentScreen deploymentId={failed.id} />);
+    const form = await screen.findByRole("form", { name: "롤백" });
+    const inputs = form.querySelectorAll("input");
+    fireEvent.change(inputs[0]!, { target: { value: v1 } });
+    fireEvent.change(inputs[1]!, { target: { value: "00000000-0000-4000-8000-0000000000f0" } });
+    fireEvent.change(inputs[2]!, { target: { value: "return to the first version" } });
+    fireEvent.submit(form);
+    expect((await screen.findByRole("alert")).textContent).toContain("충돌했습니다");
+    answer = json({ title: "Validation failed", code: "validation_failed", validation_errors: [{ path: "target_version_id", code: "never_succeeded" }] }, 422);
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("target_version_id: never_succeeded"));
+    answer = json({ ...failed, id: "00000000-0000-4000-8000-0000000000d2", kind: "rollback", state: "CREATED", partially_applied: false }, 202);
+    fireEvent.submit(form);
+    const status = await screen.findByText(/롤백 배포가 접수되었습니다/);
+    expect(status.textContent).toContain("접수는 성공이 아닙니다");
+  });
+
+  it("shows a node without a recent heartbeat as unresponsive, not ready", async () => {
+    setToken("tok");
+    const now = Date.parse("2026-10-15T01:00:00Z");
+    const nodes: NodeStatus[] = [
+      { id: n1, name: "fresh", proxy_generation: 1, last_seen_at: "2026-10-15T00:59:55Z", ready: true, assigned_site_ids: [siteA], active_versions: [] },
+      { id: n2, name: "stale", proxy_generation: 1, last_seen_at: "2026-10-15T00:50:00Z", ready: true, assigned_site_ids: [siteA], active_versions: [] },
+    ];
+    serve((url) => (url.startsWith("/v1/nodes") ? json({ items: nodes, next_cursor: null }) : undefined));
+    render(<NodesScreen now={now} />);
+    const stale = (await screen.findByText("stale")).closest("tr")!;
+    expect(stale.className).toBe("stale");
+    expect(stale.textContent).toContain("응답 없음(마지막 보고: 준비)");
+    expect(screen.getByText("fresh").closest("tr")!.textContent).toContain("준비");
+  });
+
+  it("does not read an empty event list as no attacks", async () => {
+    setToken("tok");
+    serve((url) => (url.startsWith("/v1/security-events") ? json({ items: [], next_cursor: null }) : undefined));
+    render(<EventsScreen siteId={siteA} />);
+    expect((await screen.findByText(/조회된 이벤트가 없습니다/)).textContent).toContain("공격이 없었다는 뜻은 아닙니다");
+  });
+});
+
+describe("exception drafts", () => {
+  it("are made only from a confirmed field", () => {
+    expect(targetOf({ rule_id: 941100, category: "xss", target_name: "ARGS:json.content" })).toEqual({ collection: "ARGS", name: "json.content" });
+    expect(targetOf({ rule_id: 941100, category: "xss", target_name: "ARGS:*" })).toBeNull();
+    expect(targetOf({ rule_id: 920350, category: "protocol", target_name: "REQUEST_HEADERS" })).toBeNull();
+    expect(targetOf({ rule_id: 1, category: "x", target_name: "REQUEST_BODY:x" })).toBeNull();
+  });
+
+  it("create a new version with the operator's path, reason, owner, and expiry, not an activation", async () => {
+    setToken("tok");
+    const policy = "00000000-0000-4000-8000-0000000000b1";
+    const latest: PolicyVersion = { id: v1, site_id: siteA, policy_id: policy, version_no: 1, content: { site_id: siteA, route_id: route, mode: "block" },
+      content_hash: "a".repeat(64), created_at: "2026-10-15T00:00:00Z", created_by: "otto" };
+    let posted: Record<string, unknown> | null = null;
+    serve((url, init) => {
+      if (url.startsWith(`/v1/sites/${siteA}/policies`)) return json({ items: [{ id: policy, site_id: siteA, route_id: route, name: "root", created_at: latest.created_at }], next_cursor: null });
+      if (url.startsWith(`/v1/policies/${policy}/versions`) && init?.method === "POST") {
+        posted = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return json({ ...latest, id: v2, version_no: 2 }, 201);
+      }
+      if (url.startsWith(`/v1/policies/${policy}/versions`)) return json({ items: [latest], next_cursor: null });
+      return undefined;
+    });
+    const rule: MatchedRule = { rule_id: 941100, category: "xss", target_name: "ARGS:json.content" };
+    render(<ExceptionDraft siteId={siteA} routeId={route} rule={rule} />);
+    const form = screen.getByRole("form", { name: "예외 초안" });
+    const inputs = form.querySelectorAll("input");
+    fireEvent.change(form.querySelector("select")!, { target: { value: "POST" } });
+    fireEvent.change(inputs[0]!, { target: { value: "/api/articles" } });
+    fireEvent.change(inputs[1]!, { target: { value: "articles carry rich text by design" } });
+    fireEvent.change(inputs[2]!, { target: { value: "content-team" } });
+    fireEvent.change(inputs[3]!, { target: { value: "2026-11-01T00:00" } });
+    fireEvent.submit(form);
+    expect((await screen.findByRole("status")).textContent).toContain("아직 적용되지 않았으며 검증과 배포가 필요합니다");
+    const content = (posted as unknown as { content: { exceptions: Record<string, unknown>[]; mode: string } }).content;
+    expect(content.mode).toBe("block");
+    expect(content.exceptions).toHaveLength(1);
+    expect(content.exceptions[0]).toMatchObject({ exact_path: "/api/articles", method: "POST", rule_id: 941100,
+      target: { collection: "ARGS", name: "json.content" }, owner: "content-team" });
+    expect(String(content.exceptions[0]!.expires_at)).toMatch(/^2026-1[01]-\d\dT\d\d:00:00Z$/);
+  });
+});
+
+describe("more section 5 scenarios", () => {
+  it("shows other sites' events and deployments as missing", async () => {
+    setToken("tok");
+    serve(() => undefined);
+    render(
+      <>
+        <EventsScreen siteId={siteB} />
+        <DeploymentsScreen siteId={siteB} />
+      </>,
+    );
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(2);
+    for (const a of alerts) expect(a.textContent).toContain("대상이 없거나 조회 권한이 없습니다");
+    expect(screen.queryAllByRole("row")).toHaveLength(0);
+  });
+
+  it("show a rejected draft's problems and resend the same draft unchanged", async () => {
+    setToken("tok");
+    const policy = "00000000-0000-4000-8000-0000000000b1";
+    const latest: PolicyVersion = { id: v1, site_id: siteA, policy_id: policy, version_no: 1, content: { site_id: siteA, route_id: route, mode: "block" },
+      content_hash: "a".repeat(64), created_at: "2026-10-15T00:00:00Z", created_by: "otto" };
+    const posts: { body: string; key: string | null }[] = [];
+    let answer = json({ title: "Validation failed", code: "validation_failed", validation_errors: [{ path: "content.exceptions[0].exact_path", code: "invalid" }] }, 422);
+    serve((url, init) => {
+      if (url.startsWith(`/v1/sites/${siteA}/policies`)) return json({ items: [{ id: policy, site_id: siteA, route_id: route, name: "root", created_at: latest.created_at }], next_cursor: null });
+      if (url.startsWith(`/v1/policies/${policy}/versions`) && init?.method === "POST") {
+        posts.push({ body: String(init.body), key: new Headers(init.headers).get("Idempotency-Key") });
+        return answer;
+      }
+      if (url.startsWith(`/v1/policies/${policy}/versions`)) return json({ items: [latest], next_cursor: null });
+      return undefined;
+    });
+    render(<ExceptionDraft siteId={siteA} routeId={route} rule={{ rule_id: 941100, category: "xss", target_name: "ARGS:json.content" }} />);
+    const form = screen.getByRole("form", { name: "예외 초안" });
+    const inputs = form.querySelectorAll("input");
+    fireEvent.change(form.querySelector("select")!, { target: { value: "POST" } });
+    fireEvent.change(inputs[0]!, { target: { value: "/api/articles" } });
+    fireEvent.change(inputs[1]!, { target: { value: "articles carry rich text by design" } });
+    fireEvent.change(inputs[2]!, { target: { value: "content-team" } });
+    fireEvent.change(inputs[3]!, { target: { value: "2026-11-01T00:00" } });
+    expect(form.textContent).toMatch(/만료\(UTC\): 2026-1[01]-\d\dT\d\d:00:00Z/);
+    fireEvent.submit(form);
+    expect((await screen.findByRole("alert")).textContent).toContain("content.exceptions[0].exact_path: invalid");
+    answer = json({ title: "Conflict", code: "idempotency_conflict" }, 409);
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("충돌했습니다"));
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toEqual(posts[0]);
+  });
+
+  it("starts a fresh draft when another event is opened", async () => {
+    setToken("tok");
+    const ev = (id: string, routeId: string, rule: number) => ({ event_id: id, request_id: "r-" + id, occurred_at: "2026-10-15T00:00:00Z", site_id: siteA,
+      route_id: routeId, policy_version_id: null, decision: "block", inspection: "complete", reason_code: "signature_match", mode: "block", would_block: false,
+      matched_rules: [{ rule_id: rule, category: "xss", target_name: "ARGS:json.content" }] });
+    const routeB = "00000000-0000-4000-8000-0000000000a2";
+    const events = [ev("00000000-0000-4000-8000-000000000ee1", route, 941100), ev("00000000-0000-4000-8000-000000000ee2", routeB, 942100)];
+    serve((url) => (url.startsWith("/v1/security-events") ? json({ items: events, next_cursor: null }) : undefined));
+    render(<EventsScreen siteId={siteA} />);
+    const views = await screen.findAllByRole("button", { name: "보기" });
+    fireEvent.click(views[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "예외 초안" }));
+    expect(screen.getByRole("form", { name: "예외 초안" }).textContent).toContain("규칙 941100");
+    fireEvent.click(views[1]!);
+    expect(screen.queryByRole("form", { name: "예외 초안" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "예외 초안" }));
+    const draft = screen.getByRole("form", { name: "예외 초안" }).textContent ?? "";
+    expect(draft).toContain("규칙 942100");
+    expect(draft).not.toContain("941100");
+  });
+
+  it("offers the last successful version as the rollback target", () => {
+    const ok = { ...failed, id: "d0", version_id: v1, validation_id: "val-v1", state: "SUCCEEDED", partially_applied: false, created_at: "2026-10-14T00:00:00Z" };
+    expect(rollbackCandidate(failed, [failed, ok])?.version_id).toBe(v1);
+    expect(rollbackCandidate(failed, [failed])).toBeUndefined();
+  });
+});
+
+describe("helpers", () => {
+  it("diff policies field by field and exceptions by id", () => {
+    const a = { mode: "block", crs: { paranoia_level: 1 }, exceptions: [{ id: "x", owner: "a" }] };
+    const b = { mode: "detect_only", crs: { paranoia_level: 1 }, exceptions: [{ id: "x", owner: "b" }, { id: "y", owner: "c" }] };
+    expect(diffPolicy(a, b)).toEqual([
+      { path: "exceptions[x].owner", before: "a", after: "b" },
+      { path: "exceptions[y]", before: undefined, after: { id: "y", owner: "c" } },
+      { path: "mode", before: "block", after: "detect_only" },
+    ]);
+  });
+
+  it("route only well-formed paths", () => {
+    expect(parseRoute(`/ui/sites/${siteA}/events`)).toEqual({ screen: "events", siteId: siteA });
+    expect(parseRoute("/ui/sites/not-a-uuid")).toEqual({ screen: "unknown" });
+    expect(parseRoute(`/ui/sites/${siteA}/../x`)).toEqual({ screen: "unknown" });
+  });
+});

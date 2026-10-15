@@ -27,7 +27,7 @@ describe("App", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url === "/ui/config.json" ? cfg : metadata)));
     render(<App />);
     expect(await screen.findByRole("button", { name: "로그인" })).toBeDefined();
-    expect(screen.getByRole("navigation", { name: "화면" }).textContent).toContain("감사 기록");
+    expect(screen.getByRole("navigation", { name: "화면" }).textContent).toContain("노드");
   });
 
   it("removes a callback code from the address bar even when the login fails", async () => {
