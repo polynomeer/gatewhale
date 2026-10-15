@@ -1,0 +1,238 @@
+# GateWhale S4 two-node test stack (make test-multinode): PostgreSQL, the
+# control plane with its mTLS node API, a recording origin, and two data
+# nodes, each an Envoy and a production-profile engine that loads signed
+# bundles through its node agent. Credentials are generated per run by
+# tests/multinode/cmd/mkpki (GW_PKI_DIR) and never committed. Every
+# published port binds to loopback.
+name: gatewhale-multinode
+
+x-engine-common: &engine-common
+  build:
+    context: ../..
+    dockerfile: deploy/dev/Dockerfile.engine
+  image: gatewhale/engine:dev
+  restart: on-failure
+  depends_on:
+    init: { condition: service_completed_successfully }
+
+x-envoy-common: &envoy-common
+  image: envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
+  command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info", "--file-flush-interval-msec", "100"]
+
+services:
+  # Copies each service only its own credentials, into volumes owned by
+  # the unprivileged service user with owner-only modes, and prepares the
+  # agents' cache volumes. Only the control plane holds the signing key; a
+  # node holds the CA, the trust store, and its own certificate and key.
+  init:
+    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        rm -rf /s-control/* /s-a/* /s-b/*
+        cp -R /src/ca.pem /src/control.crt /src/control.key /src/signing /s-control/
+        cp -R /src/ca.pem /src/node-a.crt /src/node-a.key /src/trust /s-a/
+        cp -R /src/ca.pem /src/node-b.crt /src/node-b.key /src/trust /s-b/
+        for d in /s-control /s-a /s-b /cache-a /cache-b; do
+          chown -R 65532:65532 $$d
+          find $$d -type d -exec chmod 700 {} +
+          find $$d -type f -exec chmod 600 {} +
+        done
+    volumes:
+      - ${GW_PKI_DIR:?run make test-multinode}:/src:ro
+      - secrets-control:/s-control
+      - secrets-a:/s-a
+      - secrets-b:/s-b
+      - cache-a:/cache-a
+      - cache-b:/cache-b
+    network_mode: none
+
+  postgres:
+    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    # Published on loopback so the test can seed sites and nodes.
+    ports:
+      - "127.0.0.1:25432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-q"]
+      interval: 1s
+      retries: 60
+    networks: [db, testctl]
+
+  control:
+    build:
+      context: ../..
+      dockerfile: deploy/multinode/Dockerfile.control
+    image: gatewhale/control:dev
+    env_file: ${GW_PKI_DIR:?run make test-multinode}/control.env
+    # The management API stays on loopback inside the container; the test
+    # drives the control service against PostgreSQL directly. The OIDC
+    # values are placeholders the node API never uses.
+    command:
+      - -listen=127.0.0.1:8443
+      - -oidc-issuer=https://idp.gatewhale.invalid
+      - -oidc-audience=gatewhale-test
+      - -oidc-jwks-url=https://idp.gatewhale.invalid/jwks
+      - -bundle-signing-key=/etc/gatewhale/secrets/signing/test-release-1.key
+      - -canary-window=2s
+      - -node-listen=0.0.0.0:8444
+      - -node-tls-cert=/etc/gatewhale/secrets/control.crt
+      - -node-tls-key=/etc/gatewhale/secrets/control.key
+      - -node-client-ca=/etc/gatewhale/secrets/ca.pem
+    volumes:
+      - secrets-control:/etc/gatewhale/secrets:ro
+    depends_on:
+      init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+    networks: [db, nodectl]
+
+  # The origin joins testctl only for its query API (8081); its data
+  # listener binds to the upstream address alone, so testctl members cannot
+  # reach port 8080 even though they share a network with the origin.
+  origin:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/Dockerfile.origin
+    image: gatewhale/recording-origin:dev
+    command: ["-origin-addr", "10.231.81.10:8080", "-control-addr", "0.0.0.0:8081"]
+    ports:
+      - "127.0.0.1:28081:8081"
+    networks:
+      upstream:
+        ipv4_address: 10.231.81.10
+      testctl: {}
+
+  engine-a:
+    <<: *engine-common
+    command:
+      - -listen=10.231.83.10:9000
+      - -profile=production
+      - -inspector=coraza-crs
+      - -proxy-generation=1
+      - -node-id=00000000-0000-4000-8000-00000000a001
+      - -bundle-dir=/var/lib/gatewhale/cache
+      - -trust-dir=/etc/gatewhale/secrets/trust
+      - -control-url=https://control:8444
+      - -node-cert=/etc/gatewhale/secrets/node-a.crt
+      - -node-key=/etc/gatewhale/secrets/node-a.key
+      - -control-ca=/etc/gatewhale/secrets/ca.pem
+      - -body-timeout-base=${GW_MESSAGE_TIMEOUT:-0.200s}
+    volumes:
+      - secrets-a:/etc/gatewhale/secrets:ro
+      - cache-a:/var/lib/gatewhale/cache
+    networks:
+      # Each node's Envoy reaches only its own engine, by the name engine.
+      inspect-a:
+        ipv4_address: 10.231.83.10
+        aliases: [engine]
+      nodectl: {}
+
+  engine-b:
+    <<: *engine-common
+    command:
+      - -listen=10.231.84.10:9000
+      - -profile=production
+      - -inspector=coraza-crs
+      - -proxy-generation=1
+      - -node-id=00000000-0000-4000-8000-00000000b001
+      - -bundle-dir=/var/lib/gatewhale/cache
+      - -trust-dir=/etc/gatewhale/secrets/trust
+      - -control-url=https://control:8444
+      - -node-cert=/etc/gatewhale/secrets/node-b.crt
+      - -node-key=/etc/gatewhale/secrets/node-b.key
+      - -control-ca=/etc/gatewhale/secrets/ca.pem
+      - -body-timeout-base=${GW_MESSAGE_TIMEOUT:-0.200s}
+    volumes:
+      - secrets-b:/etc/gatewhale/secrets:ro
+      - cache-b:/var/lib/gatewhale/cache
+    networks:
+      inspect-b:
+        ipv4_address: 10.231.84.10
+        aliases: [engine]
+      nodectl: {}
+
+  envoy-a:
+    <<: *envoy-common
+    volumes:
+      - ${GW_ENVOY_CONFIG:?run make test-multinode}:/etc/envoy/envoy.yaml:ro
+    ports:
+      - "127.0.0.1:10001:10000"
+    networks: [edge-a, inspect-a, upstream]
+    depends_on: [engine-a, origin]
+
+  envoy-b:
+    <<: *envoy-common
+    volumes:
+      - ${GW_ENVOY_CONFIG:?run make test-multinode}:/etc/envoy/envoy.yaml:ro
+    ports:
+      - "127.0.0.1:10002:10000"
+    networks: [edge-b, inspect-b, upstream]
+    depends_on: [engine-b, origin]
+
+  # T29 probes: one container per network tries to reach the origin.
+  # Only a member of upstream, where the data nodes' Envoys sit, may.
+  probe-edge:
+    image: gatewhale/recording-origin:dev
+    profiles: [probe]
+    networks: [edge-a]
+  probe-inspect:
+    image: gatewhale/recording-origin:dev
+    profiles: [probe]
+    networks: [inspect-a]
+  probe-nodectl:
+    image: gatewhale/recording-origin:dev
+    profiles: [probe]
+    networks: [nodectl]
+  probe-db:
+    image: gatewhale/recording-origin:dev
+    profiles: [probe]
+    networks: [db]
+  probe-testctl:
+    image: gatewhale/recording-origin:dev
+    profiles: [probe]
+    networks: [testctl]
+  probe-upstream:
+    image: gatewhale/recording-origin:dev
+    profiles: [probe]
+    networks: [upstream]
+
+  # Empties node B's agent cache for the T20 step.
+  wipe-cache-b:
+    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    profiles: [tools]
+    entrypoint: ["sh", "-ec", "rm -rf /cache/* /cache/.[!.]*; echo entries=$$(ls -A /cache | wc -l)"]
+    volumes:
+      - cache-b:/cache
+    network_mode: none
+
+volumes:
+  secrets-control: {}
+  secrets-a: {}
+  secrets-b: {}
+  cache-a: {}
+  cache-b: {}
+
+networks:
+  edge-a: {}
+  edge-b: {}
+  inspect-a:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.231.83.0/24
+  inspect-b:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.231.84.0/24
+  upstream:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.231.81.0/24
+  nodectl:
+    internal: true
+  db:
+    internal: true
+  testctl: {}

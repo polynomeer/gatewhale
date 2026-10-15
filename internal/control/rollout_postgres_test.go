@@ -117,7 +117,7 @@ func (r rollout) ack(t *testing.T, node, phase, result string) {
 
 func (r rollout) heartbeat(t *testing.T, node string) {
 	t.Helper()
-	if err := r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, node, true, 1) }); err != nil {
+	if err := r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, node, true, 1, 1) }); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -165,7 +165,7 @@ func TestRolloutThroughCanaryToSuccess(t *testing.T) {
 	if got := r.commands(t, r.nodes[1]); len(got) != 1 {
 		t.Fatalf("non-canary commands %v", got)
 	}
-	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1) })
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1, 1) })
 	r.ack(t, r.nodes[0], "activate", "active")
 	if r.advance(t) != 0 {
 		t.Fatal("rolled out while the canary reports unready")
@@ -202,7 +202,7 @@ func TestCanaryGate(t *testing.T) {
 	}
 	// A canary that stopped reporting ready holds the rollout.
 	r.svc.SetRollout(RolloutConfig{PrepareTimeout: time.Hour, ActivateTimeout: time.Hour, CanaryWindow: 0, HeartbeatFresh: time.Hour})
-	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1) })
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1, 1) })
 	if r.advance(t) != 0 || r.state(t).State != "CANARY" {
 		t.Fatal("rolled out with an unready canary")
 	}
@@ -340,7 +340,7 @@ func TestFailureWithdrawsCommandsAndCanaryTimesOut(t *testing.T) {
 	}
 	r.svc.SetRollout(RolloutConfig{PrepareTimeout: time.Hour, ActivateTimeout: time.Millisecond, CanaryWindow: time.Millisecond, HeartbeatFresh: time.Hour})
 	r.ack(t, r.nodes[0], "activate", "active")
-	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1) })
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1, 1) })
 	time.Sleep(20 * time.Millisecond)
 	if r.advance(t) != 1 {
 		t.Fatal("an unhealthy canary did not time out")
@@ -372,19 +372,28 @@ func TestFailureWithdrawsCommandsAndCanaryTimesOut(t *testing.T) {
 	}
 }
 
-func TestUnhealthyTargetsHoldTheCanary(t *testing.T) {
+func TestSilentTargetsHoldTheCanary(t *testing.T) {
 	r := newRollout(t, 2)
-	r.svc.SetRollout(RolloutConfig{PrepareTimeout: time.Hour, ActivateTimeout: time.Hour, HeartbeatFresh: time.Hour})
+	r.svc.SetRollout(RolloutConfig{PrepareTimeout: time.Hour, ActivateTimeout: time.Hour, HeartbeatFresh: 200 * time.Millisecond})
 	drain(t, r.svc)
-	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[1], false, 1) })
 	r.ack(t, r.nodes[0], "prepare", "prepared")
 	r.ack(t, r.nodes[1], "prepare", "prepared")
+	time.Sleep(300 * time.Millisecond)
+	r.heartbeat(t, r.nodes[0])
 	if r.advance(t) != 0 || r.state(t).State != "PREPARING" {
-		t.Fatal("canary activated with an unready target")
+		t.Fatal("canary activated while a target was silent")
 	}
-	r.heartbeat(t, r.nodes[1])
+	// A target that runs a policy but reports unready (a stalled engine, a
+	// cache that failed verification) holds the canary.
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[1], false, 1, 1) })
+	if r.advance(t) != 0 || r.state(t).State != "PREPARING" {
+		t.Fatal("canary activated while a target with a policy was unready")
+	}
+	// A target that heartbeats but runs no policy at all is unready only
+	// because it has none, and may receive the deployment (T20).
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[1], false, 1, 0) })
 	if r.advance(t) != 1 || r.state(t).State != "CANARY" {
-		t.Fatal("canary not activated once every target was ready")
+		t.Fatal("canary not activated for a target that runs no policy")
 	}
 }
 
@@ -541,7 +550,7 @@ func TestTargetsMustServeTheSiteProxyGeneration(t *testing.T) {
 	v1Validation := r.state(t).ValidationID
 	v2, v2Validation := r.newVersion(t, "2")
 	// Node 2 now reports serving proxy generation 2.
-	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[1], true, 2) })
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[1], true, 2, 1) })
 	var ve *ValidationError
 	if _, err := r.svc.CreateDeployment(ctx, alice, idem("d2"), DeploymentInput{SiteID: r.siteID, PolicyID: r.policyID,
 		VersionID: v2, ValidationID: v2Validation, TargetNodeIDs: r.nodes, Reason: "roll out the second version"}); !errors.As(err, &ve) {
@@ -574,5 +583,25 @@ func TestLateActivationIsVisible(t *testing.T) {
 	}
 	if n := r.state(t).Nodes[0]; n.Phase == "active" {
 		t.Fatal("a late acknowledgement moved the failed deployment's node row")
+	}
+}
+
+// Success needs every node ready again after activating.
+func TestSuccessNeedsReadyNodes(t *testing.T) {
+	r := newRollout(t, 2)
+	drain(t, r.svc)
+	r.ack(t, r.nodes[0], "prepare", "prepared")
+	r.ack(t, r.nodes[1], "prepare", "prepared")
+	r.advance(t)
+	r.ack(t, r.nodes[0], "activate", "active")
+	r.advance(t)
+	r.ack(t, r.nodes[1], "activate", "active")
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[1], false, 1, 1) })
+	if r.advance(t) != 0 || r.state(t).State != "ROLLING_OUT" {
+		t.Fatalf("succeeded with an unready node: %s", r.state(t).State)
+	}
+	r.heartbeat(t, r.nodes[1])
+	if r.advance(t) != 1 || r.state(t).State != "SUCCEEDED" {
+		t.Fatalf("not succeeded once ready: %s", r.state(t).State)
 	}
 }

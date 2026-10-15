@@ -260,7 +260,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	err := s.store.InTx(r.Context(), func(tx *storage.Tx) error {
-		return tx.RecordHeartbeat(r.Context(), nodeOf(r), h.Ready, h.ProxyGeneration)
+		return tx.RecordHeartbeat(r.Context(), nodeOf(r), h.Ready, h.ProxyGeneration, len(h.ActiveVersions))
 	})
 	if err != nil {
 		s.fail(w, err)

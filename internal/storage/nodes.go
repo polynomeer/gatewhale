@@ -121,10 +121,11 @@ func (t *Tx) ApplyAck(ctx context.Context, d Delivery, nodeID, phase string, rea
 }
 
 // RecordHeartbeat stores the node's readiness, the proxy generation it
-// serves, and the server's receive time; the node's own clock is not
-// trusted (docs/07 section 4).
-func (t *Tx) RecordHeartbeat(ctx context.Context, nodeID string, ready bool, proxyGeneration int64) error {
-	tag, err := t.tx.Exec(ctx, `UPDATE nodes SET ready=$2, proxy_generation=$3, last_seen_at=now() WHERE id=$1`, nodeID, ready, proxyGeneration)
+// serves, how many policies it runs, and the server's receive time; the
+// node's own clock is not trusted (docs/07 section 4).
+func (t *Tx) RecordHeartbeat(ctx context.Context, nodeID string, ready bool, proxyGeneration int64, activePolicies int) error {
+	tag, err := t.tx.Exec(ctx, `UPDATE nodes SET ready=$2, proxy_generation=$3, active_policies=$4, last_seen_at=now() WHERE id=$1`,
+		nodeID, ready, proxyGeneration, activePolicies)
 	if err != nil {
 		return mapErr(err)
 	}

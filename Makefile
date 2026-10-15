@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -69,6 +69,7 @@ dev-logs: ## Show dev stack logs
 vet-integration: ## Type-check the integration tests without running them
 	$(GO) vet -tags integration,$(GO_TAGS) ./tests/integration/...
 	$(GO) vet -tags differential,$(GO_TAGS) ./tests/differential/...
+	$(GO) vet -tags multinode,$(GO_TAGS) ./tests/multinode/...
 	$(GO) vet -tags postgres,$(GO_TAGS) ./internal/storage/... ./internal/control/... ./internal/api/... ./internal/cli/... ./internal/nodeapi/...
 
 test-integration: ## Run both Envoy integration suites on fresh dev stacks (KEEP=1 keeps the last up, RUN=regex filters tests)
@@ -99,6 +100,21 @@ test-postgres: ## Run storage tests against a disposable PostgreSQL from the pin
 	@for i in $$(seq 1 60); do docker exec gatewhale-test-pg pg_isready -U postgres -q && break; sleep 1; done
 	@status=0; GW_POSTGRES_URL=postgres://postgres@127.0.0.1:15432/postgres?sslmode=disable $(GO) test -tags postgres,$(GO_TAGS) -count=1 -v ./internal/storage/... ./internal/control/... ./internal/api/... ./internal/cli/... ./internal/nodeapi/... || status=$$?; \
 	  docker rm -f gatewhale-test-pg >/dev/null 2>&1; exit $$status
+
+MULTI_COMPOSE = docker compose -f deploy/multinode/compose.yaml
+MULTI_OUT = tests/multinode/out
+MULTI_ENV = GW_PKI_DIR=$(CURDIR)/$(MULTI_OUT)/pki GW_ENVOY_CONFIG=$(CURDIR)/$(ENVOY_RENDERED) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT)
+
+test-multinode: build-linux envoy-render ## Run the two-node signed-bundle tests (T19, T20, T29) on a fresh stack (KEEP=1 keeps it up)
+	@$(MULTI_ENV) $(MULTI_COMPOSE) --profile probe --profile tools down -v --remove-orphans >/dev/null 2>&1 || true
+	@rm -rf $(MULTI_OUT) && mkdir -p $(MULTI_OUT)
+	@$(GO) run ./tests/multinode/cmd/mkpki $(MULTI_OUT)/pki
+	@$(MULTI_ENV) $(MULTI_COMPOSE) build
+	@$(MULTI_ENV) $(MULTI_COMPOSE) up -d
+	@status=0; $(MULTI_ENV) $(GO) test -tags multinode,$(GO_TAGS) -count=1 -timeout 15m -v ./tests/multinode/ || status=$$?; \
+	  for s in control engine-a engine-b envoy-a envoy-b origin; do $(MULTI_ENV) $(MULTI_COMPOSE) logs --no-color --no-log-prefix $$s > $(MULTI_OUT)/$$s.log 2>&1; done; \
+	  if [ -z "$(KEEP)" ]; then $(MULTI_ENV) $(MULTI_COMPOSE) --profile probe --profile tools down -v --remove-orphans >/dev/null 2>&1; fi; \
+	  exit $$status
 
 test-differential: ## Compare backend parsers (python3, node, ruby) with the WAF on accepted bodies
 	$(GO) test -tags differential,$(GO_TAGS) -count=1 -v ./tests/differential/

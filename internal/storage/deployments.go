@@ -136,13 +136,18 @@ func (t *Tx) DeploymentDeliveries(ctx context.Context, deploymentID string) ([]I
 	return out, mapErr(rows.Err())
 }
 
-// NodeSeen returns the node's last reported readiness and the server time
-// of its last heartbeat.
-func (t *Tx) NodeSeen(ctx context.Context, nodeID string) (bool, *time.Time, error) {
-	var ready bool
-	var seen *time.Time
-	err := t.tx.QueryRow(ctx, `SELECT ready, last_seen_at FROM nodes WHERE id=$1`, nodeID).Scan(&ready, &seen)
-	return ready, seen, mapErr(err)
+// NodeStatus is a node's last heartbeat as the server recorded it.
+type NodeStatus struct {
+	Ready          bool
+	ActivePolicies int
+	LastSeen       *time.Time
+}
+
+// NodeSeen returns the node's last reported status.
+func (t *Tx) NodeSeen(ctx context.Context, nodeID string) (NodeStatus, error) {
+	var st NodeStatus
+	err := t.tx.QueryRow(ctx, `SELECT ready, active_policies, last_seen_at FROM nodes WHERE id=$1`, nodeID).Scan(&st.Ready, &st.ActivePolicies, &st.LastSeen)
+	return st, mapErr(err)
 }
 
 // Now returns the database clock, which deadlines and heartbeats use.

@@ -1,0 +1,5 @@
+# Static control plane binary built on the host by `make build-linux`.
+FROM scratch
+COPY bin/linux/gatewhale-control /gatewhale-control
+USER 65532:65532
+ENTRYPOINT ["/gatewhale-control"]

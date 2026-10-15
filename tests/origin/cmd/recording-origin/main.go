@@ -5,9 +5,11 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/polynomeer/gatewhale/tests/origin"
@@ -16,7 +18,21 @@ import (
 func main() {
 	originAddr := flag.String("origin-addr", ":8080", "listen address for proxied traffic")
 	controlAddr := flag.String("control-addr", "127.0.0.1:8081", "listen address for the query API")
+	probe := flag.String("probe", "", "test only: try one TCP connection to this address, print the outcome, and exit 0 if it connected or 3 if not")
 	flag.Parse()
+
+	if *probe != "" {
+		// T29 runs this from containers on each network to show which
+		// ones can reach the origin.
+		c, err := net.DialTimeout("tcp", *probe, 3*time.Second)
+		if err != nil {
+			fmt.Printf("probe %s: not connected: %v\n", *probe, err)
+			os.Exit(3)
+		}
+		c.Close()
+		fmt.Printf("probe %s: connected\n", *probe)
+		return
+	}
 
 	rec := origin.New()
 

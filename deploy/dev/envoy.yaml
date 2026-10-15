@@ -193,9 +193,16 @@ static_resources:
       # through gRPC health before it exits on a stalled inspection. With panic
       # mode off, an unhealthy engine gets no streams and ext_proc fails
       # closed instead of being used anyway.
+      # Without traffic Envoy would check only every 60 s, so an engine
+      # that becomes ready after starting unready (a node agent activating
+      # its first policy, T20) would stay out of rotation; check every
+      # second in every state.
       health_checks:
         - timeout: 0.5s
           interval: 1s
+          no_traffic_interval: 1s
+          no_traffic_healthy_interval: 1s
+          unhealthy_interval: 1s
           unhealthy_threshold: 1
           healthy_threshold: 1
           grpc_health_check: {}

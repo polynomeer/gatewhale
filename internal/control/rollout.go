@@ -206,10 +206,13 @@ func (s *Service) advance(ctx context.Context, tx *storage.Tx, d storage.Deploym
 	}
 	canary := d.Nodes[0]
 	moved := false
-	// healthy reports a node that last said it is ready, recently.
-	healthy := func(n storage.DeploymentNodeRow) (bool, error) {
-		ready, seen, err := tx.NodeSeen(ctx, n.NodeID)
-		return err == nil && ready && seen != nil && now.Sub(*seen) <= s.rollout.HeartbeatFresh, err
+	// status reports whether a node's heartbeat arrived recently, whether
+	// it is ready, and whether it runs no policy at all; a node without any
+	// valid policy is unready until a deployment gives it one (T20).
+	status := func(n storage.DeploymentNodeRow) (fresh, ready, empty bool, err error) {
+		st, err := tx.NodeSeen(ctx, n.NodeID)
+		fresh = err == nil && st.LastSeen != nil && now.Sub(*st.LastSeen) <= s.rollout.HeartbeatFresh
+		return fresh, fresh && st.Ready, st.ActivePolicies == 0, err
 	}
 
 	switch d.State {
@@ -226,15 +229,17 @@ func (s *Service) advance(ctx context.Context, tx *storage.Tx, d storage.Deploym
 		if !all {
 			return false, nil
 		}
-		// Every target must be ready before the canary activates (docs/05
-		// section 6, minimum healthy nodes); the prepare deadline still
-		// bounds the wait.
+		// Every target must be heartbeating and ready before the canary
+		// activates (docs/05 section 6, minimum healthy nodes); the prepare
+		// deadline still bounds the wait. A node that runs no policy at all
+		// is exempt from readiness, because it cannot be ready until it
+		// receives one (T20).
 		for _, n := range d.Nodes {
-			ok, err := healthy(n)
+			fresh, ready, empty, err := status(n)
 			if err != nil {
 				return false, err
 			}
-			if !ok {
+			if !fresh || (!ready && !empty) {
 				if i := latest[[2]string{n.NodeID, "prepare"}]; !now.Before(i.Deadline) {
 					return true, s.fail(ctx, tx, d, FailDeadlineExceeded)
 				}
@@ -259,7 +264,7 @@ func (s *Service) advance(ctx context.Context, tx *storage.Tx, d storage.Deploym
 			}
 			return false, nil
 		}
-		ok, err := healthy(canary)
+		_, ok, _, err := status(canary)
 		if err != nil {
 			return false, err
 		}
@@ -287,9 +292,22 @@ func (s *Service) advance(ctx context.Context, tx *storage.Tx, d storage.Deploym
 		fallthrough
 
 	case "ROLLING_OUT":
+		// Success needs every node's real active acknowledgement and every
+		// node ready again; a node that is not ready by its activate
+		// deadline fails the deployment.
 		for _, n := range d.Nodes {
 			if n.Phase != "active" {
 				if overdue(n, "activate", "active") {
+					return true, s.fail(ctx, tx, d, FailDeadlineExceeded)
+				}
+				return moved, nil
+			}
+			_, ready, _, err := status(n)
+			if err != nil {
+				return false, err
+			}
+			if !ready {
+				if i := latest[[2]string{n.NodeID, "activate"}]; !now.Before(i.Deadline) {
 					return true, s.fail(ctx, tx, d, FailDeadlineExceeded)
 				}
 				return moved, nil
