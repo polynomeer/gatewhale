@@ -2,8 +2,6 @@ package policy
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/polynomeer/gatewhale/internal/inspection/jsoncheck"
 )
 
 // Policy is one route's inspection specification, the content of a policy
@@ -84,6 +84,12 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 //
 // Errors name the field and rule only; the document is the caller's own.
 func Validate(b []byte, now time.Time) (Policy, error) {
+	// encoding/json would replace invalid UTF-8 and lone surrogates with
+	// U+FFFD; refuse them as Canonical does, so a document Validate accepts
+	// always has exactly one canonical form.
+	if err := jsoncheck.Validate(b, canonicalLimits); err != nil {
+		return Policy{}, fmt.Errorf("policy: %w", err)
+	}
 	if err := checkKeys(b); err != nil {
 		return Policy{}, fmt.Errorf("policy: %w", err)
 	}
@@ -117,14 +123,6 @@ func Parse(b []byte) (Policy, error) {
 		return Policy{}, fmt.Errorf("policy %s: exceptions are not applied yet (S3-04)", p.RouteID)
 	}
 	return p, nil
-}
-
-// Hash returns the SHA-256 of the policy bytes as loaded. Canonical policy
-// bytes and their hash are fixed by the control plane in S3-02; until then
-// the hash identifies the exact file content.
-func Hash(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
 }
 
 func (p Policy) validate(now time.Time) error {

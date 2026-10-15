@@ -147,7 +147,8 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
 
 - [x] S3-01 정책 JSON Schema 검증과 의미 검증을 구현합니다. fail_open, 임의 SecLang, include, 외부 URL을 거부합니다. T32입니다.
   - 증거: `make check` 통과(T32 거부 25가지, 예외 의미 검증, 스키마 사본 일치, 예제 정책 검증, 오류에 값 미포함, CRS 탐지 규칙 281개 고정)입니다. 스키마 라이브러리는 ADR013입니다. `make test-integration GW_MESSAGE_TIMEOUT=1s`는 검토 반영 전 코드에서 통과 115개, 실패 0개였고 반영 후에는 미실행입니다(반영은 예외 검증과 오류 문구만 바꾸며 개발 정책에는 예외가 없습니다). invariant-reviewer 위반 없음, 지적 4건(경로 문자, 카운터 규칙, 대소문자 중복, 오류의 값 반복)을 반영했습니다. OQ06은 합성 요청으로 정했습니다.
-- [ ] S3-02 정규화 JSON 바이트와 SHA 256 해시를 단일 서버 구현으로 고정합니다.
+- [x] S3-02 정규화 JSON 바이트와 SHA 256 해시를 단일 서버 구현으로 고정합니다.
+  - 증거: `make check` 통과(서식 변형 불변, UTF-16 키 순서, 정수 규칙, 모호한 입력 거부, 멱등성, 예제 해시 고정 시험), 예제 해시 8d2eb6a9는 Python 표준 json 정렬 직렬화와 같습니다. `make test-integration GW_MESSAGE_TIMEOUT=1s RUN='TestT01NormalRequests|TestS1T01NormalRequests|TestS1T31'` 통과 10개, 실패 0개이고 엔진 policy_hash가 정규화 해시로 바뀌었습니다. 전체 통합 시험은 미실행입니다. invariant-reviewer 위반 없음, Validate와 Canonical의 입력 차이 1건을 반영했습니다.
 - [ ] S3-03 호스트 정확 일치와 exact 및 segment_prefix 라우트 선택과 fuzz 대상을 구현합니다.
 - [ ] S3-04 경로와 메서드와 규칙과 대상으로 제한한 예외 생성과 만료 집합 사전 컴파일을 구현합니다. T21과 T22입니다.
   - 추가 범위: 보안 이벤트의 필드 이름 마스킹을 정책에 선언한 필드 이름 허용 목록으로 바꿉니다. 현재 길이와 숫자 수 기준은 숫자가 적은 짧은 토큰을 남길 수 있습니다(S2-07 검토, docs/09 6절).

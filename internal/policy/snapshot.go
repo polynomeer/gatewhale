@@ -57,6 +57,12 @@ func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
 		if err != nil {
 			return nil, err
 		}
+		// The hash identifies the policy content, not the file's formatting
+		// (S3-02): the same canonical bytes the control plane stores.
+		_, hash, err := Canonical(b)
+		if err != nil {
+			return nil, fmt.Errorf("policy %s: %w", p.RouteID, err)
+		}
 		if _, dup := snap.byRoute[p.RouteID]; dup {
 			return nil, fmt.Errorf("policy: route %s has more than one policy", p.RouteID)
 		}
@@ -70,7 +76,7 @@ func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
 		}
 		snap.byRoute[p.RouteID] = &Compiled{
 			Policy: p,
-			Hash:   Hash(b),
+			Hash:   hash,
 			Engine: eng,
 			Settings: inspection.Settings{
 				Mode: inspection.Mode(p.Mode),

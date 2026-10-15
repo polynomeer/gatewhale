@@ -209,3 +209,20 @@ func TestErrorsDoNotRepeatValues(t *testing.T) {
 		}
 	}
 }
+
+// Validate refuses what Canonical refuses: invalid UTF-8 and lone
+// surrogates would otherwise decode to U+FFFD and collide.
+func TestValidateRefusesWhatCanonicalRefuses(t *testing.T) {
+	base := string(withExceptions(exception(nil)))
+	for name, doc := range map[string]string{
+		"invalid UTF-8":  strings.Replace(base, "reviewed false positive", "reviewed false positive \xff", 1),
+		"lone surrogate": strings.Replace(base, "reviewed false positive", "reviewed false positive \\ud800", 1),
+	} {
+		if _, err := Validate([]byte(doc), now); err == nil {
+			t.Errorf("%s: Validate accepted", name)
+		}
+		if _, _, err := Canonical([]byte(doc)); err == nil {
+			t.Errorf("%s: Canonical accepted", name)
+		}
+	}
+}
