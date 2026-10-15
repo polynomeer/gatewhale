@@ -22,6 +22,9 @@ import (
 
 	"github.com/polynomeer/gatewhale/internal/api"
 	"github.com/polynomeer/gatewhale/internal/control"
+	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/internal/inspection/corazaadapter"
+	"github.com/polynomeer/gatewhale/internal/policy"
 	"github.com/polynomeer/gatewhale/internal/storage"
 )
 
@@ -91,6 +94,19 @@ func run(args []string) error {
 	}
 
 	svc := control.NewService(storage.NewStore(pool))
+	// Validations compile policies with the same Coraza and CRS the engine
+	// runs, so a passed validation means the engine will load it.
+	factory := func(c policy.EngineConfig) (inspection.Engine, error) {
+		return corazaadapter.NewEngine(corazaadapter.Config{MaxBodyBytes: c.MaxBodyBytes, ParanoiaLevel: c.ParanoiaLevel, InboundThreshold: c.InboundThreshold})
+	}
+	// A binary that cannot compile an engine (for example, built without
+	// -tags no_fs_access) would record every validation as a policy
+	// failure; refuse to start instead.
+	if _, err := factory(policy.EngineConfig{ParanoiaLevel: 1, InboundThreshold: 5, MaxBodyBytes: 64 << 10}); err != nil {
+		return fmt.Errorf("validation engine: %w", err)
+	}
+	svc.SetValidationEngine(factory)
+	go runOutbox(ctx, svc, log)
 	srv := &http.Server{
 		Addr:              *listen,
 		Handler:           api.NewServer(svc, api.OIDC{Verifier: verifier}, strings.Split(*owners, ","), log).Handler(),
@@ -125,4 +141,21 @@ func loopback(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// runOutbox processes outbox messages until ctx ends, polling once a
+// second when there is nothing to do.
+func runOutbox(ctx context.Context, svc *control.Service, log *slog.Logger) {
+	for ctx.Err() == nil {
+		found, err := svc.ProcessOutbox(ctx)
+		if err != nil {
+			log.Error("outbox message failed; will retry", slog.String("error", err.Error()))
+		}
+		if !found || err != nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+		}
+	}
 }

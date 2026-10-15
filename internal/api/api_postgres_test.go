@@ -292,3 +292,35 @@ func TestTokenEdgeCases(t *testing.T) {
 	nul["reason"] = "register the shop" + string(rune(0))
 	assertProblem(t, e.do(t, "POST", "/v1/sites", good, "k-nul", nul), 422, "validation_failed")
 }
+
+func TestValidationAndDeploymentEndpoints(t *testing.T) {
+	e := setup(t)
+	root, mallory := e.token(t, "root", nil), e.token(t, "mallory", nil)
+	r := e.do(t, "POST", "/v1/sites", root, "s", site("a.example"))
+	siteA := r.body["id"].(string)
+	routeA := r.body["routes"].([]any)[0].(map[string]any)["id"].(string)
+	r = e.do(t, "POST", "/v1/sites/"+siteA+"/policies", root, "p", map[string]any{"route_id": routeA, "name": "root", "reason": "protect the root route"})
+	policyA := r.body["id"].(string)
+	content, _ := os.ReadFile("../../examples/policy.detect-only.json")
+	var doc map[string]any
+	json.Unmarshal(content, &doc)
+	doc["site_id"], doc["route_id"] = siteA, routeA
+	r = e.do(t, "POST", "/v1/policies/"+policyA+"/versions", root, "v", map[string]any{"content": doc, "reason": "first detect-only version"})
+	versionA := r.body["id"].(string)
+
+	assertProblem(t, e.do(t, "POST", "/v1/policy-versions/"+versionA+"/validations", mallory, "x", map[string]any{"reason": "probe another site"}), 404, "not_found")
+	r = e.do(t, "POST", "/v1/policy-versions/"+versionA+"/validations", root, "x", map[string]any{"reason": "check before rollout"})
+	if r.status != 202 || r.body["status"] != "queued" || !strings.HasPrefix(r.header.Get("Location"), "/v1/validations/") {
+		t.Fatalf("request validation: %d %s", r.status, r.rawBody)
+	}
+	valID := r.body["id"].(string)
+	if g := e.do(t, "GET", "/v1/validations/"+valID, root, "", nil); g.status != 200 || g.body["id"] != valID {
+		t.Fatalf("get validation: %d %s", g.status, g.rawBody)
+	}
+	assertProblem(t, e.do(t, "GET", "/v1/validations/"+valID, mallory, "", nil), 404, "not_found")
+	dep := map[string]any{"site_id": siteA, "policy_id": policyA, "version_id": versionA, "validation_id": valID,
+		"target_node_ids": []string{"00000000-0000-4000-8000-0000000000e1"}, "reason": "roll out the first version"}
+	assertProblem(t, e.do(t, "POST", "/v1/deployments", mallory, "d", dep), 404, "not_found")
+	// The validation has not run yet, so the deployment is refused.
+	assertProblem(t, e.do(t, "POST", "/v1/deployments", root, "d", dep), 422, "validation_failed")
+}

@@ -76,6 +76,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sites/{site_id}", s.getSite)
 	mux.HandleFunc("POST /v1/sites/{site_id}/policies", s.createPolicy)
 	mux.HandleFunc("POST /v1/policies/{policy_id}/versions", s.createVersion)
+	mux.HandleFunc("POST /v1/policy-versions/{version_id}/validations", s.requestValidation)
+	mux.HandleFunc("GET /v1/validations/{validation_id}", s.getValidation)
+	mux.HandleFunc("POST /v1/deployments", s.createDeployment)
+	mux.HandleFunc("GET /v1/deployments/{deployment_id}", s.getDeployment)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.problem(w, r, http.StatusNotFound, "not_found", "Not found", "")
 	})
@@ -166,6 +170,74 @@ func (s *Server) createVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.created(w, "/v1/policy-versions/"+v.ID, v)
+}
+
+func (s *Server) requestValidation(w http.ResponseWriter, r *http.Request) {
+	versionID := r.PathValue("version_id")
+	role, err := s.svc.ResourceRole(r.Context(), actor(r), "version", versionID)
+	if !s.permit(w, r, role, err, control.RoleOperator) {
+		return
+	}
+	var in control.ValidationInput
+	if !s.decode(w, r, &in) {
+		return
+	}
+	v, err := s.svc.RequestValidation(r.Context(), actor(r), r.Header.Get("Idempotency-Key"), versionID, in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.accepted(w, "/v1/validations/"+v.ID, v)
+}
+
+func (s *Server) getValidation(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("validation_id")
+	role, err := s.svc.ResourceRole(r.Context(), actor(r), "validation", id)
+	if !s.permit(w, r, role, err, control.RoleViewer) {
+		return
+	}
+	v, err := s.svc.GetValidation(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) createDeployment(w http.ResponseWriter, r *http.Request) {
+	var in control.DeploymentInput
+	if !s.decode(w, r, &in) {
+		return
+	}
+	if !s.allowed(w, r, in.SiteID, control.RoleOperator) {
+		return
+	}
+	d, err := s.svc.CreateDeployment(r.Context(), actor(r), r.Header.Get("Idempotency-Key"), in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.accepted(w, "/v1/deployments/"+d.ID, d)
+}
+
+func (s *Server) getDeployment(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("deployment_id")
+	role, err := s.svc.ResourceRole(r.Context(), actor(r), "deployment", id)
+	if !s.permit(w, r, role, err, control.RoleViewer) {
+		return
+	}
+	d, err := s.svc.GetDeployment(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+// accepted answers 202: the work was queued, not done (docs/07 section 2).
+func (s *Server) accepted(w http.ResponseWriter, location string, v any) {
+	w.Header().Set("Location", location)
+	writeJSON(w, http.StatusAccepted, v)
 }
 
 // allowed checks the caller's role on a site. Without any role the site is

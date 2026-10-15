@@ -66,8 +66,9 @@ type Actor struct {
 // Service implements the management use cases. Every use case commits its
 // change, its audit record, and its idempotency record in one transaction.
 type Service struct {
-	store *storage.Store
-	now   func() time.Time
+	store  *storage.Store
+	now    func() time.Time
+	engine policy.EngineFactory // compiles policies during validation
 }
 
 // NewService returns a service over store.

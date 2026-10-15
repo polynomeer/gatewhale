@@ -43,6 +43,7 @@ check: fmt-check vet vet-integration check-imports check-specs test ## Run all p
 build-linux: ## Build static Linux binaries for the dev containers
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) $(GO) build -tags $(GO_TAGS) -trimpath -o bin/linux/gatewhale-engine ./cmd/gatewhale-engine
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) $(GO) build -trimpath -o bin/linux/recording-origin ./tests/origin/cmd/recording-origin
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) $(GO) build -tags $(GO_TAGS) -trimpath -o bin/linux/gatewhale-control ./cmd/gatewhale-control
 
 envoy-validate: ## Validate the dev Envoy config with the pinned image
 	docker run --rm -v "$(CURDIR)/deploy/dev/envoy.yaml:/etc/envoy/envoy.yaml:ro" $(ENVOY_IMAGE) --mode validate -c /etc/envoy/envoy.yaml
@@ -68,7 +69,7 @@ dev-logs: ## Show dev stack logs
 vet-integration: ## Type-check the integration tests without running them
 	$(GO) vet -tags integration,$(GO_TAGS) ./tests/integration/...
 	$(GO) vet -tags differential,$(GO_TAGS) ./tests/differential/...
-	$(GO) vet -tags postgres ./internal/storage/... ./internal/control/... ./internal/api/...
+	$(GO) vet -tags postgres,$(GO_TAGS) ./internal/storage/... ./internal/control/... ./internal/api/...
 
 test-integration: ## Run both Envoy integration suites on fresh dev stacks (KEEP=1 keeps the last up, RUN=regex filters tests)
 	@$(MAKE) --no-print-directory integration-suite SUITE=s0 GW_INSPECTOR=s0-marker GW_S0_ALLOW_CRASH=true
@@ -94,7 +95,7 @@ test-postgres: ## Run storage tests against a disposable PostgreSQL from the pin
 	@docker rm -f gatewhale-test-pg >/dev/null 2>&1 || true
 	@docker run -d --rm --name gatewhale-test-pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:15432:5432 $(POSTGRES_IMAGE) >/dev/null
 	@for i in $$(seq 1 60); do docker exec gatewhale-test-pg pg_isready -U postgres -q && break; sleep 1; done
-	@status=0; GW_POSTGRES_URL=postgres://postgres@127.0.0.1:15432/postgres?sslmode=disable $(GO) test -tags postgres -count=1 -v ./internal/storage/... ./internal/control/... ./internal/api/... || status=$$?; \
+	@status=0; GW_POSTGRES_URL=postgres://postgres@127.0.0.1:15432/postgres?sslmode=disable $(GO) test -tags postgres,$(GO_TAGS) -count=1 -v ./internal/storage/... ./internal/control/... ./internal/api/... || status=$$?; \
 	  docker rm -f gatewhale-test-pg >/dev/null 2>&1; exit $$status
 
 test-differential: ## Compare backend parsers (python3, node, ruby) with the WAF on accepted bodies

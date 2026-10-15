@@ -21,6 +21,12 @@ type ErrDuplicate struct{ Constraint string }
 
 func (e *ErrDuplicate) Error() string { return "storage: duplicate value for " + e.Constraint }
 
+// ErrReference means a foreign key refused the row: it names something that
+// does not exist or belongs to another site.
+type ErrReference struct{ Constraint string }
+
+func (e *ErrReference) Error() string { return "storage: reference refused by " + e.Constraint }
+
 // Store runs management use cases against PostgreSQL. It is used only by
 // the control plane; the engine never imports this package (check-imports).
 type Store struct {
@@ -62,6 +68,8 @@ func mapErr(err error) error {
 		return nil
 	case errors.As(err, &pe) && pe.Code == "23505":
 		return &ErrDuplicate{Constraint: pe.ConstraintName}
+	case errors.As(err, &pe) && pe.Code == "23503":
+		return &ErrReference{Constraint: pe.ConstraintName}
 	case errors.As(err, &pe):
 		return &ErrDatabase{Code: pe.Code}
 	case errors.Is(err, pgx.ErrNoRows):
@@ -264,4 +272,184 @@ func (t *Tx) PolicyRole(ctx context.Context, subject, policyID string) (string, 
 		return "", mapErr(err)
 	}
 	return *role, nil
+}
+
+// roleBy runs a one-row role query: missing rows and a NULL role (no
+// membership) both give "", so absence and invisibility cost the same.
+func (t *Tx) roleBy(ctx context.Context, sql, subject, id string) (string, error) {
+	var role *string
+	err := t.tx.QueryRow(ctx, sql, id, subject).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && role == nil) {
+		return "", nil
+	}
+	if err != nil {
+		return "", mapErr(err)
+	}
+	return *role, nil
+}
+
+// VersionRole returns the subject's role on the site of a policy version.
+func (t *Tx) VersionRole(ctx context.Context, subject, versionID string) (string, error) {
+	return t.roleBy(ctx, `SELECT m.role FROM policy_versions v
+		LEFT JOIN site_memberships m ON m.site_id = v.site_id AND m.subject = $2 WHERE v.id = $1`, subject, versionID)
+}
+
+// ValidationRole returns the subject's role on the site of a validation.
+func (t *Tx) ValidationRole(ctx context.Context, subject, validationID string) (string, error) {
+	return t.roleBy(ctx, `SELECT m.role FROM validations x JOIN policy_versions v ON v.id = x.version_id
+		LEFT JOIN site_memberships m ON m.site_id = v.site_id AND m.subject = $2 WHERE x.id = $1`, subject, validationID)
+}
+
+// DeploymentRole returns the subject's role on the site of a deployment.
+func (t *Tx) DeploymentRole(ctx context.Context, subject, deploymentID string) (string, error) {
+	return t.roleBy(ctx, `SELECT m.role FROM deployments d
+		LEFT JOIN site_memberships m ON m.site_id = d.site_id AND m.subject = $2 WHERE d.id = $1`, subject, deploymentID)
+}
+
+// VersionRow is a stored policy version's identity and canonical bytes.
+type VersionRow struct {
+	ID, PolicyID, SiteID, ContentHash string
+	Canonical                         []byte
+}
+
+// GetVersion returns a version, or ErrNotFound.
+func (t *Tx) GetVersion(ctx context.Context, versionID string) (VersionRow, error) {
+	var v VersionRow
+	err := t.tx.QueryRow(ctx, `SELECT id, policy_id, site_id, content_hash, canonical_content FROM policy_versions WHERE id=$1`, versionID).
+		Scan(&v.ID, &v.PolicyID, &v.SiteID, &v.ContentHash, &v.Canonical)
+	return v, mapErr(err)
+}
+
+// InsertValidation queues a validation of a version's content.
+func (t *Tx) InsertValidation(ctx context.Context, id, versionID, contentHash string) error {
+	_, err := t.tx.Exec(ctx, `INSERT INTO validations (id,version_id,content_hash,status) VALUES ($1,$2,$3,'queued')`, id, versionID, contentHash)
+	return mapErr(err)
+}
+
+// ValidationRow is a stored validation.
+type ValidationRow struct {
+	ID, VersionID, ContentHash, Status string
+	ReportHash                         *string
+	Report                             []byte
+	CreatedAt                          time.Time
+}
+
+// GetValidation returns a validation, or ErrNotFound. forUpdate locks it.
+func (t *Tx) GetValidation(ctx context.Context, id string, forUpdate bool) (ValidationRow, error) {
+	var v ValidationRow
+	q := `SELECT id, version_id, content_hash, status, report_hash, report::text, created_at FROM validations WHERE id=$1`
+	if forUpdate {
+		q += " FOR UPDATE"
+	}
+	err := t.tx.QueryRow(ctx, q, id).Scan(&v.ID, &v.VersionID, &v.ContentHash, &v.Status, &v.ReportHash, &v.Report, &v.CreatedAt)
+	return v, mapErr(err)
+}
+
+// FinishValidation records a validation's outcome; finished validations are
+// immutable afterwards (schema trigger).
+func (t *Tx) FinishValidation(ctx context.Context, id, status string, report []byte, reportHash string) error {
+	_, err := t.tx.Exec(ctx, `UPDATE validations SET status=$2, report=$3::jsonb, report_hash=$4, finished_at=now() WHERE id=$1`,
+		id, status, string(report), reportHash)
+	return mapErr(err)
+}
+
+// Enqueue adds an outbox message in the caller's transaction, so it exists
+// exactly when the change that caused it commits.
+func (t *Tx) Enqueue(ctx context.Context, aggregateID, kind string, payload []byte) error {
+	_, err := t.tx.Exec(ctx, `INSERT INTO outbox (id,aggregate_id,kind,payload) VALUES ($1,$2,$3,$4::jsonb)`, NewID(), aggregateID, kind, string(payload))
+	return mapErr(err)
+}
+
+// OutboxMessage is a claimed outbox row.
+type OutboxMessage struct {
+	ID, AggregateID, Kind string
+	Payload               []byte
+	Attempts              int
+}
+
+// ClaimOutbox locks the oldest due, undelivered message of the given kinds
+// for this transaction, skipping rows other workers hold. It returns nil
+// when there is none.
+func (t *Tx) ClaimOutbox(ctx context.Context, kinds []string) (*OutboxMessage, error) {
+	var m OutboxMessage
+	err := t.tx.QueryRow(ctx, `SELECT id, aggregate_id, kind, payload::text, attempts FROM outbox
+		WHERE delivered_at IS NULL AND available_at <= now() AND kind = ANY($1)
+		ORDER BY available_at, created_at LIMIT 1 FOR UPDATE SKIP LOCKED`, kinds).
+		Scan(&m.ID, &m.AggregateID, &m.Kind, &m.Payload, &m.Attempts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &m, nil
+}
+
+// MarkDelivered completes an outbox message.
+func (t *Tx) MarkDelivered(ctx context.Context, id string) error {
+	_, err := t.tx.Exec(ctx, `UPDATE outbox SET delivered_at=now() WHERE id=$1`, id)
+	return mapErr(err)
+}
+
+// RetryLater counts a failed attempt and delays the message.
+func (t *Tx) RetryLater(ctx context.Context, id string, delay time.Duration) error {
+	_, err := t.tx.Exec(ctx, `UPDATE outbox SET attempts=attempts+1, available_at=now()+$2::interval WHERE id=$1`,
+		id, fmt.Sprintf("%d milliseconds", delay.Milliseconds()))
+	return mapErr(err)
+}
+
+// InsertDeployment creates a rollout in state CREATED with one pending row
+// per target node. Composite keys tie every row to one site and policy,
+// and the partial unique index allows one running deployment per policy.
+func (t *Tx) InsertDeployment(ctx context.Context, id, siteID, policyID, versionID, contentHash, validationID, createdBy, reason string, nodes []string) error {
+	if _, err := t.tx.Exec(ctx, `INSERT INTO deployments (id,site_id,policy_id,version_id,content_hash,validation_id,kind,state,created_by,reason)
+		VALUES ($1,$2,$3,$4,$5,$6,'rollout','CREATED',$7,$8)`, id, siteID, policyID, versionID, contentHash, validationID, createdBy, reason); err != nil {
+		return mapErr(err)
+	}
+	for _, n := range nodes {
+		if _, err := t.tx.Exec(ctx, `INSERT INTO deployment_nodes (deployment_id,node_id,policy_id,site_id,desired_version_id,phase)
+			VALUES ($1,$2,$3,$4,$5,'pending')`, id, n, policyID, siteID, versionID); err != nil {
+			return mapErr(err)
+		}
+	}
+	return nil
+}
+
+// DeploymentRow is a stored deployment with its nodes.
+type DeploymentRow struct {
+	ID, SiteID, PolicyID, VersionID, ValidationID, Kind, State, Reason string
+	RollbackOf                                                         *string
+	CreatedAt                                                          time.Time
+	Nodes                                                              []DeploymentNodeRow
+}
+
+// DeploymentNodeRow is one target node's progress.
+type DeploymentNodeRow struct {
+	NodeID, DesiredVersionID, Phase string
+	ActiveVersionID, ReasonCode     *string
+	UpdatedAt                       time.Time
+}
+
+// GetDeployment returns a deployment and its nodes, or ErrNotFound.
+func (t *Tx) GetDeployment(ctx context.Context, id string) (DeploymentRow, error) {
+	var d DeploymentRow
+	err := t.tx.QueryRow(ctx, `SELECT id, site_id, policy_id, version_id, validation_id, kind, state, reason, rollback_of, created_at
+		FROM deployments WHERE id=$1`, id).Scan(&d.ID, &d.SiteID, &d.PolicyID, &d.VersionID, &d.ValidationID, &d.Kind, &d.State, &d.Reason, &d.RollbackOf, &d.CreatedAt)
+	if err != nil {
+		return d, mapErr(err)
+	}
+	rows, err := t.tx.Query(ctx, `SELECT node_id, desired_version_id, active_version_id, phase, reason_code, updated_at
+		FROM deployment_nodes WHERE deployment_id=$1 ORDER BY node_id`, id)
+	if err != nil {
+		return d, mapErr(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n DeploymentNodeRow
+		if err := rows.Scan(&n.NodeID, &n.DesiredVersionID, &n.ActiveVersionID, &n.Phase, &n.ReasonCode, &n.UpdatedAt); err != nil {
+			return d, mapErr(err)
+		}
+		d.Nodes = append(d.Nodes, n)
+	}
+	return d, mapErr(rows.Err())
 }
