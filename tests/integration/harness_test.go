@@ -281,6 +281,7 @@ type accessLine struct {
 	ResponseCode        int    `json:"response_code"`
 	ResponseCodeDetails string `json:"response_code_details"`
 	UpstreamHost        string `json:"upstream_host"`
+	DurationMS          int64  `json:"duration_ms"`
 }
 
 // serviceJSONLines returns the JSON log lines of a compose service.

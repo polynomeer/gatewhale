@@ -122,10 +122,11 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
   - 추가 범위: 폼 본문의 charset 매개변수는 utf-8 외에는 거부합니다. UTF-16 같은 선언은 백엔드가 다르게 디코딩합니다(S2-02 검토).
   - 진행: Content-Encoding이 identity가 아니면 415, JSON과 폼은 원본 Content-Type에서 charset=utf-8 하나만 허용(charset*= 우회 차단), Envoy request.protocol 속성을 받아 Coraza에 실제 프로토콜 전달을 구현했습니다. `make check` 통과, invariant-reviewer 중간 1건(charset*= 우회)을 반영했습니다. 실제 Envoy가 관측한 200개 스트림 모두 request.protocol을 보냈습니다. 통합 시험은 장비 부하로 S0 묶음이 per-message timeout 504(모두 원본 미전달)에서 멈춰 S1 묶음의 T11을 아직 통과시키지 못했으므로 완료로 표시하지 않습니다. 차단 기록을 보세요.
   - 증거: `make check` 통과, `make test-integration GW_MESSAGE_TIMEOUT=1s`(B-01 결정) 두 묶음 통과 80개, 실패 0개, 묶음별 per-message timeout 재시도 1회(원본 미전달 확인 후)입니다. T11에서 gzip 본문과 무본문 gzip, utf-16 폼은 415로 원본 미도달, Transfer-Encoding gzip은 Envoy 코덱이 501로 거부하고 원본 계수가 변하지 않았으며, HTTP/2 Content-Length 없는 본문은 920180 없이 전달됐습니다. 메시지 예산 200 ms에서의 통합 통과는 미실행입니다.
-- [ ] S2-05 엔진 세마포어와 유한 대기 큐 및 Envoy 본문과 헤더와 타이머와 HTTP 2와 과부하 상한을 맞춥니다.
+- [x] S2-05 엔진 세마포어와 유한 대기 큐 및 Envoy 본문과 헤더와 타이머와 HTTP 2와 과부하 상한을 맞춥니다.
   - 결정 필요: S1-07에서 CRS PL1 검사 비용이 이 장비에서 KB당 약 4~6 ms였고 엔진 p90이 200 ms 메시지 예산에 가까웠습니다. 수십 KB 이상 본문은 504로 실패 차단됩니다. 정책 본문 상한, 메시지 예산, 규칙 조정 중 무엇으로 맞출지 정하고, Envoy가 포기한 뒤에도 계속되는 엔진 CPU 작업을 실행 슬롯 상한으로 묶습니다.
   - 결정 자료: S2-04에서 표식 검사기(검사 비용 거의 0)의 평범한 GET도 이 장비에서 0~4%가 200 ms 메시지 예산을 넘겨 504가 됐습니다. Envoy request_attributes를 켜고 끈 400건 비교 두 번에서 차이가 없었습니다. 개발 장비 부하가 크면 예산 초과가 잦으므로 통합 시험은 원본 미전달을 확인한 뒤 한 번만 재시도합니다. 사용자 결정: S2-05에서 측정 후 ADR로 제안하고 확정 전 멈춥니다.
   - 진행: 측정과 제안을 docs/adr/012-inspection-budget-and-body-limit.md(상태 제안)에 기록했습니다. CRS PL1 검사 비용은 KB당 약 5.4~5.8 ms이고 원시 결과는 reports/s2입니다. ADR012 채택 결정 전에는 슬롯, 예산, 상한 구현을 시작하지 않습니다.
+  - 증거: 사용자가 ADR012를 제안대로 채택했습니다. `make check` 통과, invariant-reviewer 위반 없음(문서 표현 2건 반영), `make test-integration`을 GW_MESSAGE_TIMEOUT 0.200s와 1s로 각각 실행해 모두 통과 86개, 실패 0개입니다(200 ms 실행에서 per-message timeout 재시도 1회). 200 ms 기본 예산에서 약 48 KB 폼이 260 ms 뒤 허용되어 고정 Envoy의 override_message_timeout 적용을 확인했고, 256 KiB 초과 본문은 HTTP/1.1과 h2c 모두 Envoy request_payload_too_large 413이며 원본 미도달입니다. 약 252 KB 본문은 두 실행 모두 확장된 기한 안에 검사되어 시간 초과 경로는 이번 실행에서 확인되지 않았습니다(T15는 S2-09).
 - [ ] S2-06 JSON 필드와 Coraza 변수의 매핑 적합성 시험을 작성합니다. OQ04입니다.
 - [ ] S2-07 큐 투입 전 마스킹과 Coraza 감사 및 디버그 로그 원문 차단을 구현하고 T27을 작성합니다.
   - 추가 범위: 규칙 일치 대상의 클라이언트 키는 32자 이하, 숫자 4개 이하만 남기고 나머지는 *로 가립니다(S1-06). 정책에 선언한 필드 이름 허용 목록으로 바꿀지 판단합니다.

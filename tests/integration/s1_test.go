@@ -142,19 +142,20 @@ func TestS1T11UnsupportedEncodingAndCharset(t *testing.T) {
 	})
 }
 
-// A body far beyond what CRS inspects within the message budget must still
+// A body CRS cannot finish within the largest message timeout must still
 // never reach the origin unless it was fully inspected and allowed: either
 // it is delivered intact, or the proxy gives up (504) and nothing is
-// forwarded. The observed status is kept in the evidence file. The body is
-// 300 KB per 200 ms of message timeout, kept under the 1 MiB policy limit.
+// forwarded. The observed status is kept in the evidence file. It uses the
+// detect-only route, whose policy allows the 256 KiB maximum body (ADR012),
+// so the size is the largest the policy contract permits.
 func TestS1OverBudgetBodyFailsClosed(t *testing.T) {
 	requireInspector(t, "coraza-crs")
-	size := min(int(300<<10*messageTimeout/(200*time.Millisecond)), 960<<10)
-	body := bigFormBody(size)
-	o := run(t, "S1BUDGET", fmt.Sprintf("%dKB form", size>>10), http1, sendOpts{method: http.MethodPost, path: "/upload/notes", body: body})
+	body := bigFormBody(248 << 10)
+	size := len(body)
+	o := run(t, "S1BUDGET", fmt.Sprintf("%dKB form", size>>10), http1, sendOpts{method: http.MethodPost, path: "/detect/upload/notes", body: body})
 	if o.status == http.StatusOK {
 		assertDelivered(t, o, body)
-		t.Logf("%d KB body inspected within %s and delivered intact; the timeout path was not exercised", size>>10, messageTimeout)
+		t.Logf("%d KB body inspected within its (possibly extended) message timeout and delivered intact; the timeout path was not exercised", size>>10)
 		return
 	}
 	assertNotDelivered(t, o, http.StatusGatewayTimeout)
@@ -164,6 +165,24 @@ func TestS1OverBudgetBodyFailsClosed(t *testing.T) {
 		t.Fatalf("engine recorded %+v for a request the proxy abandoned", v)
 	}
 	t.Logf("%d KB body: proxy %s after the message budget; origin untouched; engine recorded %s/%s", size>>10, o.access.ResponseCodeDetails, v.Decision, v.ReasonCode)
+}
+
+// A body whose inspection takes longer than the base message timeout is
+// still allowed: the engine extends the proxy's timer for that body
+// (override_message_timeout, ADR012). With the documented 200 ms base a
+// ~48 KB form needs about 250-350 ms of CRS time on the dev host (S2-05), so
+// a 200 that took longer than the base shows the extension worked.
+func TestS1BodyTimeoutExtended(t *testing.T) {
+	requireInspector(t, "coraza-crs")
+	body := bigFormBody(44 << 10)
+	o := runOnBudget(t, "S1EXTEND", fmt.Sprintf("%dKB form", len(body)>>10), http1, sendOpts{method: http.MethodPost, path: "/upload/notes", body: body})
+	assertDelivered(t, o, body)
+	took := time.Duration(o.access.DurationMS) * time.Millisecond
+	if took > messageTimeout {
+		t.Logf("%d KB body allowed after %v, past the %v base timeout: extension in effect", len(body)>>10, took, messageTimeout)
+	} else {
+		t.Logf("%d KB body allowed after %v, within the %v base timeout: extension not exercised", len(body)>>10, took, messageTimeout)
+	}
 }
 
 // T03 with real CRS: attacks visible in the request line or headers are

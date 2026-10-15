@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"syscall"
 	"time"
@@ -51,6 +52,14 @@ func run(args []string) error {
 	debugListen := fs.String("debug-listen", "", "development only: address for the /debug/state endpoint used by integration tests")
 	policyDir := fs.String("policy-dir", "", "directory of policy JSON files loaded at start (required)")
 	allowCrash := fs.Bool("s0-allow-crash", false, "development only: let s0-marker crash markers terminate the process (T14)")
+	// Inspection limits from ADR012. Rule evaluation is CPU bound, so slots
+	// default to the usable CPUs.
+	slotCount := fs.Int("inspect-slots", runtime.GOMAXPROCS(0), "concurrent inspector calls")
+	slotQueue := fs.Int("inspect-queue", 64, "callers that may wait for a slot")
+	slotWait := fs.Duration("inspect-queue-wait", 20*time.Millisecond, "longest wait for a slot before 503 overloaded")
+	bodyBase := fs.Duration("body-timeout-base", 200*time.Millisecond, "the proxy ext_proc message_timeout")
+	bodyPerKiB := fs.Duration("body-timeout-per-kib", 8*time.Millisecond, "message timeout added per KiB of buffered body")
+	bodyMax := fs.Duration("body-timeout-max", 2*time.Second, "the proxy ext_proc max_message_timeout; 0 never extends")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -70,6 +79,13 @@ func run(args []string) error {
 	}
 	if !uuidPattern.MatchString(*nodeID) {
 		return errors.New("-node-id must be a lowercase UUID")
+	}
+	slots, err := extproc.NewSlots(*slotCount, *slotQueue, *slotWait)
+	if err != nil {
+		return err
+	}
+	if *bodyBase <= 0 || *bodyPerKiB < 0 || *bodyMax < 0 || (*bodyMax > 0 && *bodyMax < *bodyBase) {
+		return errors.New("body timeouts: base must be positive and max 0 or at least base")
 	}
 	if *debugListen != "" && *profile != "development" {
 		return errors.New("-debug-listen is only allowed in the development profile")
@@ -115,11 +131,13 @@ func run(args []string) error {
 	server := extproc.NewServer(policies, events, extproc.Config{
 		ProxyGeneration: *proxyGeneration,
 		NodeID:          *nodeID,
+		Slots:           slots,
+		BodyTimeout:     extproc.BodyTimeout{Base: *bodyBase, PerKiB: *bodyPerKiB, Max: *bodyMax},
 	}, log)
 	extprocv3.RegisterExternalProcessorServer(srv, server)
 
 	if *debugListen != "" {
-		go serveDebug(*debugListen, server, policies, events, log)
+		go serveDebug(*debugListen, server, slots, policies, events, log)
 	}
 
 	stop := make(chan os.Signal, 1)
@@ -130,7 +148,9 @@ func run(args []string) error {
 	}()
 
 	log.Info("engine listening", slog.String("addr", l.Addr().String()),
-		slog.String("profile", *profile), slog.String("inspector", *inspectorName))
+		slog.String("profile", *profile), slog.String("inspector", *inspectorName),
+		slog.Int("inspect_slots", *slotCount), slog.Duration("body_timeout_base", *bodyBase),
+		slog.Duration("body_timeout_max", *bodyMax))
 	return srv.Serve(l)
 }
 
@@ -143,9 +163,11 @@ type debugState struct {
 	PolicyRefsDraining int               `json:"policy_refs_draining"`
 	EventsQueued       int               `json:"events_queued"`
 	EventsDropped      map[string]uint64 `json:"events_dropped"`
+	SlotsInUse         int               `json:"slots_in_use"`
+	SlotsRefused       int64             `json:"slots_refused"`
 }
 
-func serveDebug(addr string, server *extproc.Server, policies *policy.Store, events *telemetry.Queue, log *slog.Logger) {
+func serveDebug(addr string, server *extproc.Server, slots *extproc.Slots, policies *policy.Store, events *telemetry.Queue, log *slog.Logger) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /debug/state", func(w http.ResponseWriter, _ *http.Request) {
 		active, draining := policies.Refs()
@@ -154,6 +176,7 @@ func serveDebug(addr string, server *extproc.Server, policies *policy.Store, eve
 			StreamsStarted: server.StreamsStarted(), ActiveStreams: server.ActiveStreams(),
 			PolicyRefsActive: active, PolicyRefsDraining: draining,
 			EventsQueued: events.Len(), EventsDropped: events.Dropped(),
+			SlotsInUse: slots.InUse(), SlotsRefused: slots.Refused(),
 		})
 	})
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}

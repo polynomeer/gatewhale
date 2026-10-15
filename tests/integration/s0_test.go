@@ -30,7 +30,7 @@ func TestT01NormalRequestsDeliveredOnce(t *testing.T) {
 // not simply "bodies never arrive").
 func TestBodiesDeliveredIntact(t *testing.T) {
 	requireInspector(t, "s0-marker")
-	body := bigFormBody(900 << 10) // ~900 KB of valid form fields, under the 1 MiB limit
+	body := bigFormBody(56 << 10) // ~61 KB of valid form fields, under the 64 KiB route limit
 	for _, p := range protocols {
 		for _, chunked := range []bool{false, true} {
 			name := string(p)
@@ -41,6 +41,29 @@ func TestBodiesDeliveredIntact(t *testing.T) {
 				opts := sendOpts{method: http.MethodPost, path: "/t02", body: body, chunked: chunked}
 				o := run(t, "ALLOW", "large body "+name, p, opts)
 				assertDelivered(t, o, body)
+			})
+		}
+	}
+}
+
+// A body over the proxy's hard buffer limit (256 KiB, ADR012) is refused by
+// the proxy and never reaches the origin, with or without Content-Length.
+func TestBodyOverProxyLimitNotDelivered(t *testing.T) {
+	requireInspector(t, "s0-marker")
+	body := bigFormBody(300 << 10)
+	for _, p := range protocols {
+		for _, chunked := range []bool{false, true} {
+			name := string(p)
+			if chunked {
+				name += " chunked"
+			}
+			t.Run(name, func(t *testing.T) {
+				o := run(t, "LIMIT", "over proxy limit "+name, p, sendOpts{method: http.MethodPost, path: "/t02", body: body, chunked: chunked})
+				assertNotDelivered(t, o, http.StatusRequestEntityTooLarge)
+				if o.engine != nil && o.engine.Decision == "allow" {
+					t.Fatalf("engine verdict = %+v", o.engine)
+				}
+				t.Logf("proxy %s", o.access.ResponseCodeDetails)
 			})
 		}
 	}
@@ -70,7 +93,7 @@ func TestT03HeaderBlockNotDelivered(t *testing.T) {
 // forwarded; the origin sees neither headers nor body.
 func TestT04BodyTailBlockNotDelivered(t *testing.T) {
 	requireInspector(t, "s0-marker")
-	sizes := map[string]int{"1KiB": 1 << 10, "900KiB": 900 << 10}
+	sizes := map[string]int{"1KiB": 1 << 10, "56KiB": 56 << 10}
 	for _, p := range protocols {
 		for sizeName, size := range sizes {
 			for _, chunked := range []bool{false, true} {

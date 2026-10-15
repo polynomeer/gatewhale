@@ -69,7 +69,7 @@ func (c *closedLog) waitClosed(t *testing.T) []inspection.Verdict {
 func testPolicy(mode, siteID string) []byte {
 	return []byte(`{"schema_version":1,"site_id":"` + siteID + `","route_id":"00000000-0000-4000-8000-000000000101",
 "mode":"` + mode + `","failure_mode":"fail_closed","crs":{"paranoia_level":1,"inbound_threshold":5},
-"limits":{"body_bytes":1048576,"json_depth":32,"json_keys":1000,"field_count":1000,"field_name_bytes":256,
+"limits":{"body_bytes":65536,"json_depth":32,"json_keys":1000,"field_count":1000,"field_name_bytes":256,
 "field_value_bytes":65536,"multipart_parts":32,"multipart_header_bytes":8192},
 "allowed_methods":["GET","POST"],"content_types":["application/json","application/x-www-form-urlencoded"],"exceptions":[]}`)
 }
@@ -99,7 +99,24 @@ func startServer(t *testing.T) (extprocv3.ExternalProcessorClient, *closedLog, *
 	return startServerWith(t, storeWith(t, testPolicy("block", testSiteID)))
 }
 
+// testConfig is the server configuration the tests use unless they need
+// other slot or timeout settings.
+func testConfig(t *testing.T) Config {
+	t.Helper()
+	slots, err := NewSlots(4, 4, 20*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Config{ProxyGeneration: 1, NodeID: testNodeID, Slots: slots,
+		BodyTimeout: BodyTimeout{Base: 200 * time.Millisecond, PerKiB: 8 * time.Millisecond, Max: 2 * time.Second}}
+}
+
 func startServerWith(t *testing.T, st *policy.Store) (extprocv3.ExternalProcessorClient, *closedLog, *strings.Builder) {
+	t.Helper()
+	return startServerCfg(t, st, testConfig(t))
+}
+
+func startServerCfg(t *testing.T, st *policy.Store, cfg Config) (extprocv3.ExternalProcessorClient, *closedLog, *strings.Builder) {
 	t.Helper()
 	logs := &strings.Builder{}
 	var logMu sync.Mutex
@@ -107,7 +124,7 @@ func startServerWith(t *testing.T, st *policy.Store) (extprocv3.ExternalProcesso
 
 	cl := &closedLog{verdicts: map[string][]inspection.Verdict{}, ch: make(chan string, 16)}
 	events := telemetry.NewQueue(0, 0)
-	srv := NewServer(st, events, Config{ProxyGeneration: 1, NodeID: testNodeID}, log)
+	srv := NewServer(st, events, cfg, log)
 	cl.events = events
 	srv.OnClose = cl.record
 
@@ -208,6 +225,21 @@ func exchange(t *testing.T, s extprocv3.ExternalProcessor_ProcessClient, msg *ex
 	return resp
 }
 
+// exchangeFinal is exchange for a body message that may first be answered
+// with an override_message_timeout; it returns the verdict response.
+func exchangeFinal(t *testing.T, s extprocv3.ExternalProcessor_ProcessClient, msg *extprocv3.ProcessingRequest) *extprocv3.ProcessingResponse {
+	t.Helper()
+	resp := exchange(t, s, msg)
+	if resp.GetOverrideMessageTimeout() == nil {
+		return resp
+	}
+	resp, err := s.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
 func assertImmediate(t *testing.T, resp *extprocv3.ProcessingResponse, code int) {
 	t.Helper()
 	ir := resp.GetImmediateResponse()
@@ -269,13 +301,14 @@ func TestBodyTailMarkerRepliesImmediate403(t *testing.T) {
 	c, cl, _ := startServer(t)
 	s := open(t, c)
 	exchange(t, s, headersMsg("/api", false))
-	// About 512 KiB of valid form fields with the marker in the last value.
+	// About 60 KiB of valid form fields, under the 64 KiB policy limit, with
+	// the marker in the last value.
 	var b strings.Builder
-	for i := 0; b.Len() < 512<<10; i++ {
+	for i := 0; b.Len() < 60<<10; i++ {
 		fmt.Fprintf(&b, "f%d=%s&", i, strings.Repeat("a", 4096))
 	}
 	body := b.String() + "tail=" + string(s0marker.BodyBlockMarker)
-	assertImmediate(t, exchange(t, s, bodyMsg(body, true)), 403)
+	assertImmediate(t, exchangeFinal(t, s, bodyMsg(body, true)), 403)
 	s.CloseSend()
 	if v := cl.waitClosed(t); len(v) != 1 || v[0].Decision != inspection.DecisionBlock || v[0].Inspection != inspection.CoverageComplete {
 		t.Fatalf("verdicts = %+v", v)
@@ -649,5 +682,98 @@ func TestOneSecurityEventPerRequest(t *testing.T) {
 	}
 	if second["decision"] != "allow" || second["node_id"] != testNodeID || second["policy_version_id"] == nil {
 		t.Fatalf("allowed event = %s", lines[1])
+	}
+}
+
+// A body larger than the base budget first gets an override_message_timeout
+// sized to it, then the verdict; small bodies get the verdict only (ADR012).
+func TestLargeBodyExtendsMessageTimeout(t *testing.T) {
+	c, cl, _ := startServer(t)
+	s := open(t, c)
+	exchange(t, s, headersMsg("/api", false))
+	resp := exchange(t, s, bodyMsg("a="+strings.Repeat("x", 20<<10), true))
+	if d := resp.GetOverrideMessageTimeout(); d == nil || d.AsDuration() != 200*time.Millisecond+21*8*time.Millisecond || resp.GetResponse() != nil {
+		t.Fatalf("first response = %v, want only an override of 368ms", resp)
+	}
+	final, err := s.Recv()
+	if err != nil || final.GetRequestBody() == nil {
+		t.Fatalf("second response = %v, %v; want body CONTINUE", final, err)
+	}
+	s.CloseSend()
+	if v := cl.waitClosed(t); len(v) != 1 || !v[0].Forwarded() {
+		t.Fatalf("verdicts = %+v", v)
+	}
+
+	s = open(t, c)
+	exchange(t, s, headersMsg("/api", false))
+	if resp := exchange(t, s, bodyMsg("a=1", true)); resp.GetRequestBody() == nil || resp.GetOverrideMessageTimeout() != nil {
+		t.Fatalf("small body response = %v, want body CONTINUE only", resp)
+	}
+	s.CloseSend()
+	cl.waitClosed(t)
+}
+
+func TestBodyTimeoutFor(t *testing.T) {
+	b := BodyTimeout{Base: 200 * time.Millisecond, PerKiB: 8 * time.Millisecond, Max: 2 * time.Second}
+	for n, want := range map[int]time.Duration{12<<10 + 1: 304 * time.Millisecond, 13 << 10: 304 * time.Millisecond,
+		64 << 10: 712 * time.Millisecond, 256 << 10: 2 * time.Second} {
+		if d, ok := b.For(n); !ok || d != want {
+			t.Errorf("For(%d) = %v, %v; want %v", n, d, ok, want)
+		}
+	}
+	for _, n := range []int{0, 1, 12 << 10} {
+		if _, ok := b.For(n); ok {
+			t.Errorf("%d-byte body extended; its cost is under half the base", n)
+		}
+	}
+	if _, ok := (BodyTimeout{Base: time.Second, PerKiB: time.Millisecond}).For(1 << 20); ok {
+		t.Error("zero Max extended")
+	}
+	if _, ok := (BodyTimeout{Base: 2 * time.Second, PerKiB: time.Millisecond, Max: 2 * time.Second}).For(1 << 20); ok {
+		t.Error("Max equal to Base extended")
+	}
+}
+
+// With every slot busy the request is refused with 503 overloaded after the
+// bounded wait and is never forwarded; nil slots refuse everything.
+func TestOverloadRefusesWithoutForwarding(t *testing.T) {
+	cfg := testConfig(t)
+	slots, _ := NewSlots(1, 1, 20*time.Millisecond)
+	cfg.Slots = slots
+	c, cl, logs := startServerCfg(t, storeWith(t, testPolicy("block", testSiteID)), cfg)
+	release, err := slots.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := open(t, c)
+	assertImmediate(t, exchange(t, s, headersMsg("/api", true)), 503)
+	s.CloseSend()
+	if v := cl.waitClosed(t); v[0].Forwarded() || v[0].Reason != inspection.ReasonOverloaded {
+		t.Fatalf("verdict = %+v", v[0])
+	}
+	if !strings.Contains(logs.String(), "no inspection slot") || slots.Refused() != 1 {
+		t.Fatalf("refusal not recorded: refused=%d", slots.Refused())
+	}
+	release()
+
+	// The slot is free again and the body phase takes and returns it.
+	s = open(t, c)
+	exchange(t, s, headersMsg("/api", false))
+	if resp := exchange(t, s, bodyMsg("a=1", true)); resp.GetRequestBody() == nil {
+		t.Fatalf("response = %v", resp)
+	}
+	s.CloseSend()
+	cl.waitClosed(t)
+	if slots.InUse() != 0 {
+		t.Fatalf("slots in use = %d after the request", slots.InUse())
+	}
+
+	cfg.Slots = nil
+	c, cl, _ = startServerCfg(t, storeWith(t, testPolicy("block", testSiteID)), cfg)
+	s = open(t, c)
+	assertImmediate(t, exchange(t, s, headersMsg("/api", true)), 503)
+	s.CloseSend()
+	if v := cl.waitClosed(t); v[0].Reason != inspection.ReasonOverloaded {
+		t.Fatalf("nil slots verdict = %+v", v[0])
 	}
 }

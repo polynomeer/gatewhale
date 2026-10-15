@@ -38,6 +38,8 @@ services:
       - -policy-dir=/etc/gatewhale/policies
       - -debug-listen=0.0.0.0:9902
       - -log-level=debug
+      # Must equal the rendered Envoy message_timeout (make GW_MESSAGE_TIMEOUT).
+      - -body-timeout-base=${GW_MESSAGE_TIMEOUT:-0.200s}
     volumes:
       - ./policies:/etc/gatewhale/policies:ro
     ports:

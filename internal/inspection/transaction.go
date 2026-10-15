@@ -126,10 +126,11 @@ type Step struct {
 	Verdict Verdict
 }
 
-// DefaultMaxBodyBytes is the engine-side body pre-check from docs/04 section 6.
-// The proxy enforces the same hard limit; the engine checks again so a
-// misconfigured proxy cannot widen the inspected input.
-const DefaultMaxBodyBytes = 1 << 20
+// DefaultMaxBodyBytes is the engine-side body pre-check, the largest policy
+// body limit in ADR012 (docs/04 section 6). The proxy enforces the same hard
+// limit; the engine checks again so a misconfigured proxy cannot widen the
+// inspected input.
+const DefaultMaxBodyBytes = 256 << 10
 
 // Limits are per-request input bounds enforced before any inspector runs, in
 // every mode (INV07).

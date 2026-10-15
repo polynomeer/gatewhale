@@ -9,7 +9,7 @@
     "inbound_threshold": 5
   },
   "limits": {
-    "body_bytes": 1048576,
+    "body_bytes": 65536,
     "json_depth": 32,
     "json_keys": 1000,
     "field_count": 1000,

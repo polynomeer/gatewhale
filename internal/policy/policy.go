@@ -119,7 +119,7 @@ func (l Limits) validate() error {
 		name       string
 		value, max int
 	}{
-		{"body_bytes", l.BodyBytes, 1 << 20},
+		{"body_bytes", l.BodyBytes, 256 << 10},
 		{"json_depth", l.JSONDepth, 32},
 		{"json_keys", l.JSONKeys, 1000},
 		{"field_count", l.FieldCount, 1000},

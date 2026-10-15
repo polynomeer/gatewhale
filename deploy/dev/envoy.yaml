@@ -11,6 +11,15 @@
 # - Access logs carry no path, query, header values, or body. The only
 #   exception is the test-only X-Gatewhale-Test-Id, truncated to 64 bytes.
 
+# Bound global downstream connections so buffered bodies cannot grow without
+# limit (docs/04 section 6, ADR012). Engine slots do not bound proxy memory.
+overload_manager:
+  resource_monitors:
+    - name: envoy.resource_monitors.global_downstream_max_connections
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.resource_monitors.downstream_connections.v3.DownstreamConnectionsConfig
+        max_active_downstream_connections: 1024
+
 admin:
   # Separate from the public listener and reachable only inside the container.
   address:
@@ -22,8 +31,9 @@ static_resources:
       address:
         socket_address: { address: 0.0.0.0, port_value: 10000 }
       # Hard per-connection buffer limit. With BUFFERED ext_proc this bounds
-      # the buffered request body (1 MiB, docs/04 section 6).
-      per_connection_buffer_limit_bytes: 1048576
+      # the buffered request body at the largest policy body limit (256 KiB,
+      # ADR012); smaller policy limits are enforced by the engine.
+      per_connection_buffer_limit_bytes: 262144
       filter_chains:
         - filters:
             - name: envoy.filters.network.http_connection_manager
@@ -157,6 +167,10 @@ static_resources:
                       allow_mode_override: false
                       disable_immediate_response: false
                       message_timeout: 0.200s
+                      # The engine may extend the timer once for a large body,
+                      # in proportion to its size and never past this bound
+                      # (ADR012). Must match the engine -body-timeout-max.
+                      max_message_timeout: 2s
                       # The engine passes the real downstream protocol to CRS.
                       request_attributes: ["request.protocol"]
                       processing_mode:

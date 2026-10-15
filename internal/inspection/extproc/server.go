@@ -22,6 +22,7 @@ import (
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/policy"
@@ -55,6 +56,34 @@ type Config struct {
 	ProxyGeneration uint64
 	// NodeID identifies this data node in security events.
 	NodeID string
+	// Slots bounds concurrent inspector calls. Nil refuses every request
+	// as overloaded rather than inspecting without a bound.
+	Slots *Slots
+	// BodyTimeout sizes the proxy's message timeout for the body message.
+	BodyTimeout BodyTimeout
+}
+
+// BodyTimeout extends the proxy's per-message timeout for one buffered body
+// in proportion to its size (ADR012): Base plus PerKiB for each started
+// KiB, at most Max. Bodies whose expected cost is under half of Base keep
+// the proxy's timer. Base must equal the proxy's message_timeout and Max
+// must not exceed its max_message_timeout. A zero Max never extends.
+type BodyTimeout struct {
+	Base, PerKiB, Max time.Duration
+}
+
+// For returns the timeout for a body of n bytes and whether it exceeds Base,
+// that is, whether the proxy's timer should be replaced.
+func (b BodyTimeout) For(n int) (time.Duration, bool) {
+	if b.Max <= 0 || n <= 0 {
+		return 0, false
+	}
+	cost := b.PerKiB * time.Duration((n+1023)/1024)
+	if cost < b.Base/2 {
+		return 0, false
+	}
+	d := min(b.Base+cost, b.Max)
+	return d, d > b.Base
 }
 
 // NewServer returns a server that judges each request with the policy the
@@ -146,6 +175,7 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 	})
 	defer tx.Close()
 
+	extended := false
 	for {
 		msg, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -177,6 +207,19 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 				slog.String("protocol_config_body_mode", protocolConfigMode(msg)),
 				slog.String("request_protocol", requestProtocolOf(msg)),
 			)
+		}
+		// Ask the proxy for more time before inspecting a large body, once
+		// per request; the timer still bounds the request (ADR012).
+		// A body over the policy limit is refused without inspection.
+		if body := msg.GetRequestBody(); body != nil && !extended && tx.State() == inspection.StateWaitBody &&
+			int64(len(body.GetBody())) <= maxBodyBytes(settings) {
+			if d, ok := s.cfg.BodyTimeout.For(len(body.GetBody())); ok {
+				extended = true
+				if err := stream.Send(&extprocv3.ProcessingResponse{OverrideMessageTimeout: durationpb.New(d)}); err != nil {
+					tx.Cancel()
+					return nil
+				}
+			}
 		}
 		resp, stage, err := s.handle(ctx, tx, requestID, route, routeErr, msg)
 		if err != nil {
@@ -218,7 +261,12 @@ func (s *Server) handle(ctx context.Context, tx *inspection.Transaction, request
 	switch r := msg.GetRequest().(type) {
 	case *extprocv3.ProcessingRequest_RequestHeaders:
 		h := r.RequestHeaders
+		release, resp := s.acquire(ctx, tx, requestID)
+		if resp != nil {
+			return resp, "request_headers", nil
+		}
 		step, err := tx.Headers(ctx, inspection.Request{Route: route, Protocol: requestProtocolOf(msg), Headers: convertHeaders(h.GetHeaders())}, h.GetEndOfStream())
+		release()
 		if err != nil {
 			return nil, "request_headers", err
 		}
@@ -231,7 +279,12 @@ func (s *Server) handle(ctx context.Context, tx *inspection.Transaction, request
 
 	case *extprocv3.ProcessingRequest_RequestBody:
 		b := r.RequestBody
+		release, resp := s.acquire(ctx, tx, requestID)
+		if resp != nil {
+			return resp, "request_body", nil
+		}
 		step, err := tx.Body(ctx, b.GetBody(), b.GetEndOfStream())
+		release()
 		if err != nil {
 			return nil, "request_body", err
 		}
@@ -255,6 +308,34 @@ func (s *Server) handle(ctx context.Context, tx *inspection.Transaction, request
 		tx.Fail(inspection.ReasonProtocolError)
 		return nil, "unexpected", inspection.ErrProtocol
 	}
+}
+
+func maxBodyBytes(s inspection.Settings) int64 {
+	if s.Limits.MaxBodyBytes == 0 {
+		return inspection.DefaultMaxBodyBytes
+	}
+	return s.Limits.MaxBodyBytes
+}
+
+// acquire takes an execution slot for an inspector call. Without one the
+// request is refused with 503 overloaded and never forwarded; a stream that
+// ended while waiting is cancelled. On success resp is nil and release must
+// be called after the call returns.
+func (s *Server) acquire(ctx context.Context, tx *inspection.Transaction, requestID string) (release func(), resp *extprocv3.ProcessingResponse) {
+	if s.cfg.Slots != nil {
+		release, err := s.cfg.Slots.Acquire(ctx)
+		if err == nil {
+			return release, nil
+		}
+		if ctx.Err() != nil {
+			tx.Cancel()
+			return nil, immediate(tx.Verdict(), requestID)
+		}
+	}
+	tx.Fail(inspection.ReasonOverloaded)
+	s.log.LogAttrs(ctx, slog.LevelWarn, "no inspection slot; refusing request",
+		slog.String("request_id", requestID))
+	return nil, immediate(tx.Verdict(), requestID)
 }
 
 // immediate builds the local reply for a non-forwarded verdict. The body is

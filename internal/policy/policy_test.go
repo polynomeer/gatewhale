@@ -23,7 +23,7 @@ func validDoc(mutate func(map[string]any)) []byte {
 		"failure_mode":   "fail_closed",
 		"crs":            map[string]any{"paranoia_level": 1, "inbound_threshold": 5},
 		"limits": map[string]any{
-			"body_bytes": 1048576, "json_depth": 32, "json_keys": 1000, "field_count": 1000,
+			"body_bytes": 65536, "json_depth": 32, "json_keys": 1000, "field_count": 1000,
 			"field_name_bytes": 256, "field_value_bytes": 65536, "multipart_parts": 32, "multipart_header_bytes": 8192,
 		},
 		"allowed_methods": []string{"GET", "POST"},
@@ -45,7 +45,7 @@ func TestParseValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Mode != "block" || p.CRS.ParanoiaLevel != 1 || p.Limits.BodyBytes != 1<<20 {
+	if p.Mode != "block" || p.CRS.ParanoiaLevel != 1 || p.Limits.BodyBytes != 65536 {
 		t.Fatalf("parsed %+v", p)
 	}
 }
@@ -60,7 +60,7 @@ func TestParseRejects(t *testing.T) {
 		"unknown mode":        validDoc(func(d map[string]any) { d["mode"] = "monitor" }),
 		"PL3":                 validDoc(func(d map[string]any) { d["crs"] = map[string]any{"paranoia_level": 3, "inbound_threshold": 5} }),
 		"threshold 10":        validDoc(func(d map[string]any) { d["crs"] = map[string]any{"paranoia_level": 1, "inbound_threshold": 10} }),
-		"body over 1 MiB":     validDoc(limits("body_bytes", 1<<20+1)),
+		"body over 256 KiB":   validDoc(limits("body_bytes", 256<<10+1)),
 		"zero json depth":     validDoc(limits("json_depth", 0)),
 		"missing limit":       validDoc(func(d map[string]any) { delete(d["limits"].(map[string]any), "json_keys") }),
 		"uppercase uuid":      validDoc(func(d map[string]any) { d["site_id"] = "0000000A-0000-4000-8000-000000000001" }),
@@ -75,7 +75,7 @@ func TestParseRejects(t *testing.T) {
 		"case variant key":    []byte(strings.Replace(string(validDoc(nil)), `"mode":"block"`, `"mode":"block","MODE":"detect_only"`, 1)),
 		"case only key":       []byte(strings.Replace(string(validDoc(nil)), `"site_id"`, `"Site_ID"`, 1)),
 		"nested duplicate":    []byte(strings.Replace(string(validDoc(nil)), `"paranoia_level":1`, `"paranoia_level":1,"paranoia_level":2`, 1)),
-		"nested case variant": []byte(strings.Replace(string(validDoc(nil)), `"body_bytes":1048576`, `"Body_Bytes":1048576`, 1)),
+		"nested case variant": []byte(strings.Replace(string(validDoc(nil)), `"body_bytes":65536`, `"Body_Bytes":65536`, 1)),
 	}
 	for name, b := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -130,7 +130,7 @@ func TestBuildCompilesAndSharesEngines(t *testing.T) {
 	l, _ := st.Acquire()
 	defer l.Release()
 	c, ok := l.Policy("00000000-0000-4000-8000-000000000102")
-	if !ok || c.Settings.Mode != inspection.ModeDetectOnly || c.Settings.Limits.MaxBodyBytes != 1<<20 || len(c.Hash) != 64 {
+	if !ok || c.Settings.Mode != inspection.ModeDetectOnly || c.Settings.Limits.MaxBodyBytes != 65536 || len(c.Hash) != 64 {
 		t.Fatalf("compiled = %+v", c)
 	}
 	if _, ok := l.Policy("00000000-0000-4000-8000-000000000999"); ok {

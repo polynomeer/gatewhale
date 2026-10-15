@@ -57,7 +57,7 @@ envoy-render: ## Render the dev Envoy config with GW_MESSAGE_TIMEOUT
 	@echo "envoy-render: message_timeout $(GW_MESSAGE_TIMEOUT)"
 
 dev-up: build-linux envoy-render ## Start the S0 dev stack (Envoy, engine, recording origin)
-	GW_ENVOY_CONFIG=./.generated/envoy.yaml $(COMPOSE) up -d --build --wait
+	GW_ENVOY_CONFIG=./.generated/envoy.yaml GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) $(COMPOSE) up -d --build --wait
 
 dev-down: ## Stop the dev stack and remove its containers and networks
 	$(COMPOSE) down --remove-orphans
