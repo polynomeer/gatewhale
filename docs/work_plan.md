@@ -179,7 +179,8 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
 
 - [x] S4-01 번들 매니페스트 형식과 서명 및 노드 측 검증 순서를 구현합니다. 경로 탐색과 심볼릭 링크를 거부합니다.
   - 증거: `make check` 통과(번들 왕복, 거부 사례 전체, 크기와 압축 폭탄과 파일 수와 거대 헤더 크기, tar 뒤 숨긴 바이트, 명령과 다른 사이트와 정책과 버전, 대소문자와 접두 충돌, 키 파일과 신뢰 디렉터리 권한), `go test -fuzz FuzzVerify -fuzztime 60s` 통과입니다. 서명 방식은 사용자 결정(Ed25519와 로컬 키 파일)이며 ADR017입니다. invariant-reviewer 지적 4건(압축 해제 한도 정수 넘침, tar 뒤 비영 바이트, 명령과 매니페스트 결합, 키 파일 권한)을 반영했습니다. 노드 디스크 배치와 컴파일과 자체 시험은 S4-03입니다.
-- [ ] S4-02 specs/node-protocol.md의 mTLS 노드 API를 구현합니다. desired, bundles, acks, heartbeat입니다.
+- [x] S4-02 specs/node-protocol.md의 mTLS 노드 API를 구현합니다. desired, bundles, acks, heartbeat입니다.
+  - 증거: `make check` 통과, `make test-postgres` 통과 44개 실패 0개입니다. 실제 TLS 1.3과 PostgreSQL로 클라이언트 인증서 없음과 다른 CA 인증서의 핸드셰이크 실패, 다른 노드 경로와 미등록 주체 403, 배달되지 않은 번들 404, 다른 노드 delivery ACK 404(T23 노드 부분), 같은 ACK 204와 다른 ACK 409, 명령과 다른 단계 409, active ACK의 node_policy_state 갱신, 늦거나 대체된 ACK의 무효과, 사이트를 섞은 delivery와 digest가 다른 번들의 DB 거부, heartbeat 기록을 확인했습니다. invariant-reviewer 지적 2건(오래된 ACK의 단계 역행, delivery의 번들과 배포 사이트 결합)을 반영했습니다. delivery가 있는 노드의 사이트 해제 방식은 S4-04에서 정합니다. 노드 에이전트 측 시험은 S4-03입니다.
 - [ ] S4-03 노드 에이전트의 수신, 검증, 준비, 활성화, ACK와 마지막 정상 정책 캐시를 구현합니다. T18과 T20입니다.
   - 추가 범위: 번들이 실제 policy_version_id를 전달하면 S1-06의 해시 유도 UUIDv8 값을 제거합니다(docs/06 3절).
 - [ ] S4-04 배포 작업자의 상태 전이와 generation 단조성 및 재시작 후 재개를 구현합니다.

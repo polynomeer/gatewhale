@@ -1,0 +1,335 @@
+//go:build postgres
+
+package nodeapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/polynomeer/gatewhale/internal/storage"
+)
+
+var ctx = context.Background()
+
+type ca struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+	pool *x509.CertPool
+}
+
+func newCA(t *testing.T, name string) ca {
+	t.Helper()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour),
+		NotAfter: time.Now().Add(time.Hour), IsCA: true, KeyUsage: x509.KeyUsageCertSign, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _ := x509.ParseCertificate(der)
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return ca{cert: cert, key: key, pool: pool}
+}
+
+func (c ca) issue(t *testing.T, cn string, server bool) tls.Certificate {
+	t.Helper()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: cn}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	if server {
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+		tmpl.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, c.cert, &key.PublicKey, c.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+type env struct {
+	url  string
+	pool *pgxpool.Pool
+	ca   ca
+	srv  *httptest.Server
+}
+
+const (
+	nodeA = "00000000-0000-4000-8000-0000000000e1"
+	nodeB = "00000000-0000-4000-8000-0000000000e2"
+	site  = "00000000-0000-4000-8000-00000000000a"
+	route = "00000000-0000-4000-8000-0000000000a1"
+	pol   = "00000000-0000-4000-8000-0000000000a2"
+	ver   = "00000000-0000-4000-8000-0000000000a3"
+	val   = "00000000-0000-4000-8000-0000000000a4"
+	dep   = "00000000-0000-4000-8000-0000000000d1"
+	delP  = "00000000-0000-4000-8000-0000000000f1"
+	delA  = "00000000-0000-4000-8000-0000000000f2"
+	delB  = "00000000-0000-4000-8000-0000000000f3"
+)
+
+var bundleBytes = []byte("signed bundle bytes for the test")
+
+func digestOf(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	admin := os.Getenv("GW_POSTGRES_URL")
+	if admin == "" {
+		t.Fatal("GW_POSTGRES_URL is not set; run make test-postgres")
+	}
+	ap, _ := pgxpool.New(ctx, admin)
+	var b [6]byte
+	rand.Read(b[:])
+	name := "gw_node_" + hex.EncodeToString(b[:])
+	ap.Exec(ctx, "CREATE DATABASE "+name)
+	cfg, _ := pgxpool.ParseConfig(admin)
+	cfg.ConnConfig.Database = name
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	canonical := []byte(`{"a":1}`)
+	stmts := []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO sites (id,name,hostname,proxy_generation,topology) VALUES ($1,'s','a.example',1,'{}')`, []any{site}},
+		{`INSERT INTO routes (id,site_id,path_type,path_value,origin_ref) VALUES ($1,$2,'segment_prefix','/','o')`, []any{route, site}},
+		{`INSERT INTO policies (id,site_id,route_id,name) VALUES ($1,$2,$3,'p')`, []any{pol, site, route}},
+		{`INSERT INTO policy_versions (id,policy_id,site_id,version_no,content,canonical_content,content_hash,created_by,reason) VALUES ($1,$2,$3,1,'{"a":1}',$4,$5,'t','first version')`, []any{ver, pol, site, canonical, digestOf(canonical)}},
+		{`INSERT INTO validations (id,version_id,content_hash,status) VALUES ($1,$2,$3,'passed')`, []any{val, ver, digestOf(canonical)}},
+		{`INSERT INTO nodes (id,name,certificate_subject,proxy_generation) VALUES ($1,'a','node-a',1),($2,'b','node-b',1)`, []any{nodeA, nodeB}},
+		{`INSERT INTO node_sites (node_id,site_id) VALUES ($1,$3),($2,$3)`, []any{nodeA, nodeB, site}},
+		{`INSERT INTO deployments (id,site_id,policy_id,version_id,content_hash,validation_id,kind,state,created_by,reason) VALUES ($1,$2,$3,$4,$5,$6,'rollout','PREPARING','t','deploy')`, []any{dep, site, pol, ver, digestOf(canonical), val}},
+		{`INSERT INTO deployment_nodes (deployment_id,node_id,policy_id,site_id,desired_version_id,phase) VALUES ($1,$2,$4,$5,$6,'pending'),($1,$3,$4,$5,$6,'pending')`, []any{dep, nodeA, nodeB, pol, site, ver}},
+		{`INSERT INTO bundles (digest,site_id,policy_id,version_id,content) VALUES ($1,$2,$3,$4,$5)`, []any{digestOf(bundleBytes), site, pol, ver, bundleBytes}},
+		{`INSERT INTO node_deliveries (delivery_id,node_id,deployment_id,site_id,policy_id,version_id,phase,bundle_digest,proxy_generation,generation,deadline_at)
+			VALUES ($1,$2,$3,$4,$5,$6,'prepare',$7,1,1,now()+interval '1 hour'),($8,$9,$3,$4,$5,$6,'prepare',$7,1,1,now()+interval '1 hour')`,
+			[]any{delP, nodeA, dep, site, pol, ver, digestOf(bundleBytes), delB, nodeB}},
+	}
+	for _, st := range stmts {
+		if _, err := pool.Exec(ctx, st.sql, st.args...); err != nil {
+			t.Fatalf("%s: %v", st.sql[:40], err)
+		}
+	}
+	authority := newCA(t, "gatewhale-node-ca")
+	srv := httptest.NewUnstartedServer(NewServer(storage.NewStore(pool), slog.New(slog.NewTextHandler(io.Discard, nil))).Handler())
+	srv.TLS = TLSConfig(authority.issue(t, "control", true), authority.pool)
+	srv.StartTLS()
+	t.Cleanup(func() { srv.Close(); pool.Close(); ap.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); ap.Close() })
+	return &env{url: srv.URL, pool: pool, ca: authority, srv: srv}
+}
+
+func (e *env) client(cert *tls.Certificate) *http.Client {
+	cfg := &tls.Config{RootCAs: e.ca.pool, MinVersion: tls.VersionTLS13}
+	if cert != nil {
+		cfg.Certificates = []tls.Certificate{*cert}
+	}
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}, Timeout: 10 * time.Second}
+}
+
+func do(t *testing.T, c *http.Client, method, url string, body any) (int, []byte) {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, url, rd)
+	resp, err := c.Do(req)
+	if err != nil {
+		return -1, nil
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
+}
+
+func TestMutualTLSIdentifiesTheNode(t *testing.T) {
+	e := setup(t)
+	if code, _ := do(t, e.client(nil), "GET", e.url+"/internal/v1/nodes/"+nodeA+"/desired", nil); code != -1 {
+		t.Fatalf("no client certificate: %d, want a failed handshake", code)
+	}
+	other := newCA(t, "rogue-ca")
+	rogue := other.issue(t, "node-a", false)
+	if code, _ := do(t, e.client(&rogue), "GET", e.url+"/internal/v1/nodes/"+nodeA+"/desired", nil); code != -1 {
+		t.Fatalf("certificate from another CA: %d, want a failed handshake", code)
+	}
+	a := e.ca.issue(t, "node-a", false)
+	if code, _ := do(t, e.client(&a), "GET", e.url+"/internal/v1/nodes/"+nodeB+"/desired", nil); code != 403 {
+		t.Fatalf("node A reading node B: %d", code)
+	}
+	unknown := e.ca.issue(t, "node-z", false)
+	if code, _ := do(t, e.client(&unknown), "GET", e.url+"/internal/v1/nodes/"+nodeA+"/desired", nil); code != 403 {
+		t.Fatalf("unregistered subject: %d", code)
+	}
+}
+
+func TestDesiredBundleAckHeartbeat(t *testing.T) {
+	e := setup(t)
+	a := e.ca.issue(t, "node-a", false)
+	c := e.client(&a)
+	code, body := do(t, c, "GET", e.url+"/internal/v1/nodes/"+nodeA+"/desired", nil)
+	var d Desired
+	json.Unmarshal(body, &d)
+	if code != 200 || d.Generation != 1 || len(d.Commands) != 1 || d.Commands[0].DeliveryID != delP || d.Commands[0].BundlePath != "/internal/v1/bundles/"+digestOf(bundleBytes) {
+		t.Fatalf("desired: %d %s", code, body)
+	}
+
+	code, got := do(t, c, "GET", e.url+d.Commands[0].BundlePath, nil)
+	if code != 200 || !bytes.Equal(got, bundleBytes) {
+		t.Fatalf("bundle: %d", code)
+	}
+	if code, _ := do(t, c, "GET", e.url+"/internal/v1/bundles/"+digestOf([]byte("other")), nil); code != 404 {
+		t.Fatalf("a bundle not delivered to the node: %d", code)
+	}
+
+	ack := AckRequest{DeliveryID: delP, DeploymentID: dep, Phase: "prepared", VersionID: ver, BundleDigest: digestOf(bundleBytes), ProxyGeneration: 1}
+	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/acks", ack); code != 204 {
+		t.Fatalf("ack: %d", code)
+	}
+	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/acks", ack); code != 204 {
+		t.Fatalf("same ack again: %d", code)
+	}
+	changed := ack
+	changed.Phase = "rejected"
+	reason := "compile_failed"
+	changed.ReasonCode = &reason
+	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/acks", changed); code != 409 {
+		t.Fatalf("different ack for the same delivery: %d", code)
+	}
+	var phase string
+	e.pool.QueryRow(ctx, "SELECT phase FROM deployment_nodes WHERE deployment_id=$1 AND node_id=$2", dep, nodeA).Scan(&phase)
+	if phase != "prepared" {
+		t.Fatalf("deployment node phase %s", phase)
+	}
+	// Node A cannot acknowledge node B's delivery, even on its own path.
+	stolen := AckRequest{DeliveryID: delB, DeploymentID: dep, Phase: "prepared", VersionID: ver, BundleDigest: digestOf(bundleBytes), ProxyGeneration: 1}
+	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/acks", stolen); code != 404 {
+		t.Fatalf("ack of another node's delivery: %d", code)
+	}
+	// An acknowledgement that does not match its command conflicts.
+	e.pool.Exec(ctx, `INSERT INTO node_deliveries (delivery_id,node_id,deployment_id,site_id,policy_id,version_id,phase,bundle_digest,proxy_generation,generation,deadline_at)
+		VALUES ($1,$2,$3,$4,$5,$6,'activate',$7,1,2,now()+interval '1 hour')`, delA, nodeA, dep, site, pol, ver, digestOf(bundleBytes))
+	wrongPhase := AckRequest{DeliveryID: delA, DeploymentID: dep, Phase: "prepared", VersionID: ver, BundleDigest: digestOf(bundleBytes), ProxyGeneration: 1}
+	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/acks", wrongPhase); code != 409 {
+		t.Fatalf("prepared ack for an activate command: %d", code)
+	}
+	active := wrongPhase
+	active.Phase = "active"
+	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/acks", active); code != 204 {
+		t.Fatalf("active ack: %d", code)
+	}
+	var activeVersion string
+	var gen int64
+	e.pool.QueryRow(ctx, "SELECT active_version_id, generation FROM node_policy_state WHERE node_id=$1 AND policy_id=$2", nodeA, pol).Scan(&activeVersion, &gen)
+	if activeVersion != ver || gen != 2 {
+		t.Fatalf("node policy state %s %d", activeVersion, gen)
+	}
+	// Acknowledged commands leave the desired state.
+	_, body = do(t, c, "GET", e.url+"/internal/v1/nodes/"+nodeA+"/desired", nil)
+	json.Unmarshal(body, &d)
+	if d.Generation != 2 || len(d.Commands) != 0 {
+		t.Fatalf("desired after acks: %s", body)
+	}
+
+	// Late or superseded acknowledgements are recorded but cannot move the
+	// node backwards.
+	const delOld, delLate = "00000000-0000-4000-8000-0000000000f4", "00000000-0000-4000-8000-0000000000f5"
+	insert := func(id, phase string, gen int, deadline string) {
+		t.Helper()
+		if _, err := e.pool.Exec(ctx, `INSERT INTO node_deliveries (delivery_id,node_id,deployment_id,site_id,policy_id,version_id,phase,bundle_digest,proxy_generation,generation,deadline_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,now()+$10::interval)`, id, nodeA, dep, site, pol, ver, phase, digestOf(bundleBytes), gen, deadline); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(delOld, "prepare", 1, "1 hour")
+	insert(delLate, "activate", 3, "-1 second")
+	deadline := "deadline_exceeded"
+	for _, id := range []string{delOld, delLate} {
+		late := AckRequest{DeliveryID: id, DeploymentID: dep, Phase: "rejected", ReasonCode: &deadline, VersionID: ver, BundleDigest: digestOf(bundleBytes), ProxyGeneration: 1}
+		if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/acks", late); code != 204 {
+			t.Fatalf("late ack %s: %d", id, code)
+		}
+	}
+	e.pool.QueryRow(ctx, "SELECT phase FROM deployment_nodes WHERE deployment_id=$1 AND node_id=$2", dep, nodeA).Scan(&phase)
+	if phase != "active" {
+		t.Fatalf("a stale acknowledgement moved the node to %s", phase)
+	}
+
+	hb := Heartbeat{Ready: true, ProxyGeneration: 1, ActiveVersions: []ActiveVersion{{PolicyID: pol, VersionID: ver, BundleDigest: digestOf(bundleBytes), ContentHash: digestOf([]byte(`{"a":1}`))}}}
+	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/heartbeat", hb); code != 204 {
+		t.Fatalf("heartbeat: %d", code)
+	}
+	var ready bool
+	var seen *time.Time
+	e.pool.QueryRow(ctx, "SELECT ready, last_seen_at FROM nodes WHERE id=$1", nodeA).Scan(&ready, &seen)
+	if !ready || seen == nil {
+		t.Fatal("heartbeat not recorded")
+	}
+	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/heartbeat", map[string]any{"ready": true, "proxy_generation": 1, "extra": 1}); code != 400 {
+		t.Fatalf("heartbeat with an unknown field: %d", code)
+	}
+}
+
+// Deliveries cannot mix one site's bundle or deployment with another
+// site's, so a writer bug cannot hand node A another site's policy.
+func TestDeliveriesStayInTheirSite(t *testing.T) {
+	e := setup(t)
+	const (
+		siteB  = "00000000-0000-4000-8000-00000000000b"
+		routeB = "00000000-0000-4000-8000-0000000000b1"
+		polB   = "00000000-0000-4000-8000-0000000000b2"
+		verB   = "00000000-0000-4000-8000-0000000000b3"
+	)
+	other := []byte("site B bundle")
+	canonical := []byte(`{"b":1}`)
+	for _, st := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO sites (id,name,hostname,proxy_generation,topology) VALUES ($1,'b','b.example',1,'{}')`, []any{siteB}},
+		{`INSERT INTO routes (id,site_id,path_type,path_value,origin_ref) VALUES ($1,$2,'segment_prefix','/','o')`, []any{routeB, siteB}},
+		{`INSERT INTO policies (id,site_id,route_id,name) VALUES ($1,$2,$3,'p')`, []any{polB, siteB, routeB}},
+		{`INSERT INTO policy_versions (id,policy_id,site_id,version_no,content,canonical_content,content_hash,created_by,reason) VALUES ($1,$2,$3,1,'{"b":1}',$4,$5,'t','first version')`, []any{verB, polB, siteB, canonical, digestOf(canonical)}},
+		{`INSERT INTO bundles (digest,site_id,policy_id,version_id,content) VALUES ($1,$2,$3,$4,$5)`, []any{digestOf(other), siteB, polB, verB, other}},
+	} {
+		if _, err := e.pool.Exec(ctx, st.sql, st.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert := `INSERT INTO node_deliveries (delivery_id,node_id,deployment_id,site_id,policy_id,version_id,phase,bundle_digest,proxy_generation,generation,deadline_at)
+		VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,'prepare',$6,1,5,now()+interval '1 hour')`
+	if _, err := e.pool.Exec(ctx, insert, nodeA, dep, site, pol, ver, digestOf(other)); err == nil {
+		t.Fatal("a site A delivery referenced a site B bundle")
+	}
+	if _, err := e.pool.Exec(ctx, insert, nodeA, dep, siteB, polB, verB, digestOf(other)); err == nil {
+		t.Fatal("a site B delivery referenced a site A deployment")
+	}
+}

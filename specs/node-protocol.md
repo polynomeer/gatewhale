@@ -20,7 +20,7 @@ manifest.json은 schema_version, site_id, policy_id, policy_version_id, content_
 
 POST `/internal/v1/nodes/{node_id}/acks`의 JSON은 delivery_id, deployment_id, phase, version_id, bundle_digest, proxy_generation, reason_code를 포함합니다. phase는 prepared, active, rejected입니다. 성공에서는 reason_code를 null로, 실패에서는 compile_failed, invalid_signature, incompatible_generation, deadline_exceeded, self_test_failed 중 하나로 설정합니다.
 
-응답은 204입니다. 동일 delivery_id의 정확히 같은 payload는 204이고 다른 payload는 409입니다. 알 수 없는 명령이나 노드 및 사이트 관계는 404입니다. 제어 서버는 prepared를 active로 해석하지 않고 실제 active ACK와 node_policy_state 갱신을 한 트랜잭션으로 수행합니다.
+응답은 204입니다. 동일 delivery_id의 정확히 같은 payload는 204이고 다른 payload는 409입니다. 알 수 없는 명령이나 노드 및 사이트 관계는 404입니다. 제어 서버는 prepared를 active로 해석하지 않고 실제 active ACK와 node_policy_state 갱신을 한 트랜잭션으로 수행합니다. 마감 시각이 지났거나 같은 배포와 노드에 더 높은 generation의 명령이 있는 delivery의 ACK는 기록하고 204로 답하지만 상태를 바꾸지 않으므로 늦거나 순서가 바뀐 ACK가 노드 상태를 되돌리지 못합니다. 이때 실제 상태는 heartbeat로 확인합니다.
 
 ACK는 단순 타이머 종료가 아니라 실제 메모리 참조 교체 이후에 보냅니다. 노드가 활성화 직후 종료되어 ACK가 누락되면 재기동 자체 시험과 heartbeat에서 실제 상태를 보고하고 제어 서버가 확인 명령으로 조정합니다. 무조건 활성화 명령을 반복해서 성공으로 처리하지 않습니다.
 

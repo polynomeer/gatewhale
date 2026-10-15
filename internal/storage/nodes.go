@@ -1,0 +1,130 @@
+package storage
+
+import (
+	"context"
+	"time"
+)
+
+// NodeBySubject returns the node whose certificate subject is subject.
+func (t *Tx) NodeBySubject(ctx context.Context, subject string) (string, error) {
+	var id string
+	err := t.tx.QueryRow(ctx, `SELECT id FROM nodes WHERE certificate_subject = $1`, subject).Scan(&id)
+	return id, mapErr(err)
+}
+
+// Delivery is one prepare or activate command for a node.
+type Delivery struct {
+	DeliveryID, DeploymentID, SiteID, PolicyID, VersionID string
+	Phase, BundleDigest                                   string
+	ProxyGeneration, Generation                           int64
+	DeadlineAt                                            time.Time
+}
+
+// PendingDeliveries returns a node's unacknowledged, unexpired commands
+// (at most limit, oldest first) and the node's highest generation.
+func (t *Tx) PendingDeliveries(ctx context.Context, nodeID string, limit int) ([]Delivery, int64, error) {
+	var gen int64
+	if err := t.tx.QueryRow(ctx, `SELECT coalesce(max(generation),0) FROM node_deliveries WHERE node_id=$1`, nodeID).Scan(&gen); err != nil {
+		return nil, 0, mapErr(err)
+	}
+	rows, err := t.tx.Query(ctx, `SELECT d.delivery_id, d.deployment_id, d.site_id, d.policy_id, d.version_id, d.phase, d.bundle_digest,
+			d.proxy_generation, d.generation, d.deadline_at
+		FROM node_deliveries d
+		WHERE d.node_id = $1 AND d.deadline_at > now()
+		  AND NOT EXISTS (SELECT 1 FROM node_acks a WHERE a.delivery_id = d.delivery_id)
+		ORDER BY d.generation, d.created_at LIMIT $2`, nodeID, limit)
+	if err != nil {
+		return nil, 0, mapErr(err)
+	}
+	defer rows.Close()
+	var out []Delivery
+	for rows.Next() {
+		var d Delivery
+		if err := rows.Scan(&d.DeliveryID, &d.DeploymentID, &d.SiteID, &d.PolicyID, &d.VersionID, &d.Phase, &d.BundleDigest,
+			&d.ProxyGeneration, &d.Generation, &d.DeadlineAt); err != nil {
+			return nil, 0, mapErr(err)
+		}
+		out = append(out, d)
+	}
+	return out, gen, mapErr(rows.Err())
+}
+
+// NodeBundle returns a bundle's bytes if some delivery to the node names
+// it; any other bundle is ErrNotFound for that node.
+func (t *Tx) NodeBundle(ctx context.Context, nodeID, digest string) ([]byte, error) {
+	var b []byte
+	err := t.tx.QueryRow(ctx, `SELECT b.content FROM bundles b
+		WHERE b.digest = $2 AND EXISTS (SELECT 1 FROM node_deliveries d WHERE d.node_id = $1 AND d.bundle_digest = b.digest)`,
+		nodeID, digest).Scan(&b)
+	return b, mapErr(err)
+}
+
+// NodeDelivery returns one of the node's deliveries, or ErrNotFound when it
+// does not exist or belongs to another node.
+func (t *Tx) NodeDelivery(ctx context.Context, nodeID, deliveryID string) (Delivery, error) {
+	var d Delivery
+	err := t.tx.QueryRow(ctx, `SELECT delivery_id, deployment_id, site_id, policy_id, version_id, phase, bundle_digest, proxy_generation, generation, deadline_at
+		FROM node_deliveries WHERE node_id = $1 AND delivery_id = $2`, nodeID, deliveryID).
+		Scan(&d.DeliveryID, &d.DeploymentID, &d.SiteID, &d.PolicyID, &d.VersionID, &d.Phase, &d.BundleDigest, &d.ProxyGeneration, &d.Generation, &d.DeadlineAt)
+	return d, mapErr(err)
+}
+
+// RecordAck stores an acknowledgement once. It returns the hash of an
+// earlier acknowledgement of the same delivery, or "" when this one is new.
+func (t *Tx) RecordAck(ctx context.Context, d Delivery, nodeID, phase, requestHash string, payload []byte) (string, error) {
+	tag, err := t.tx.Exec(ctx, `INSERT INTO node_acks (delivery_id,deployment_id,node_id,phase,request_hash,payload)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT (delivery_id) DO NOTHING`, d.DeliveryID, d.DeploymentID, nodeID, phase, requestHash, string(payload))
+	if err != nil {
+		return "", mapErr(err)
+	}
+	if tag.RowsAffected() == 1 {
+		return "", nil
+	}
+	var prev string
+	err = t.tx.QueryRow(ctx, `SELECT request_hash FROM node_acks WHERE delivery_id=$1`, d.DeliveryID).Scan(&prev)
+	return prev, mapErr(err)
+}
+
+// ApplyAck moves the node's deployment row to the acknowledged phase and,
+// for active, records what the node actually runs, in the caller's
+// transaction (specs/node-protocol.md section 3). An acknowledgement of a
+// delivery past its deadline, or superseded by a newer delivery for the
+// same deployment and node, is recorded but changes nothing, so late or
+// reordered acknowledgements cannot move a node backwards (docs/05).
+func (t *Tx) ApplyAck(ctx context.Context, d Delivery, nodeID, phase string, reason *string) (bool, error) {
+	tag, err := t.tx.Exec(ctx, `UPDATE deployment_nodes SET phase=$3, reason_code=$4,
+			active_version_id = CASE WHEN $3 = 'active' THEN $5::uuid ELSE active_version_id END, updated_at=now()
+		WHERE deployment_id=$1 AND node_id=$2
+		  AND EXISTS (SELECT 1 FROM node_deliveries WHERE delivery_id=$6 AND deadline_at > now())
+		  AND NOT EXISTS (SELECT 1 FROM node_deliveries WHERE deployment_id=$1 AND node_id=$2 AND generation > $7)`,
+		d.DeploymentID, nodeID, phase, reason, d.VersionID, d.DeliveryID, d.Generation)
+	if err != nil {
+		return false, mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	if phase != "active" {
+		return true, nil
+	}
+	_, err = t.tx.Exec(ctx, `INSERT INTO node_policy_state (node_id,policy_id,site_id,active_version_id,bundle_digest,generation)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (node_id,policy_id) DO UPDATE SET active_version_id=EXCLUDED.active_version_id,
+			bundle_digest=EXCLUDED.bundle_digest, generation=EXCLUDED.generation, updated_at=now()
+		WHERE node_policy_state.generation <= EXCLUDED.generation`,
+		nodeID, d.PolicyID, d.SiteID, d.VersionID, d.BundleDigest, d.Generation)
+	return true, mapErr(err)
+}
+
+// RecordHeartbeat stores the node's readiness and the server's receive
+// time; the node's own clock is not trusted (docs/07 section 4).
+func (t *Tx) RecordHeartbeat(ctx context.Context, nodeID string, ready bool) error {
+	tag, err := t.tx.Exec(ctx, `UPDATE nodes SET ready=$2, last_seen_at=now() WHERE id=$1`, nodeID, ready)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	return nil
+}

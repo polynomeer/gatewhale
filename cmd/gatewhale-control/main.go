@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -25,6 +27,7 @@ import (
 	"github.com/polynomeer/gatewhale/internal/control"
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/corazaadapter"
+	"github.com/polynomeer/gatewhale/internal/nodeapi"
 	"github.com/polynomeer/gatewhale/internal/policy"
 	"github.com/polynomeer/gatewhale/internal/storage"
 )
@@ -45,6 +48,10 @@ func run(args []string) error {
 	audience := fs.String("oidc-audience", "", "expected token audience (required)")
 	jwksURL := fs.String("oidc-jwks-url", "", "JWKS URL; when empty it is discovered from the issuer")
 	owners := fs.String("install-owners", "", "comma-separated subjects allowed to create sites")
+	nodeListen := fs.String("node-listen", "", "mTLS node API listen address; empty disables it")
+	nodeCert := fs.String("node-tls-cert", "", "node API server certificate file")
+	nodeKey := fs.String("node-tls-key", "", "node API server private key file")
+	nodeCA := fs.String("node-client-ca", "", "PEM bundle of CAs that issue node client certificates")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -58,6 +65,31 @@ func run(args []string) error {
 	if *tlsCert == "" && !loopback(*listen) {
 		// Bearer tokens are credentials; plain HTTP is for local use only.
 		return errors.New("without TLS the API may only listen on a loopback address")
+	}
+	nodeFlags := 0
+	for _, v := range []string{*nodeListen, *nodeCert, *nodeKey, *nodeCA} {
+		if v != "" {
+			nodeFlags++
+		}
+	}
+	if nodeFlags != 0 && nodeFlags != 4 {
+		return errors.New("-node-listen, -node-tls-cert, -node-tls-key, and -node-client-ca go together")
+	}
+	var nodeTLS *tls.Config
+	if *nodeListen != "" {
+		cert, err := tls.LoadX509KeyPair(*nodeCert, *nodeKey)
+		if err != nil {
+			return fmt.Errorf("node API certificate: %w", err)
+		}
+		pem, err := os.ReadFile(*nodeCA)
+		if err != nil {
+			return fmt.Errorf("node client CA: %w", err)
+		}
+		cas := x509.NewCertPool()
+		if !cas.AppendCertsFromPEM(pem) {
+			return errors.New("node client CA: no certificates")
+		}
+		nodeTLS = nodeapi.TLSConfig(cert, cas)
 	}
 	// The database URL can carry a password, so it never comes from flags.
 	dbURL := os.Getenv("GW_DATABASE_URL")
@@ -123,11 +155,36 @@ func run(args []string) error {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 	}
+	servers := []*http.Server{srv}
+	if nodeTLS != nil {
+		// Nodes use a separate listener: client certificates, not OIDC
+		// tokens, identify them (specs/node-protocol.md).
+		nodeSrv := &http.Server{
+			Addr:              *nodeListen,
+			Handler:           nodeapi.NewServer(storage.NewStore(pool), log).Handler(),
+			TLSConfig:         nodeTLS,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    32 << 10,
+		}
+		servers = append(servers, nodeSrv)
+		go func() {
+			log.Info("node API listening", slog.String("addr", *nodeListen))
+			if err := nodeSrv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("node API stopped", slog.String("error", err.Error()))
+				stop()
+			}
+		}()
+	}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		srv.Shutdown(shutdown)
+		for _, s := range servers {
+			s.Shutdown(shutdown)
+		}
 	}()
 	log.Info("management API listening", slog.String("addr", *listen), slog.Bool("tls", *tlsCert != ""))
 	if *tlsCert != "" {

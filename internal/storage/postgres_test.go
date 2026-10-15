@@ -113,7 +113,7 @@ func seed(t *testing.T, c *pgx.Conn) {
 func TestMigrateFreshThenIdempotent(t *testing.T) {
 	c := freshDB(t)
 	done, err := Migrate(ctx, c)
-	if err != nil || len(done) != 1 || done[0] != 1 {
+	if err != nil || len(done) != 2 || done[0] != 1 || done[1] != 2 {
 		t.Fatalf("first run applied %v, %v", done, err)
 	}
 	done, err = Migrate(ctx, c)
@@ -213,5 +213,24 @@ func TestRouteChecksMatchRouting(t *testing.T) {
 		if (err == nil) != (rerr == nil) {
 			t.Errorf("%s %q: database %v, routing %v", p.typ, p.value[:min(len(p.value), 40)], err, rerr)
 		}
+	}
+}
+
+func TestBundleAndDeliveryIntegrity(t *testing.T) {
+	c := migrated(t)
+	seed(t, c)
+	content := []byte("bundle")
+	if _, err := c.Exec(ctx, `INSERT INTO bundles (digest,site_id,policy_id,version_id,content) VALUES ($1,$2,$3,$4,$5)`, hashOf([]byte("other")), siteA, policyA, verA, content); err == nil {
+		t.Fatal("a bundle whose digest does not match its content was stored")
+	}
+	if _, err := c.Exec(ctx, `INSERT INTO bundles (digest,site_id,policy_id,version_id,content) VALUES ($1,$2,$3,$4,$5)`, hashOf(content), siteB, policyA, verA, content); err == nil {
+		t.Fatal("a bundle was stored under another site's policy")
+	}
+	mustExec(t, c, `INSERT INTO bundles (digest,site_id,policy_id,version_id,content) VALUES ($1,$2,$3,$4,$5)`, hashOf(content), siteA, policyA, verA, content)
+	if _, err := c.Exec(ctx, `UPDATE bundles SET content = $1, digest = $2`, []byte("x"), hashOf([]byte("x"))); err == nil {
+		t.Fatal("a stored bundle was changed")
+	}
+	if _, err := c.Exec(ctx, `DELETE FROM bundles`); err == nil {
+		t.Fatal("a stored bundle was deleted")
 	}
 }

@@ -3,10 +3,11 @@ package storage
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// specs/schema.sql is the published copy of the initial migration.
+// specs/schema.sql is the published schema: every migration, in order.
 func TestSchemaSpecMatchesMigrations(t *testing.T) {
 	ms, err := Migrations()
 	if err != nil {
@@ -16,8 +17,12 @@ func TestSchemaSpecMatchesMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(spec) != ms[0].SQL {
-		t.Fatal("specs/schema.sql differs from migrations/0001_initial.sql; copy the migration")
+	parts := make([]string, len(ms))
+	for i, m := range ms {
+		parts[i] = m.SQL
+	}
+	if string(spec) != strings.Join(parts, "\n") {
+		t.Fatal("specs/schema.sql differs from the migrations joined in order; regenerate it")
 	}
 }
 
