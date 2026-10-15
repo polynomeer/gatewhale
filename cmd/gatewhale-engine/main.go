@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +27,8 @@ import (
 	grpchealth "google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
+	"github.com/polynomeer/gatewhale/internal/agent"
+	"github.com/polynomeer/gatewhale/internal/bundle"
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/corazaadapter"
 	"github.com/polynomeer/gatewhale/internal/inspection/extproc"
@@ -56,7 +61,13 @@ func run(args []string) error {
 	proxyGeneration := fs.Uint64("proxy-generation", 0, "proxy configuration generation this engine serves (required)")
 	nodeID := fs.String("node-id", "", "UUID of this data node, recorded in security events (required)")
 	debugListen := fs.String("debug-listen", "", "development only: address for the /debug/state endpoint used by integration tests")
-	policyDir := fs.String("policy-dir", "", "directory of policy JSON files loaded at start (required)")
+	policyDir := fs.String("policy-dir", "", "development only: directory of policy JSON files loaded at start and on SIGHUP")
+	bundleDir := fs.String("bundle-dir", "", "node agent cache of verified signed bundles (last known good policies)")
+	trustDir := fs.String("trust-dir", "", "directory of trusted bundle signing keys (<key_id>.pub)")
+	controlURL := fs.String("control-url", "", "https base URL of the control plane node API")
+	nodeCert := fs.String("node-cert", "", "node client certificate file for the node API")
+	nodeKey := fs.String("node-key", "", "node client private key file")
+	controlCA := fs.String("control-ca", "", "PEM bundle of CAs that issue the node API server certificate")
 	allowCrash := fs.Bool("s0-allow-crash", false, "development only: let s0-marker crash markers terminate the process (T14)")
 	// Inspection limits from ADR012. Rule evaluation is CPU bound, so slots
 	// default to the usable CPUs.
@@ -101,15 +112,49 @@ func run(args []string) error {
 	if *debugListen != "" && *profile != "development" {
 		return errors.New("-debug-listen is only allowed in the development profile")
 	}
-	// Without a valid local policy the engine does not start, so the proxy
-	// never sees a ready engine without one (docs/03 section 5, T20).
-	snap, err := loadPolicies(*policyDir, factory)
-	if err != nil {
-		return err
+	// Policies come either from signed bundles through the node agent or,
+	// in development only, from a local directory (docs/09 section 4).
+	if (*policyDir == "") == (*bundleDir == "") {
+		return errors.New("exactly one of -policy-dir and -bundle-dir is required")
+	}
+	if *policyDir != "" && *profile != "development" {
+		return errors.New("-policy-dir is only allowed in the development profile; production loads signed bundles (-bundle-dir)")
 	}
 	policies := &policy.Store{}
-	if err := policies.Activate(snap); err != nil {
-		return err
+	var nodeAgent *agent.Agent
+	// The proxy health-checks this service and stops sending requests when
+	// it reports NOT_SERVING (readiness, docs/04 section 6).
+	health := grpchealth.NewServer()
+	if *policyDir != "" {
+		// Without a valid local policy the engine does not start, so the
+		// proxy never sees a ready engine without one (docs/03 section 5).
+		snap, err := loadPolicies(*policyDir, factory)
+		if err != nil {
+			return err
+		}
+		if err := policies.Activate(snap); err != nil {
+			return err
+		}
+	} else {
+		cfg, err := agentConfig(*bundleDir, *trustDir, *controlURL, *nodeCert, *nodeKey, *controlCA)
+		if err != nil {
+			return err
+		}
+		cfg.NodeID, cfg.ProxyGeneration, cfg.Factory, cfg.Store, cfg.Log = *nodeID, *proxyGeneration, factory, policies, log.With(slog.String("component", "agent"))
+		// The engine serves only once the agent has activated verified
+		// policies; until then every request fails closed (T20).
+		cfg.SetReady = func(ready bool) {
+			st := healthpb.HealthCheckResponse_NOT_SERVING
+			if ready {
+				st = healthpb.HealthCheckResponse_SERVING
+			}
+			health.SetServingStatus("", st)
+		}
+		cfg.SetReady(false)
+		nodeAgent = agent.New(cfg)
+		if err := nodeAgent.Restore(); err != nil {
+			log.Error("no valid local policy; not ready until the control plane delivers one", slog.String("error", err.Error()))
+		}
 	}
 
 	l, err := net.Listen("tcp", *listen)
@@ -117,9 +162,6 @@ func run(args []string) error {
 		return err
 	}
 	srv := grpc.NewServer(grpc.MaxRecvMsgSize(maxRecvMsgSize))
-	// The proxy health-checks this service and stops sending requests when
-	// it reports NOT_SERVING (readiness, docs/04 section 6).
-	health := grpchealth.NewServer()
 	healthpb.RegisterHealthServer(srv, health)
 	// Security events go to stdout as JSON lines, separate from the
 	// diagnostic log on stderr. The queue never blocks inspection.
@@ -187,15 +229,23 @@ func run(args []string) error {
 		go serveDebug(*debugListen, server, slots, policies, events, log)
 	}
 
-	// SIGHUP reloads the policy directory and swaps the snapshot atomically;
-	// requests in flight keep the snapshot they started with (T17).
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	go func() {
-		for range hup {
-			reloadPolicies(*policyDir, factory, policies, log)
-		}
-	}()
+	if *policyDir != "" {
+		// SIGHUP reloads the policy directory and swaps the snapshot
+		// atomically; requests in flight keep the snapshot they started
+		// with (T17).
+		hup := make(chan os.Signal, 1)
+		signal.Notify(hup, syscall.SIGHUP)
+		go func() {
+			for range hup {
+				reloadPolicies(*policyDir, factory, policies, log)
+			}
+		}()
+	}
+	if nodeAgent != nil {
+		agentCtx, stopAgent := context.WithCancel(context.Background())
+		defer stopAgent()
+		go nodeAgent.Run(agentCtx)
+	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
@@ -369,4 +419,50 @@ func selectInspector(profile, name string, allowCrash bool) (policy.EngineFactor
 	default:
 		return nil, fmt.Errorf("unknown inspector %q", name)
 	}
+}
+
+// agentConfig checks the node agent flags and builds its mTLS client. The
+// control plane must be reached over TLS 1.3 with the node certificate,
+// and only CAs from -control-ca are trusted for its server certificate.
+func agentConfig(bundleDir, trustDir, controlURL, certFile, keyFile, caFile string) (agent.Config, error) {
+	if trustDir == "" || controlURL == "" || certFile == "" || keyFile == "" || caFile == "" {
+		return agent.Config{}, errors.New("-bundle-dir needs -trust-dir, -control-url, -node-cert, -node-key, and -control-ca")
+	}
+	u, err := url.Parse(controlURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return agent.Config{}, errors.New("-control-url must be an https base URL without path, query, or credentials")
+	}
+	cache, err := agent.OpenCache(bundleDir)
+	if err != nil {
+		return agent.Config{}, err
+	}
+	trusted, err := bundle.LoadTrusted(trustDir)
+	if err != nil {
+		return agent.Config{}, err
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return agent.Config{}, fmt.Errorf("node certificate: %w", err)
+	}
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return agent.Config{}, fmt.Errorf("control CA: %w", err)
+	}
+	cas := x509.NewCertPool()
+	if !cas.AppendCertsFromPEM(pem) {
+		return agent.Config{}, errors.New("control CA: no certificates")
+	}
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: cas},
+			Proxy:               nil,
+			TLSHandshakeTimeout: 10 * time.Second,
+			MaxIdleConns:        2,
+		},
+		// Commands name paths on the same server; a redirect elsewhere is
+		// never followed with the node certificate.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return agent.Config{ControlURL: u, Client: client, Cache: cache, Trusted: trusted}, nil
 }

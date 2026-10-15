@@ -127,3 +127,31 @@ func TestReloadPolicies(t *testing.T) {
 		t.Fatal("new requests still see the old policy")
 	}
 }
+
+// Production loads only signed bundles; local policy files are a
+// development convenience (docs/09 section 4).
+func TestPolicySourceFlags(t *testing.T) {
+	base := []string{"-inspector", "coraza-crs", "-proxy-generation", "1", "-node-id", "00000000-0000-4000-8000-0000000000d1", "-listen", "127.0.0.1:0"}
+	devPolicies := filepath.Join("..", "..", "deploy", "dev", "policies")
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-profile", "production", "-policy-dir", devPolicies}, "development profile"},
+		{[]string{"-profile", "development"}, "exactly one"},
+		{[]string{"-profile", "development", "-policy-dir", devPolicies, "-bundle-dir", t.TempDir()}, "exactly one"},
+		{[]string{"-profile", "production", "-bundle-dir", t.TempDir()}, "-trust-dir"},
+		{[]string{"-profile", "production", "-bundle-dir", t.TempDir(), "-trust-dir", t.TempDir(), "-control-url", "http://control:8444",
+			"-node-cert", "c", "-node-key", "k", "-control-ca", "ca"}, "https"},
+		{[]string{"-profile", "production", "-bundle-dir", t.TempDir(), "-trust-dir", t.TempDir(), "-control-url", "https://control:8444/x",
+			"-node-cert", "c", "-node-key", "k", "-control-ca", "ca"}, "https"},
+		{[]string{"-profile", "production", "-bundle-dir", t.TempDir(), "-trust-dir", t.TempDir(), "-control-url", "https://control:8444",
+			"-node-cert", "c", "-node-key", "k", "-control-ca", "ca"}, "no trusted keys"},
+	}
+	for _, tc := range cases {
+		err := run(append(append([]string{}, base...), tc.args...))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: err %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}

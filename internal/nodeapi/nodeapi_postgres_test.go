@@ -94,7 +94,8 @@ var bundleBytes = []byte("signed bundle bytes for the test")
 
 func digestOf(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
-func setup(t *testing.T) *env {
+// newDB creates a migrated, throwaway database.
+func newDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	admin := os.Getenv("GW_POSTGRES_URL")
 	if admin == "" {
@@ -111,9 +112,27 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { pool.Close(); ap.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); ap.Close() })
 	if _, err := storage.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
+	return pool
+}
+
+// startServer serves the node API over mTLS with a fresh CA.
+func startServer(t *testing.T, pool *pgxpool.Pool) *env {
+	t.Helper()
+	authority := newCA(t, "gatewhale-node-ca")
+	srv := httptest.NewUnstartedServer(NewServer(storage.NewStore(pool), slog.New(slog.NewTextHandler(io.Discard, nil))).Handler())
+	srv.TLS = TLSConfig(authority.issue(t, "control", true), authority.pool)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return &env{url: srv.URL, pool: pool, ca: authority, srv: srv}
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	pool := newDB(t)
 	canonical := []byte(`{"a":1}`)
 	stmts := []struct {
 		sql  string
@@ -138,12 +157,7 @@ func setup(t *testing.T) *env {
 			t.Fatalf("%s: %v", st.sql[:40], err)
 		}
 	}
-	authority := newCA(t, "gatewhale-node-ca")
-	srv := httptest.NewUnstartedServer(NewServer(storage.NewStore(pool), slog.New(slog.NewTextHandler(io.Discard, nil))).Handler())
-	srv.TLS = TLSConfig(authority.issue(t, "control", true), authority.pool)
-	srv.StartTLS()
-	t.Cleanup(func() { srv.Close(); pool.Close(); ap.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); ap.Close() })
-	return &env{url: srv.URL, pool: pool, ca: authority, srv: srv}
+	return startServer(t, pool)
 }
 
 func (e *env) client(cert *tls.Certificate) *http.Client {
@@ -198,7 +212,7 @@ func TestDesiredBundleAckHeartbeat(t *testing.T) {
 	code, body := do(t, c, "GET", e.url+"/internal/v1/nodes/"+nodeA+"/desired", nil)
 	var d Desired
 	json.Unmarshal(body, &d)
-	if code != 200 || d.Generation != 1 || len(d.Commands) != 1 || d.Commands[0].DeliveryID != delP || d.Commands[0].BundlePath != "/internal/v1/bundles/"+digestOf(bundleBytes) {
+	if code != 200 || d.Generation != 1 || len(d.Commands) != 1 || d.Commands[0].DeliveryID != delP || d.Commands[0].Generation != 1 || d.Commands[0].BundlePath != "/internal/v1/bundles/"+digestOf(bundleBytes) {
 		t.Fatalf("desired: %d %s", code, body)
 	}
 

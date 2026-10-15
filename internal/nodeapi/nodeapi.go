@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/polynomeer/gatewhale/internal/nodeproto"
 	"github.com/polynomeer/gatewhale/internal/storage"
 )
 
@@ -37,8 +38,8 @@ var (
 )
 
 // Ack reason codes (specs/node-protocol.md section 3).
-var reasonCodes = map[string]bool{"compile_failed": true, "invalid_signature": true, "incompatible_generation": true,
-	"deadline_exceeded": true, "self_test_failed": true}
+var reasonCodes = map[string]bool{nodeproto.ReasonCompileFailed: true, nodeproto.ReasonInvalidSignature: true,
+	nodeproto.ReasonIncompatibleGeneration: true, nodeproto.ReasonDeadlineExceeded: true, nodeproto.ReasonSelfTestFailed: true}
 
 // Server is the node API handler.
 type Server struct {
@@ -117,25 +118,11 @@ func (s *Server) node(next http.HandlerFunc) http.HandlerFunc {
 
 func nodeOf(r *http.Request) string { return r.Context().Value(nodeKey{}).(string) }
 
-// Command is one desired-state command (specs/node-protocol.md section 1).
-type Command struct {
-	DeliveryID      string `json:"delivery_id"`
-	DeploymentID    string `json:"deployment_id"`
-	SiteID          string `json:"site_id"`
-	PolicyID        string `json:"policy_id"`
-	VersionID       string `json:"version_id"`
-	Phase           string `json:"phase"`
-	BundleDigest    string `json:"bundle_digest"`
-	BundlePath      string `json:"bundle_path"`
-	ProxyGeneration int64  `json:"proxy_generation"`
-	DeadlineAt      string `json:"deadline_at"`
-}
+// Command is the protocol type of the same name.
+type Command = nodeproto.Command
 
-// Desired is the desired-state response.
-type Desired struct {
-	Generation int64     `json:"generation"`
-	Commands   []Command `json:"commands"`
-}
+// Desired is the protocol type of the same name.
+type Desired = nodeproto.Desired
 
 func (s *Server) desired(w http.ResponseWriter, r *http.Request) {
 	var ds []storage.Delivery
@@ -153,7 +140,7 @@ func (s *Server) desired(w http.ResponseWriter, r *http.Request) {
 	for _, d := range ds {
 		out.Commands = append(out.Commands, Command{DeliveryID: d.DeliveryID, DeploymentID: d.DeploymentID, SiteID: d.SiteID,
 			PolicyID: d.PolicyID, VersionID: d.VersionID, Phase: d.Phase, BundleDigest: d.BundleDigest,
-			BundlePath: "/internal/v1/bundles/" + d.BundleDigest, ProxyGeneration: d.ProxyGeneration,
+			BundlePath: nodeproto.BundlesPath + d.BundleDigest, ProxyGeneration: d.ProxyGeneration, Generation: d.Generation,
 			DeadlineAt: d.DeadlineAt.UTC().Format(time.RFC3339)})
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -181,16 +168,8 @@ func (s *Server) bundle(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-// AckRequest is an acknowledgement (specs/node-protocol.md section 3).
-type AckRequest struct {
-	DeliveryID      string  `json:"delivery_id"`
-	DeploymentID    string  `json:"deployment_id"`
-	Phase           string  `json:"phase"`
-	VersionID       string  `json:"version_id"`
-	BundleDigest    string  `json:"bundle_digest"`
-	ProxyGeneration int64   `json:"proxy_generation"`
-	ReasonCode      *string `json:"reason_code"`
-}
+// AckRequest is the protocol type of the same name.
+type AckRequest = nodeproto.AckRequest
 
 func (s *Server) ack(w http.ResponseWriter, r *http.Request) {
 	raw, ok := s.body(w, r)
@@ -258,23 +237,11 @@ func (s *Server) ack(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 }
 
-// Heartbeat is a node status report (specs/node-protocol.md section 4).
-type Heartbeat struct {
-	Ready           bool            `json:"ready"`
-	ProxyGeneration int64           `json:"proxy_generation"`
-	ActiveVersions  []ActiveVersion `json:"active_versions"`
-	ActiveJobs      int64           `json:"active_jobs"`
-	QueueDepth      int64           `json:"queue_depth"`
-	RSSBytes        int64           `json:"rss_bytes"`
-}
+// Heartbeat is the protocol type of the same name.
+type Heartbeat = nodeproto.Heartbeat
 
-// ActiveVersion is one policy a node reports as active.
-type ActiveVersion struct {
-	PolicyID     string `json:"policy_id"`
-	VersionID    string `json:"version_id"`
-	BundleDigest string `json:"bundle_digest"`
-	ContentHash  string `json:"content_hash"`
-}
+// ActiveVersion is the protocol type of the same name.
+type ActiveVersion = nodeproto.ActiveVersion
 
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	raw, ok := s.body(w, r)

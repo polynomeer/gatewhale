@@ -56,9 +56,12 @@ type EventInput struct {
 	SiteID     string
 	RouteID    string
 	PolicyHash string
-	Verdict    inspection.Verdict
-	Started    time.Time
-	Finished   time.Time
+	// PolicyVersionID is the control-plane version of a policy from a
+	// signed bundle; empty for local development files.
+	PolicyVersionID string
+	Verdict         inspection.Verdict
+	Started         time.Time
+	Finished        time.Time
 	// FieldNames are the lowercase field names the request's policy lets
 	// events record verbatim; others become *. Nil declares none.
 	FieldNames map[string]bool
@@ -93,7 +96,12 @@ func NewEvent(in EventInput) (Event, error) {
 		InspectionMS:  float64(in.Finished.Sub(in.Started).Microseconds()) / 1000,
 		MatchedRules:  make([]MatchedRule, 0, len(v.Matches)),
 	}
-	if in.PolicyHash != "" {
+	switch {
+	case in.PolicyVersionID != "":
+		id := in.PolicyVersionID
+		ev.PolicyVersionID = &id
+	case in.PolicyHash != "":
+		// Local development policy files have no version record.
 		id := LocalPolicyVersionID(in.PolicyHash)
 		ev.PolicyVersionID = &id
 	}
@@ -110,8 +118,9 @@ func NewEvent(in EventInput) (Event, error) {
 }
 
 // LocalPolicyVersionID derives a stable UUID-shaped identifier from a policy
-// hash. Policies loaded from local files have no control-plane version
-// record yet; signed bundles (S4) carry the real policy_version_id. The
+// hash. Only policies loaded from local files in the development profile
+// use it, because they have no control-plane version record; policies from
+// signed bundles carry the real policy_version_id (docs/06 section 3). The
 // derived value is marked by its UUID version nibble 8 (RFC 9562 custom).
 func LocalPolicyVersionID(policyHash string) string {
 	sum := sha256.Sum256([]byte("gatewhale-local-policy-version:" + policyHash))

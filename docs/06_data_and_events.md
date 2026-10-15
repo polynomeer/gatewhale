@@ -39,7 +39,7 @@ PostgreSQL은 정책과 배포 및 감사 이력의 권위 있는 저장소입�
 
 필수 필드는 발생 시각, 노드, 사이트와 라우트, 정책 버전과 해시, 판정, 검사 범위, 사유, would_block, body_bytes_seen, 처리 시간입니다. 규칙 일치는 rule_id와 category 및 필드 이름까지만 남기고 원문 match_data는 저장하지 않습니다. 원본 응답 상태는 별도의 접근 이벤트로 기록합니다.
 
-로컬 파일에서 읽은 정책은 아직 관리 영역의 버전 레코드가 없으므로 엔진은 policy_version_id에 정책 해시에서 유도한 UUID를 넣습니다. 이 값은 UUID 버전 자리가 8이며 policy_versions 테이블의 ID가 아니므로 조인에 쓰지 않습니다. 서명 번들이 실제 버전 ID를 전달하는 S4부터 이 유도 값을 쓰지 않습니다. 이벤트 손실 카운터는 메트릭이 생기기 전까지 진단 로그에 사유별로 기록합니다.
+서명 번들로 적재한 정책의 이벤트는 번들 매니페스트의 policy_version_id를 그대로 씁니다(S4-03). development 프로필의 로컬 정책 디렉터리에서 읽은 정책만 관리 영역의 버전 레코드가 없으므로 정책 해시에서 유도한 UUID를 넣습니다. 이 값은 UUID 버전 자리가 8이며 policy_versions 테이블의 ID가 아니므로 조인에 쓰지 않습니다. production 프로필은 로컬 정책 디렉터리를 거부하므로 유도 값을 만들지 않습니다. 이벤트 손실 카운터는 메트릭이 생기기 전까지 진단 로그에 사유별로 기록합니다.
 
 inspection=complete는 정책이 요구하는 모든 요청 검사 단계가 완료되었다는 뜻이며 파일 악성코드나 응답 검사까지 수행했다는 뜻이 아닙니다. phase1 조기 차단은 inspection=incomplete, decision=block으로 기록합니다. error_reason과 block_reason은 reason_code 하나로 표준화하고 스키마의 열거값을 사용합니다.
 

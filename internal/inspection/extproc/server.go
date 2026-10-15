@@ -138,9 +138,10 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 		engine     inspection.Engine
 		settings   inspection.Settings
 		policyHash string
+		versionID  string
 	)
 	if compiled != nil {
-		engine, settings, policyHash = compiled.Engine, compiled.Settings, compiled.Hash
+		engine, settings, policyHash, versionID = compiled.Engine, compiled.Settings, compiled.Hash, compiled.VersionID
 	}
 
 	var tx *inspection.Transaction
@@ -168,7 +169,7 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 		)
 		s.emit(telemetry.EventInput{
 			RequestID: requestID, NodeID: s.cfg.NodeID,
-			SiteID: route.SiteID, RouteID: route.RouteID, PolicyHash: policyHash,
+			SiteID: route.SiteID, RouteID: route.RouteID, PolicyHash: policyHash, PolicyVersionID: versionID,
 			Verdict: v, Started: started, Finished: time.Now(),
 			FieldNames: settings.EventFieldNames,
 		})

@@ -4,7 +4,7 @@
 
 ## 1 목표 상태 조회
 
-GET `/internal/v1/nodes/{node_id}/desired`는 200 JSON을 반환합니다. 최상위 필드는 generation인 0 이상의 정수와 commands 배열입니다. 각 command는 delivery_id, deployment_id, site_id, policy_id, version_id, phase, bundle_digest, bundle_path, proxy_generation, deadline_at을 포함합니다. 모든 ID는 UUID, digest는 소문자 SHA 256, deadline_at은 UTC RFC3339입니다. phase는 prepare 또는 activate입니다.
+GET `/internal/v1/nodes/{node_id}/desired`는 200 JSON을 반환합니다. 최상위 필드는 generation인 0 이상의 정수와 commands 배열입니다. 각 command는 delivery_id, deployment_id, site_id, policy_id, version_id, phase, bundle_digest, bundle_path, proxy_generation, generation, deadline_at을 포함합니다. command의 generation은 그 명령의 노드 generation이고 최상위 generation은 노드에 발급한 가장 높은 값입니다. 모든 ID는 UUID, digest는 소문자 SHA 256, deadline_at은 UTC RFC3339입니다. phase는 prepare 또는 activate입니다.
 
 generation은 노드별 단조 증가하며 노드는 마지막 적용값보다 낮은 목표 상태를 거부합니다. 롤백도 새로운 generation을 사용합니다. 한 응답의 명령은 최대 100개이며 응답 크기는 1 MiB를 넘기지 않습니다. 빈 commands는 작업 없음입니다. 연결 실패 시 1초부터 최대 30초까지 지수 백오프와 지터를 사용합니다. 배포 활성화 기한을 넘기면 제어 서버는 실패로 표시합니다.
 
@@ -29,3 +29,11 @@ ACK는 단순 타이머 종료가 아니라 실제 메모리 참조 교체 이�
 POST `/internal/v1/nodes/{node_id}/heartbeat`는 ready, proxy_generation, active_versions, active_jobs, queue_depth, rss_bytes를 포함합니다. active_versions는 policy_id, version_id, bundle_digest, content_hash로 구성한 배열입니다. 초기 주기는 5초, 최대 배열 크기는 1000입니다. 응답은 204이고 last_seen_at은 제어 서버 수신 시각입니다.
 
 ready=true 보고만으로 데이터 노드의 준비 상태를 신뢰하지 않습니다. 로컬 헬스 검사와 로드밸런서 상태 및 실제 합성 요청을 함께 확인합니다. 노드 API에는 사용자 요청 원문을 전송하지 않습니다.
+
+## 5 노드 에이전트 동작
+
+노드 에이전트는 엔진 프로세스 안의 별도 고루틴으로 실행하며 요청 경로는 에이전트를 호출하지 않습니다(S4-03). 명령마다 서명과 해시와 호환성 확인, 정책 문서의 사이트 확인, 기존 활성 정책과 함께 컴파일, 정상 합성 요청 자체 시험을 마친 뒤에만 번들을 로컬 캐시에 씁니다. prepare는 활성 정책을 바꾸지 않습니다. activate는 이전 스냅샷의 드레인을 기다려 메모리 참조를 교체하고, 활성 기록을 디스크에 쓴 뒤 active ACK를 보냅니다. 같은 정책에 대해 활성 버전보다 낮은 command generation의 activate는 incompatible_generation으로 거부합니다.
+
+로컬 캐시는 소유자만 쓸 수 있는 디렉터리이며 번들은 digest 이름으로, 정책별 활성 기록과 처리한 generation 및 보내지 못한 ACK는 별도 파일로 둡니다. 모든 파일은 임시 파일과 이름 변경으로 교체합니다. 재기동 시 활성 기록의 번들을 다시 검증하며, state 파일을 읽을 수 없으면 활성 기록의 가장 높은 generation을 하한으로 씁니다. 캐시를 복원하지 못한 동안에는 명령을 처리하지 않고, 읽을 수 없는 기록이 있으면 번들을 지우지 않습니다. 하나라도 실패하거나 유효한 정책이 없으면 준비 상태가 되지 않고 요청은 실패 차단됩니다. 같은 정책의 새 activate가 성공하면 다시 준비 상태가 됩니다. production 프로필은 서명 번들만 적재하고 로컬 정책 디렉터리는 development 프로필에서만 허용합니다.
+
+필드 형식이 잘못된 명령은 값을 되돌려 보낼 수 없으므로 ACK 없이 건너뛰고 기록합니다. ACK는 보내기 전에 디스크에 기록하고 204, 404, 409를 받으면 지웁니다. heartbeat는 명령 처리와 독립적으로 마지막 상태를 보냅니다.

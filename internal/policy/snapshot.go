@@ -3,6 +3,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -15,10 +16,13 @@ import (
 
 // Compiled is one policy ready for the data path. It is immutable.
 type Compiled struct {
-	Policy   Policy
-	Hash     string
-	Engine   inspection.Engine
-	Settings inspection.Settings
+	Policy Policy
+	Hash   string
+	// VersionID is the control-plane policy version, set when the policy
+	// came from a signed bundle; empty for local development files.
+	VersionID string
+	Engine    inspection.Engine
+	Settings  inspection.Settings
 }
 
 // EngineConfig is what an inspection engine is compiled from.
@@ -45,16 +49,34 @@ type Snapshot struct {
 
 func (s *Snapshot) markDrained() { s.drainOnce.Do(func() { close(s.drained) }) }
 
-// Build compiles policy documents into a snapshot. Engines are shared
+// Entry is one policy document and, when it came from a signed bundle, the
+// policy version the bundle names.
+type Entry struct {
+	Doc       []byte
+	VersionID string
+}
+
+// Build compiles local policy documents, which have no version ID, into a
+// snapshot.
+func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
+	entries := make([]Entry, len(docs))
+	for i, d := range docs {
+		entries[i] = Entry{Doc: d}
+	}
+	return BuildEntries(entries, factory)
+}
+
+// BuildEntries compiles policies into a snapshot. Engines are shared
 // between policies with the same engine configuration. Two policies for one
 // route are an error.
-func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
-	if len(docs) == 0 {
+func BuildEntries(entries []Entry, factory EngineFactory) (*Snapshot, error) {
+	if len(entries) == 0 {
 		return nil, errors.New("policy: no policies to load")
 	}
 	engines := map[EngineConfig]inspection.Engine{}
 	snap := &Snapshot{byRoute: map[string]*Compiled{}, drained: make(chan struct{})}
-	for i, b := range docs {
+	for i, entry := range entries {
+		b := entry.Doc
 		p, err := Parse(b)
 		if err != nil {
 			return nil, fmt.Errorf("policy document %d: %w", i+1, err)
@@ -77,9 +99,10 @@ func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
 			engines[cfg] = eng
 		}
 		snap.byRoute[p.RouteID] = &Compiled{
-			Policy: p,
-			Hash:   hash,
-			Engine: eng,
+			Policy:    p,
+			Hash:      hash,
+			VersionID: entry.VersionID,
+			Engine:    eng,
 			Settings: inspection.Settings{
 				Mode:            inspection.Mode(p.Mode),
 				Exceptions:      exceptions(p),
@@ -110,6 +133,16 @@ func Build(docs [][]byte, factory EngineFactory) (*Snapshot, error) {
 		}
 	}
 	return snap, nil
+}
+
+// Policies returns the snapshot's compiled policies in route ID order.
+func (s *Snapshot) Policies() []*Compiled {
+	out := make([]*Compiled, 0, len(s.byRoute))
+	for _, c := range s.byRoute {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Policy.RouteID < out[j].Policy.RouteID })
+	return out
 }
 
 // Drained is closed once the snapshot is retired and its last lease is

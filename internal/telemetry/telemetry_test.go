@@ -351,3 +351,18 @@ func TestEventRecordsOnlyDeclaredFieldNames(t *testing.T) {
 		t.Fatalf("nil allowlist kept %s", ev.MatchedRules[0].TargetName)
 	}
 }
+
+// A policy from a signed bundle reports its real version; a malformed one
+// is refused rather than written.
+func TestBundleVersionIDIsUsed(t *testing.T) {
+	in := allowInput()
+	in.PolicyVersionID = "00000000-0000-4000-8000-0000000000a3"
+	ev, err := NewEvent(in)
+	if err != nil || ev.PolicyVersionID == nil || *ev.PolicyVersionID != in.PolicyVersionID {
+		t.Fatalf("event version %v, %v", ev.PolicyVersionID, err)
+	}
+	in.PolicyVersionID = "not-a-uuid"
+	if _, err := NewEvent(in); err == nil {
+		t.Fatal("malformed policy_version_id accepted")
+	}
+}
