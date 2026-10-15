@@ -165,7 +165,9 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
   - 증거: `make check` 통과, `make test-postgres` 통과(storage 9개, control 13개, api 5개)입니다. 검증 요청은 queued와 outbox를 한 트랜잭션에 만들고, 작업자는 메시지 하나를 SKIP LOCKED로 잡아 정규화 해시, 현재 시각의 스키마와 의미, 실제 Coraza 컴파일을 확인하고 보고서와 그 정규화 해시를 저장합니다. 작업자 5개 동시 실행에서 한 번만 처리했고, 패닉한 실행은 아무 효과 없이 시도 횟수만 늘었으며 다음 실행이 완료했고, 10번 실패한 메시지는 internal_error로 끝났습니다(T24 작업자 재시작). 배포는 같은 키 재요청이 같은 배포, 진행 중 두 번째 배포는 409, 다른 사이트 노드와 다른 정책 버전과 미통과 검증은 422였습니다(T24 중복 배포). 보고서는 Coraza 모듈과 CRS 트리 해시를 기록합니다. 배포 진행(PREPARING 이후)은 S4입니다. invariant-reviewer 위반 없음, 지적 5건을 반영했습니다. 통합 시험은 데이터 경로 변경이 없어 미실행입니다.
 - [x] S3-09 서명 커서 기반 보안 이벤트와 감사 기록 조회를 구현합니다.
   - 증거: `make check` 통과, `make test-postgres` 통과(storage 9개, control 17개, api 6개)입니다. 커서는 목록 종류, site_id, 기간, decision의 해시를 담아 HMAC-SHA256으로 서명하며 다른 사이트, 기간, 필터, 종류에서 쓰거나 고치면 400입니다. 최신순 키셋 페이지가 같은 시각 행까지 빠짐과 중복 없이 이어지고, 다른 사이트 이벤트와 스키마 밖 필드는 나오지 않습니다. 보안 이벤트는 viewer, 감사 기록은 operator이며 역할 없는 사이트는 404입니다. 기간은 7일, 보존은 이벤트 14일과 감사 180일입니다. 같은 커밋에서 Idempotency-Key 길이를 OpenAPI의 16~128로 맞췄습니다. invariant-reviewer 위반 없음, 지적 3건을 반영했습니다. 보안 이벤트 적재 경로는 아직 없어 미실행입니다.
-- [ ] S3-10 gatewhalectl의 validate, version, validation, deploy, rollback, events 명령과 종료 코드를 구현합니다.
+- [x] S3-10 gatewhalectl의 validate, version, validation, deploy, rollback, events 명령과 종료 코드를 구현합니다.
+  - 증거: `make check` 통과(종료 코드 대응, 토큰 미노출, 루프백 아닌 http 거부와 접두사 우회, 리다이렉트 미추종, --wait 폴링), `make test-postgres` 통과(storage 9개, control 18개, api 6개, cli 1개)입니다. cli 종단 시험은 실제 API와 DB와 검증 작업자로 버전 생성, 검증 --wait, 배포, 같은 키 재요청, 진행 중 두 번째 배포 409(종료 4), 이전 버전 없는 롤백 거부(종료 2), events --all을 확인했습니다. 서버 롤백은 같은 정책에서 SUCCEEDED였던 버전과 같은 내용의 통과 검증만 받고 같은 노드로 새 배포를 만듭니다. 배포 --wait 성공은 노드 에이전트(S4)가 없어 미실행입니다. invariant-reviewer 지적 2건(http 루프백 접두사 우회, 리다이렉트의 토큰 전달)을 반영했습니다.
+  - 남은 일: docs/07 3절의 롤백 대상과 현재 프록시 세대의 호환성 확인은 노드 에이전트가 세대를 보고하는 S4에서 구현합니다.
 - [ ] S3-11 엔진의 정책 원자 교체와 T17 장시간 요청 시험을 작성합니다.
 - [ ] S3-12 S3 시험 보고서를 작성하고 단계를 종료합니다.
 

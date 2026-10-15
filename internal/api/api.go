@@ -81,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/validations/{validation_id}", s.getValidation)
 	mux.HandleFunc("POST /v1/deployments", s.createDeployment)
 	mux.HandleFunc("GET /v1/deployments/{deployment_id}", s.getDeployment)
+	mux.HandleFunc("POST /v1/deployments/{deployment_id}/rollback", s.createRollback)
 	mux.HandleFunc("GET /v1/security-events", s.listSecurityEvents)
 	mux.HandleFunc("GET /v1/audit-events", s.listAuditEvents)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -289,6 +290,24 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
+}
+
+func (s *Server) createRollback(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("deployment_id")
+	role, err := s.svc.ResourceRole(r.Context(), actor(r), "deployment", id)
+	if !s.permit(w, r, role, err, control.RoleOperator) {
+		return
+	}
+	var in control.RollbackInput
+	if !s.decode(w, r, &in) {
+		return
+	}
+	d, err := s.svc.CreateRollback(r.Context(), actor(r), r.Header.Get("Idempotency-Key"), id, in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.accepted(w, "/v1/deployments/"+d.ID, d)
 }
 
 // accepted answers 202: the work was queued, not done (docs/07 section 2).

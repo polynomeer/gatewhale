@@ -402,8 +402,22 @@ func (t *Tx) RetryLater(ctx context.Context, id string, delay time.Duration) err
 // per target node. Composite keys tie every row to one site and policy,
 // and the partial unique index allows one running deployment per policy.
 func (t *Tx) InsertDeployment(ctx context.Context, id, siteID, policyID, versionID, contentHash, validationID, createdBy, reason string, nodes []string) error {
-	if _, err := t.tx.Exec(ctx, `INSERT INTO deployments (id,site_id,policy_id,version_id,content_hash,validation_id,kind,state,created_by,reason)
-		VALUES ($1,$2,$3,$4,$5,$6,'rollout','CREATED',$7,$8)`, id, siteID, policyID, versionID, contentHash, validationID, createdBy, reason); err != nil {
+	return t.insertDeployment(ctx, id, siteID, policyID, versionID, contentHash, validationID, createdBy, reason, nil, nodes)
+}
+
+// InsertRollback creates a rollback deployment of rollbackOf to an earlier
+// version, with the same composite-key guarantees as InsertDeployment.
+func (t *Tx) InsertRollback(ctx context.Context, id, siteID, policyID, versionID, contentHash, validationID, createdBy, reason, rollbackOf string, nodes []string) error {
+	return t.insertDeployment(ctx, id, siteID, policyID, versionID, contentHash, validationID, createdBy, reason, &rollbackOf, nodes)
+}
+
+func (t *Tx) insertDeployment(ctx context.Context, id, siteID, policyID, versionID, contentHash, validationID, createdBy, reason string, rollbackOf *string, nodes []string) error {
+	kind := "rollout"
+	if rollbackOf != nil {
+		kind = "rollback"
+	}
+	if _, err := t.tx.Exec(ctx, `INSERT INTO deployments (id,site_id,policy_id,version_id,content_hash,validation_id,kind,rollback_of,state,created_by,reason)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'CREATED',$9,$10)`, id, siteID, policyID, versionID, contentHash, validationID, kind, rollbackOf, createdBy, reason); err != nil {
 		return mapErr(err)
 	}
 	for _, n := range nodes {
@@ -530,4 +544,13 @@ func nullUUID(id string) *string {
 		return nil
 	}
 	return &id
+}
+
+// VersionSucceededBefore reports whether a version of the policy reached
+// SUCCEEDED in an earlier deployment, the only versions a rollback may
+// target (docs/07 section 3).
+func (t *Tx) VersionSucceededBefore(ctx context.Context, policyID, versionID string) (bool, error) {
+	var ok bool
+	err := t.tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deployments WHERE policy_id=$1 AND version_id=$2 AND state='SUCCEEDED')`, policyID, versionID).Scan(&ok)
+	return ok, mapErr(err)
 }

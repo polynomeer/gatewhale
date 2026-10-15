@@ -406,3 +406,87 @@ func (s *Service) ResourceRole(ctx context.Context, a Actor, kind, id string) (R
 	})
 	return r, err
 }
+
+// RollbackInput starts a rollback (POST /v1/deployments/{id}/rollback).
+type RollbackInput struct {
+	TargetVersionID string `json:"target_version_id"`
+	ValidationID    string `json:"validation_id"`
+	Reason          string `json:"reason"`
+}
+
+// CreateRollback starts a new deployment of an earlier version of the same
+// policy to the nodes of deploymentID. The target must have succeeded in an
+// earlier deployment of that policy and have a passed validation of its
+// content; the one-running-deployment rule applies as for rollouts. Proxy
+// generation compatibility is checked by the node agents (S4).
+func (s *Service) CreateRollback(ctx context.Context, a Actor, key, deploymentID string, in RollbackInput) (DeploymentView, error) {
+	var out DeploymentView
+	if !uuidPattern.MatchString(deploymentID) {
+		return out, ErrNotFound
+	}
+	if !uuidPattern.MatchString(in.TargetVersionID) || !uuidPattern.MatchString(in.ValidationID) {
+		return out, &ValidationError{Problems: []string{"ids must be lowercase UUIDs"}}
+	}
+	if len(in.Reason) < 10 || len(in.Reason) > 1000 || hasControl(in.Reason) {
+		return out, &ValidationError{Problems: []string{"reason out of range"}}
+	}
+	id := storage.NewID()
+	err := s.idempotent(ctx, a, key, "POST", "/v1/deployments/"+deploymentID+"/rollback", in, &out, 202, func(tx *storage.Tx) (any, error) {
+		cur, err := tx.GetDeployment(ctx, deploymentID)
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		ver, err := tx.GetVersion(ctx, in.TargetVersionID)
+		if errors.Is(err, storage.ErrNotFound) || (err == nil && ver.PolicyID != cur.PolicyID) {
+			return nil, &ValidationError{Problems: []string{"target_version_id is not a version of the deployment's policy"}}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if ver.ID == cur.VersionID {
+			return nil, &ValidationError{Problems: []string{"target_version_id is the version being rolled back"}}
+		}
+		ok, err := tx.VersionSucceededBefore(ctx, cur.PolicyID, ver.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, &ValidationError{Problems: []string{"target_version_id was never deployed successfully"}}
+		}
+		val, err := tx.GetValidation(ctx, in.ValidationID, false)
+		if errors.Is(err, storage.ErrNotFound) || (err == nil && (val.VersionID != ver.ID || val.Status != "passed" || val.ContentHash != ver.ContentHash)) {
+			return nil, &ValidationError{Problems: []string{"validation_id is not a passed validation of target_version_id"}}
+		}
+		if err != nil {
+			return nil, err
+		}
+		nodes := make([]string, 0, len(cur.Nodes))
+		for _, n := range cur.Nodes {
+			nodes = append(nodes, n.NodeID)
+		}
+		err = tx.InsertRollback(ctx, id, cur.SiteID, cur.PolicyID, ver.ID, ver.ContentHash, val.ID, a.Subject, in.Reason, cur.ID, nodes)
+		var ref *storage.ErrReference
+		if errors.As(err, &ref) {
+			return nil, &ValidationError{Problems: []string{"a node of the deployment is no longer assigned to the site"}}
+		}
+		if err != nil {
+			return nil, conflictOn(err)
+		}
+		payload, _ := json.Marshal(map[string]string{"deployment_id": id})
+		if err := tx.Enqueue(ctx, id, KindDeploymentCreated, payload); err != nil {
+			return nil, err
+		}
+		if err := s.audit(ctx, tx, a, &cur.SiteID, "deployment.rollback", id, map[string]any{"rollback_of": cur.ID, "version_id": ver.ID, "reason": in.Reason}); err != nil {
+			return nil, err
+		}
+		row, err := tx.GetDeployment(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return deploymentView(row), nil
+	})
+	return out, err
+}

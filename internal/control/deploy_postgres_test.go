@@ -250,3 +250,55 @@ func TestReportHashIsRecomputable(t *testing.T) {
 		t.Fatalf("report does not name the CRS tree: %v", report["engine"])
 	}
 }
+
+func TestRollbackTargetsAnEarlierSucceededVersion(t *testing.T) {
+	f := newFixture(t, "policy.detect-only.json")
+	const node = "00000000-0000-4000-8000-0000000000e1"
+	f.pool.Exec(ctx, `INSERT INTO nodes (id,name,certificate_subject,proxy_generation) VALUES ($1,'n1','n1',1)`, node)
+	f.pool.Exec(ctx, `INSERT INTO node_sites (node_id,site_id) VALUES ($1,$2)`, node, f.siteID)
+	v1 := f.versionID
+	val1 := f.validate(t, "val1")
+	f.svc.ProcessOutbox(ctx)
+	d1, err := f.svc.CreateDeployment(ctx, alice, idem("d1"), DeploymentInput{SiteID: f.siteID, PolicyID: f.policyID, VersionID: v1, ValidationID: val1.ID, TargetNodeIDs: []string{node}, Reason: "roll out version one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pool.Exec(ctx, `UPDATE deployments SET state='SUCCEEDED' WHERE id=$1`, d1.ID)
+
+	b, _ := os.ReadFile("../../examples/policy.detect-only.json")
+	var doc map[string]any
+	json.Unmarshal(b, &doc)
+	doc["site_id"], doc["route_id"], doc["mode"] = f.siteID, f.routeID, "block"
+	content, _ := json.Marshal(doc)
+	v2, err := f.svc.CreateVersion(ctx, alice, idem("v2"), f.policyID, VersionInput{Content: content, Reason: "switch to block mode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.versionID = v2.ID
+	val2 := f.validate(t, "val2")
+	f.svc.ProcessOutbox(ctx)
+	d2, err := f.svc.CreateDeployment(ctx, alice, idem("d2"), DeploymentInput{SiteID: f.siteID, PolicyID: f.policyID, VersionID: v2.ID, ValidationID: val2.ID, TargetNodeIDs: []string{node}, Reason: "roll out version two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pool.Exec(ctx, `UPDATE deployments SET state='FAILED' WHERE id=$1`, d2.ID)
+
+	var ve *ValidationError
+	for name, in := range map[string]RollbackInput{
+		"current version":  {TargetVersionID: v2.ID, ValidationID: val2.ID, Reason: "roll back to itself"},
+		"wrong validation": {TargetVersionID: v1, ValidationID: val2.ID, Reason: "validation of another version"},
+	} {
+		if _, err := f.svc.CreateRollback(ctx, alice, idem("r-"+name), d2.ID, in); !errors.As(err, &ve) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	r, err := f.svc.CreateRollback(ctx, alice, idem("r"), d2.ID, RollbackInput{TargetVersionID: v1, ValidationID: val1.ID, Reason: "block mode broke checkout"})
+	if err != nil || r.Kind != "rollback" || r.RollbackOf == nil || *r.RollbackOf != d2.ID || r.VersionID != v1 || len(r.Nodes) != 1 {
+		t.Fatalf("rollback = %+v, %v", r, err)
+	}
+	// Version two never succeeded, so rolling "back" to it is refused.
+	f.pool.Exec(ctx, `UPDATE deployments SET state='SUCCEEDED' WHERE id=$1`, r.ID)
+	if _, err := f.svc.CreateRollback(ctx, alice, idem("r2"), r.ID, RollbackInput{TargetVersionID: v2.ID, ValidationID: val2.ID, Reason: "never succeeded before"}); !errors.As(err, &ve) {
+		t.Fatalf("rollback to a never-succeeded version: %v", err)
+	}
+}
