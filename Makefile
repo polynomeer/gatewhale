@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -68,6 +68,7 @@ dev-logs: ## Show dev stack logs
 vet-integration: ## Type-check the integration tests without running them
 	$(GO) vet -tags integration,$(GO_TAGS) ./tests/integration/...
 	$(GO) vet -tags differential,$(GO_TAGS) ./tests/differential/...
+	$(GO) vet -tags postgres ./internal/storage/...
 
 test-integration: ## Run both Envoy integration suites on fresh dev stacks (KEEP=1 keeps the last up, RUN=regex filters tests)
 	@$(MAKE) --no-print-directory integration-suite SUITE=s0 GW_INSPECTOR=s0-marker GW_S0_ALLOW_CRASH=true
@@ -86,6 +87,15 @@ integration-suite:
 	  exit $$status
 
 FUZZTIME ?= 30s
+
+POSTGRES_IMAGE = postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+
+test-postgres: ## Run storage tests against a disposable PostgreSQL from the pinned image
+	@docker rm -f gatewhale-test-pg >/dev/null 2>&1 || true
+	@docker run -d --rm --name gatewhale-test-pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:15432:5432 $(POSTGRES_IMAGE) >/dev/null
+	@for i in $$(seq 1 60); do docker exec gatewhale-test-pg pg_isready -U postgres -q && break; sleep 1; done
+	@status=0; GW_POSTGRES_URL=postgres://postgres@127.0.0.1:15432/postgres?sslmode=disable $(GO) test -tags postgres -count=1 -v ./internal/storage/... || status=$$?; \
+	  docker rm -f gatewhale-test-pg >/dev/null 2>&1; exit $$status
 
 test-differential: ## Compare backend parsers (python3, node, ruby) with the WAF on accepted bodies
 	$(GO) test -tags differential,$(GO_TAGS) -count=1 -v ./tests/differential/

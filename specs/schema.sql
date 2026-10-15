@@ -1,12 +1,15 @@
--- GateWhale v0.1 초기 DDL 초안입니다.
--- PostgreSQL에서 실제 마이그레이션 시험과 권한 설정을 수행한 뒤 사용합니다.
--- UUID는 애플리케이션이 생성합니다. 단일 조직 설치이며 사이트 격리를 적용합니다.
-BEGIN;
+-- GateWhale migration 0001: initial schema (S3-05, ADR015).
+-- Applied by internal/storage.Migrate inside one transaction; never edit an
+-- applied migration, add a new numbered file instead. specs/schema.sql is an
+-- exact copy (TestSchemaSpecMatchesMigrations).
 
 CREATE TABLE sites (
   id uuid PRIMARY KEY,
   name text NOT NULL,
-  hostname text NOT NULL UNIQUE,
+  hostname text NOT NULL UNIQUE
+    -- Same rule as internal/routing NewTable: lowercase DNS name.
+    CHECK (hostname ~ '^[a-z0-9][a-z0-9.-]*[a-z0-9]$'
+       AND length(hostname) <= 253 AND position('..' IN hostname) = 0),
   proxy_generation bigint NOT NULL CHECK (proxy_generation > 0),
   topology jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
@@ -16,8 +19,15 @@ CREATE TABLE routes (
   id uuid PRIMARY KEY,
   site_id uuid NOT NULL REFERENCES sites(id),
   path_type text NOT NULL CHECK (path_type IN ('exact','segment_prefix')),
-  path_value text NOT NULL CHECK (left(path_value,1) = '/'),
+  -- Same rule as internal/routing NewTable: letters, digits, and
+  -- -._~!$&()*+=:@ in non-empty segments, no dot segments, at most 8192
+  -- bytes, and a segment_prefix other than / does not end with /.
+  path_value text NOT NULL
+    CHECK (path_value ~ '^/([A-Za-z0-9._~!$&()*+=:@-]+(/[A-Za-z0-9._~!$&()*+=:@-]+)*/?)?$'
+       AND octet_length(path_value) <= 8192
+       AND path_value !~ '(^|/)[.][.]?(/|$)'),
   origin_ref text NOT NULL,
+  CHECK (path_type <> 'segment_prefix' OR path_value = '/' OR right(path_value,1) <> '/'),
   UNIQUE (site_id, path_type, path_value),
   UNIQUE (id, site_id)
 );
@@ -47,6 +57,8 @@ CREATE TABLE policy_versions (
   content jsonb NOT NULL,
   canonical_content bytea NOT NULL,
   content_hash char(64) NOT NULL CHECK (content_hash ~ '^[a-f0-9]{64}$'),
+  -- The stored canonical bytes are what the hash names (docs/05 section 5).
+  CHECK (encode(sha256(canonical_content), 'hex') = content_hash),
   created_by text NOT NULL,
   reason text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -80,6 +92,22 @@ CREATE TABLE validations (
   UNIQUE (id,version_id,content_hash),
   CHECK (report_hash IS NULL OR report_hash ~ '^[a-f0-9]{64}$')
 );
+
+-- A finished validation is evidence for deployments; it cannot change or
+-- disappear afterwards.
+CREATE FUNCTION gatewhale_reject_finished_validation_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' OR OLD.status IN ('passed','failed') THEN
+    RAISE EXCEPTION 'finished validations are immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER validations_finished_immutable
+BEFORE UPDATE OR DELETE ON validations
+FOR EACH ROW EXECUTE FUNCTION gatewhale_reject_finished_validation_change();
 
 CREATE TABLE nodes (
   id uuid PRIMARY KEY,
@@ -188,6 +216,22 @@ CREATE TABLE audit_events (
 );
 CREATE INDEX audit_site_time ON audit_events(site_id,occurred_at DESC,id DESC);
 
+-- Audit records and node acknowledgements are append-only.
+CREATE FUNCTION gatewhale_reject_append_only_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
+END;
+$$;
+
+CREATE TRIGGER audit_events_append_only
+BEFORE UPDATE OR DELETE ON audit_events
+FOR EACH ROW EXECUTE FUNCTION gatewhale_reject_append_only_change();
+
+CREATE TRIGGER node_acks_append_only
+BEFORE UPDATE OR DELETE ON node_acks
+FOR EACH ROW EXECUTE FUNCTION gatewhale_reject_append_only_change();
+
 CREATE TABLE outbox (
   id uuid PRIMARY KEY,
   aggregate_id uuid NOT NULL,
@@ -232,6 +276,6 @@ ON security_events(site_id,occurred_at DESC,event_id DESC);
 -- 1. 마이그레이션 역할과 런타임 역할을 분리하고 최소 권한을 부여합니다.
 -- 2. 완료된 검증 결과의 변조 방지 및 감사와 outbox 원자성을 시험합니다.
 -- 3. node active 상태, ACK, 정책 참조 소속은 API 트랜잭션에서도 검증합니다.
--- 4. content와 canonical_content 및 content_hash의 동일성은 저장 시 검증합니다.
+-- 4. content와 canonical_content의 동일성은 저장 시 검증합니다. canonical_content와
+--    content_hash의 일치는 위 CHECK가 강제합니다.
 -- 5. updated_at은 변경 쿼리에서 명시적으로 갱신합니다.
-COMMIT;
