@@ -61,6 +61,8 @@ type Config struct {
 	Slots *Slots
 	// BodyTimeout sizes the proxy's message timeout for the body message.
 	BodyTimeout BodyTimeout
+	// Watchdog, when set, times every inspector call (docs/04 section 6).
+	Watchdog *Watchdog
 }
 
 // BodyTimeout extends the proxy's per-message timeout for one buffered body
@@ -325,7 +327,8 @@ func (s *Server) acquire(ctx context.Context, tx *inspection.Transaction, reques
 	if s.cfg.Slots != nil {
 		release, err := s.cfg.Slots.Acquire(ctx)
 		if err == nil {
-			return release, nil
+			end := s.cfg.Watchdog.Begin()
+			return func() { end(); release() }, nil
 		}
 		if ctx.Err() != nil {
 			tx.Cancel()

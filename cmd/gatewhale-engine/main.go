@@ -21,6 +21,8 @@ import (
 
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"google.golang.org/grpc"
+	grpchealth "google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/corazaadapter"
@@ -29,6 +31,10 @@ import (
 	"github.com/polynomeer/gatewhale/internal/policy"
 	"github.com/polynomeer/gatewhale/internal/telemetry"
 )
+
+// stallExitCode is the exit status after a stalled inspection (EX_TEMPFAIL),
+// so a supervisor restarts the engine.
+const stallExitCode = 75
 
 // maxRecvMsgSize is the gRPC receive cap from docs/04 section 6. It must stay
 // above the proxy body limit so a full buffered body is never truncated.
@@ -60,6 +66,11 @@ func run(args []string) error {
 	bodyBase := fs.Duration("body-timeout-base", 200*time.Millisecond, "the proxy ext_proc message_timeout")
 	bodyPerKiB := fs.Duration("body-timeout-per-kib", 8*time.Millisecond, "message timeout added per KiB of buffered body")
 	bodyMax := fs.Duration("body-timeout-max", 2*time.Second, "the proxy ext_proc max_message_timeout; 0 never extends")
+	// OQ05: the largest policy body (256 KiB) took up to about 7 s of CRS
+	// time on a loaded dev host in S2-05, so a call past this deadline is
+	// treated as stuck rather than slow.
+	stallDeadline := fs.Duration("stall-deadline", 10*time.Second, "inspector call age after which the engine withdraws readiness and exits")
+	stallExitDelay := fs.Duration("stall-exit-delay", time.Second, "time between withdrawing readiness and exiting after a stall")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -106,6 +117,10 @@ func run(args []string) error {
 		return err
 	}
 	srv := grpc.NewServer(grpc.MaxRecvMsgSize(maxRecvMsgSize))
+	// The proxy health-checks this service and stops sending requests when
+	// it reports NOT_SERVING (readiness, docs/04 section 6).
+	health := grpchealth.NewServer()
+	healthpb.RegisterHealthServer(srv, health)
 	// Security events go to stdout as JSON lines, separate from the
 	// diagnostic log on stderr. The queue never blocks inspection.
 	events := telemetry.NewQueue(telemetry.DefaultQueueEvents, telemetry.DefaultQueueBytes)
@@ -128,11 +143,43 @@ func run(args []string) error {
 	// Until metrics exist (S5-01), losses are reported on the diagnostic log.
 	go reportDrops(drainCtx, log, events)
 
+	if *stallExitDelay < 0 {
+		return errors.New("-stall-exit-delay must not be negative")
+	}
+	watchdog, err := extproc.NewWatchdog(*stallDeadline, func(age time.Duration) {
+		// A stuck evaluation cannot be stopped inside the process. Withdraw
+		// readiness and exit so the supervisor restarts the engine. The
+		// proxy may see the health change or only the closed connection;
+		// either way it fails closed until the engine is back.
+		// Queued security events are flushed within the delay, as at a
+		// normal shutdown, and any loss is counted in the log (docs/06).
+		health.Shutdown()
+		log.Error("inspection stalled; withdrawing readiness and exiting",
+			slog.Duration("age", age), slog.Duration("deadline", *stallDeadline))
+		exitAt := time.After(*stallExitDelay)
+		stopDrain()
+		select {
+		case <-drained:
+		case <-time.After(drainTimeout):
+			log.Error("security event flush timed out", slog.Int("events_left", events.Len()))
+		}
+		logDrops(log, events.Dropped())
+		<-exitAt
+		os.Exit(stallExitCode)
+	})
+	if err != nil {
+		return err
+	}
+	watchdogCtx, stopWatchdog := context.WithCancel(context.Background())
+	defer stopWatchdog()
+	go watchdog.Run(watchdogCtx)
+
 	server := extproc.NewServer(policies, events, extproc.Config{
 		ProxyGeneration: *proxyGeneration,
 		NodeID:          *nodeID,
 		Slots:           slots,
 		BodyTimeout:     extproc.BodyTimeout{Base: *bodyBase, PerKiB: *bodyPerKiB, Max: *bodyMax},
+		Watchdog:        watchdog,
 	}, log)
 	extprocv3.RegisterExternalProcessorServer(srv, server)
 
@@ -144,6 +191,7 @@ func run(args []string) error {
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-stop
+		health.Shutdown()
 		srv.GracefulStop()
 	}()
 

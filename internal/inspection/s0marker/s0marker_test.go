@@ -10,7 +10,10 @@ import (
 func TestMarkers(t *testing.T) {
 	var exited []int
 	exit = func(code int) { exited = append(exited, code) }
-	t.Cleanup(func() { exit = nil })
+	spins := 0
+	realSpin := spin
+	spin = func() { spins++ }
+	t.Cleanup(func() { exit, spin = nil, realSpin })
 
 	insp := Inspector{AllowCrash: true}
 	ctx := context.Background()
@@ -38,11 +41,16 @@ func TestMarkers(t *testing.T) {
 	if len(exited) != 2 || exited[0] != crashExitCode || exited[1] != crashExitCode {
 		t.Fatalf("crash exits = %v", exited)
 	}
+	insp.InspectBody(ctx, req("/"), []byte("GW-S0-SPIN-BODY"))
+	if spins != 1 {
+		t.Fatalf("spin marker spun %d times", spins)
+	}
 
 	exited = nil
 	Inspector{}.InspectHeaders(ctx, req("/?q=GW-S0-CRASH-HEADER"))
 	Inspector{}.InspectBody(ctx, req("/"), []byte("GW-S0-CRASH-BODY"))
-	if len(exited) != 0 {
-		t.Fatalf("crash markers fired without AllowCrash: %v", exited)
+	Inspector{}.InspectBody(ctx, req("/"), []byte("GW-S0-SPIN-BODY"))
+	if len(exited) != 0 || spins != 1 {
+		t.Fatalf("crash or spin markers fired without AllowCrash: exits %v spins %d", exited, spins)
 	}
 }

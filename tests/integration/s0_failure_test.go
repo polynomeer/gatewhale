@@ -3,8 +3,10 @@
 package integration
 
 import (
+	"bytes"
 	"net/http"
 	"testing"
+	"time"
 )
 
 // T13: request trailers are rejected before the final allow whether they
@@ -90,6 +92,41 @@ func TestT14EngineFailureFailsClosed(t *testing.T) {
 			assertNotDelivered(t, o, anyServerError)
 		}
 	})
+}
+
+// OQ05 (S2-08): an inspector call that never returns is not cancellable in
+// Go, so the engine's watchdog withdraws readiness and exits once the call is
+// older than the stall deadline (10 s by default), and the engine is
+// restarted. The stuck request and everything during the restart fail
+// closed; afterwards normal requests pass again.
+func TestStalledInspectionRestartsEngine(t *testing.T) {
+	requireInspector(t, "s0-marker")
+	before := engineRestartCount(t)
+	start := time.Now()
+	o := run(t, "STALL", "spin body", http1, sendOpts{method: http.MethodPost, path: "/t14", body: []byte("payload GW-S0-SPIN-BODY")})
+	assertNotDelivered(t, o, anyServerError)
+	if o.engine != nil {
+		t.Fatalf("engine finalized %+v for a request whose inspection never returned", o.engine)
+	}
+	for engineRestartCount(t) <= before {
+		if time.Since(start) > 60*time.Second {
+			t.Fatal("engine was not restarted after a stalled inspection")
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Logf("engine restarted %v after the stalled request was sent", time.Since(start).Round(time.Second))
+	found := false
+	for _, l := range serviceJSONLines(t, "engine") {
+		if bytes.Contains(l, []byte(`"inspection stalled; withdrawing readiness and exiting"`)) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("engine restarted without the watchdog's stall record")
+	}
+	requireReady(t)
+	after := run(t, "STALL", "after restart", http1, sendOpts{method: http.MethodPost, path: "/t02", body: []byte("a=1")})
+	assertDelivered(t, after, []byte("a=1"))
 }
 
 // assertTrailerRejected checks the T13 property: the request is refused

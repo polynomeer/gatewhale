@@ -189,6 +189,18 @@ static_resources:
       type: STRICT_DNS
       connect_timeout: 1s
       lb_policy: ROUND_ROBIN
+      # Readiness (docs/04 section 6, S2-08): the engine reports NOT_SERVING
+      # through gRPC health before it exits on a stalled inspection. With panic
+      # mode off, an unhealthy engine gets no streams and ext_proc fails
+      # closed instead of being used anyway.
+      health_checks:
+        - timeout: 0.5s
+          interval: 1s
+          unhealthy_threshold: 1
+          healthy_threshold: 1
+          grpc_health_check: {}
+      common_lb_config:
+        healthy_panic_threshold: { value: 0 }
       typed_extension_protocol_options:
         envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
           "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions

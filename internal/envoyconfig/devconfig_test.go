@@ -25,6 +25,10 @@ func TestDevEnvoyConfigKeepsFailClosedSettings(t *testing.T) {
 		"failure_mode_allow false":   `(?m)^\s+failure_mode_allow: false\s*$`,
 		"observability_mode false":   `(?m)^\s+observability_mode: false\s*$`,
 		"use_remote_address true":    `(?m)^\s+use_remote_address: true\s*$`,
+		// Readiness: without panic mode off, Envoy would keep sending streams
+		// to an engine that withdrew readiness (S2-08).
+		"engine gRPC health check":  `(?m)^\s+grpc_health_check: \{\}\s*$`,
+		"healthy_panic_threshold 0": `(?m)^\s+healthy_panic_threshold: \{ value: 0 \}\s*$`,
 	}
 	for name, pattern := range required {
 		if !regexp.MustCompile(pattern).Match(b) {
