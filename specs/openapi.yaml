@@ -2041,6 +2041,9 @@ components:
           - rollback_requested
           - internal_error
           - null
+        partially_applied:
+          description: True when a FAILED deployment was activated on some of its nodes.
+          type: boolean
         nodes:
           type: array
           items:
@@ -2062,6 +2065,7 @@ components:
       - rollback_of
       - state
       - failure_reason
+      - partially_applied
       - nodes
       - created_at
       - reason

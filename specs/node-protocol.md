@@ -20,13 +20,13 @@ manifest.json은 schema_version, site_id, policy_id, policy_version_id, content_
 
 POST `/internal/v1/nodes/{node_id}/acks`의 JSON은 delivery_id, deployment_id, phase, version_id, bundle_digest, proxy_generation, reason_code를 포함합니다. phase는 prepared, active, rejected입니다. 성공에서는 reason_code를 null로, 실패에서는 compile_failed, invalid_signature, incompatible_generation, deadline_exceeded, self_test_failed 중 하나로 설정합니다.
 
-응답은 204입니다. 동일 delivery_id의 정확히 같은 payload는 204이고 다른 payload는 409입니다. 알 수 없는 명령이나 노드 및 사이트 관계는 404입니다. 제어 서버는 prepared를 active로 해석하지 않고 실제 active ACK와 node_policy_state 갱신을 한 트랜잭션으로 수행합니다. 마감 시각이 지났거나 같은 배포와 노드에 더 높은 generation의 명령이 있는 delivery의 ACK는 기록하고 204로 답하지만 상태를 바꾸지 않으므로 늦거나 순서가 바뀐 ACK가 노드 상태를 되돌리지 못합니다. 이때 실제 상태는 heartbeat로 확인합니다.
+응답은 204입니다. 동일 delivery_id의 정확히 같은 payload는 204이고 다른 payload는 409입니다. 알 수 없는 명령이나 노드 및 사이트 관계는 404입니다. 제어 서버는 prepared를 active로 해석하지 않고 실제 active ACK와 node_policy_state 갱신을 한 트랜잭션으로 수행합니다. 마감 시각이 지났거나 같은 배포와 노드에 더 높은 generation의 명령이 있는 delivery의 ACK는 기록하고 204로 답하지만 배포의 노드 단계를 바꾸지 않으므로 늦거나 순서가 바뀐 ACK가 배포를 되돌리지 못합니다. 늦은 active ACK는 노드가 실제로 그 버전을 실행한다는 뜻이므로 node_policy_state에는 반영하되, 더 높은 generation의 활성화를 덮어쓰지 않습니다.
 
 ACK는 단순 타이머 종료가 아니라 실제 메모리 참조 교체 이후에 보냅니다. 노드가 활성화 직후 종료되어 ACK가 누락되면 재기동 자체 시험과 heartbeat에서 실제 상태를 보고하고 제어 서버가 확인 명령으로 조정합니다. 무조건 활성화 명령을 반복해서 성공으로 처리하지 않습니다.
 
 ## 4 상태 보고
 
-POST `/internal/v1/nodes/{node_id}/heartbeat`는 ready, proxy_generation, active_versions, active_jobs, queue_depth, rss_bytes를 포함합니다. active_versions는 policy_id, version_id, bundle_digest, content_hash로 구성한 배열입니다. 초기 주기는 5초, 최대 배열 크기는 1000입니다. 응답은 204이고 last_seen_at은 제어 서버 수신 시각입니다.
+POST `/internal/v1/nodes/{node_id}/heartbeat`는 ready, proxy_generation, active_versions, active_jobs, queue_depth, rss_bytes를 포함합니다. active_versions는 policy_id, version_id, bundle_digest, content_hash로 구성한 배열입니다. 초기 주기는 5초, 최대 배열 크기는 1000입니다. 응답은 204이고 last_seen_at은 제어 서버 수신 시각입니다. 제어 서버는 보고된 proxy_generation을 노드 행에 기록하고 배포와 롤백 생성 시 대상 노드가 사이트의 현재 프록시 세대를 보고했는지 확인합니다(docs/07 3절).
 
 ready=true 보고만으로 데이터 노드의 준비 상태를 신뢰하지 않습니다. 로컬 헬스 검사와 로드밸런서 상태 및 실제 합성 요청을 함께 확인합니다. 노드 API에는 사용자 요청 원문을 전송하지 않습니다.
 

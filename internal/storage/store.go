@@ -433,8 +433,11 @@ func (t *Tx) insertDeployment(ctx context.Context, id, siteID, policyID, version
 type DeploymentRow struct {
 	ID, SiteID, PolicyID, VersionID, ValidationID, Kind, State, Reason string
 	RollbackOf, FailureReason                                          *string
-	CreatedAt                                                          time.Time
-	Nodes                                                              []DeploymentNodeRow
+	// ActivationIssued means some node was sent an activate command that
+	// it has not rejected, so it may run the version.
+	ActivationIssued bool
+	CreatedAt        time.Time
+	Nodes            []DeploymentNodeRow
 }
 
 // DeploymentNodeRow is one target node's progress.
@@ -450,6 +453,10 @@ func (t *Tx) GetDeployment(ctx context.Context, id string) (DeploymentRow, error
 	err := t.tx.QueryRow(ctx, `SELECT id, site_id, policy_id, version_id, validation_id, kind, state, reason, rollback_of, failure_reason, created_at
 		FROM deployments WHERE id=$1`, id).Scan(&d.ID, &d.SiteID, &d.PolicyID, &d.VersionID, &d.ValidationID, &d.Kind, &d.State, &d.Reason, &d.RollbackOf, &d.FailureReason, &d.CreatedAt)
 	if err != nil {
+		return d, mapErr(err)
+	}
+	if err := t.tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM node_deliveries n LEFT JOIN node_acks a ON a.delivery_id = n.delivery_id
+		WHERE n.deployment_id=$1 AND n.phase='activate' AND (a.phase IS NULL OR a.phase <> 'rejected'))`, id).Scan(&d.ActivationIssued); err != nil {
 		return d, mapErr(err)
 	}
 	rows, err := t.tx.Query(ctx, `SELECT node_id, desired_version_id, active_version_id, phase, reason_code, updated_at

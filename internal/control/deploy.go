@@ -281,18 +281,24 @@ type DeploymentInput struct {
 
 // DeploymentView is a deployment as the API returns it.
 type DeploymentView struct {
-	ID            string     `json:"id"`
-	SiteID        string     `json:"site_id"`
-	PolicyID      string     `json:"policy_id"`
-	VersionID     string     `json:"version_id"`
-	ValidationID  string     `json:"validation_id"`
-	Kind          string     `json:"kind"`
-	RollbackOf    *string    `json:"rollback_of"`
-	State         string     `json:"state"`
-	FailureReason *string    `json:"failure_reason"`
-	Nodes         []NodeView `json:"nodes"`
-	CreatedAt     time.Time  `json:"created_at"`
-	Reason        string     `json:"reason"`
+	ID            string  `json:"id"`
+	SiteID        string  `json:"site_id"`
+	PolicyID      string  `json:"policy_id"`
+	VersionID     string  `json:"version_id"`
+	ValidationID  string  `json:"validation_id"`
+	Kind          string  `json:"kind"`
+	RollbackOf    *string `json:"rollback_of"`
+	State         string  `json:"state"`
+	FailureReason *string `json:"failure_reason"`
+	// PartiallyApplied marks a failed deployment that some node activated
+	// or may have activated: an activate command was sent and not
+	// rejected. It errs toward true, because a node can apply a command it
+	// fetched before the failure; node_policy_state shows what each node
+	// acknowledged running (docs/08 section 3).
+	PartiallyApplied bool       `json:"partially_applied"`
+	Nodes            []NodeView `json:"nodes"`
+	CreatedAt        time.Time  `json:"created_at"`
+	Reason           string     `json:"reason"`
 }
 
 // NodeView is one target node's progress.
@@ -345,6 +351,9 @@ func (s *Service) CreateDeployment(ctx context.Context, a Actor, key string, in 
 		if val.Status != "passed" || val.ContentHash != ver.ContentHash {
 			return nil, &ValidationError{Problems: []string{"the validation has not passed for this content"}}
 		}
+		if err := s.sameProxyGeneration(ctx, tx, ver.SiteID, in.TargetNodeIDs); err != nil {
+			return nil, err
+		}
 		err = tx.InsertDeployment(ctx, id, ver.SiteID, ver.PolicyID, ver.ID, ver.ContentHash, val.ID, a.Subject, in.Reason, in.TargetNodeIDs)
 		var ref *storage.ErrReference
 		if errors.As(err, &ref) {
@@ -390,6 +399,9 @@ func deploymentView(d storage.DeploymentRow) DeploymentView {
 	v := DeploymentView{ID: d.ID, SiteID: d.SiteID, PolicyID: d.PolicyID, VersionID: d.VersionID, ValidationID: d.ValidationID,
 		Kind: d.Kind, RollbackOf: d.RollbackOf, State: d.State, FailureReason: d.FailureReason, CreatedAt: d.CreatedAt.UTC(), Reason: d.Reason, Nodes: []NodeView{}}
 	for _, n := range d.Nodes {
+		if d.State == "FAILED" && (n.Phase == "active" || d.ActivationIssued) {
+			v.PartiallyApplied = true
+		}
 		v.Nodes = append(v.Nodes, NodeView{NodeID: n.NodeID, DesiredVersionID: n.DesiredVersionID, ActiveVersionID: n.ActiveVersionID,
 			Phase: n.Phase, ReasonCode: n.ReasonCode, UpdatedAt: n.UpdatedAt.UTC()})
 	}
@@ -432,8 +444,11 @@ type RollbackInput struct {
 // CreateRollback starts a new deployment of an earlier version of the same
 // policy to the nodes of deploymentID. The target must have succeeded in an
 // earlier deployment of that policy and have a passed validation of its
-// content; the one-running-deployment rule applies as for rollouts. Proxy
-// generation compatibility is checked by the node agents (S4).
+// content, and every node must have last reported (by heartbeat, or at
+// registration) the site's current proxy generation.
+// A deployment still in progress is ended as failed with
+// rollback_requested; another running deployment of the policy is a
+// conflict.
 func (s *Service) CreateRollback(ctx context.Context, a Actor, key, deploymentID string, in RollbackInput) (DeploymentView, error) {
 	var out DeploymentView
 	if !uuidPattern.MatchString(deploymentID) {
@@ -452,6 +467,14 @@ func (s *Service) CreateRollback(ctx context.Context, a Actor, key, deploymentID
 			return nil, ErrNotFound
 		}
 		if err != nil {
+			return nil, err
+		}
+		// Serialize with other deployment changes of the policy, then
+		// re-read the deployment under its own lock.
+		if err := tx.LockPolicy(ctx, cur.PolicyID); err != nil {
+			return nil, err
+		}
+		if cur, err = tx.LockDeploymentWait(ctx, deploymentID); err != nil {
 			return nil, err
 		}
 		ver, err := tx.GetVersion(ctx, in.TargetVersionID)
@@ -482,6 +505,22 @@ func (s *Service) CreateRollback(ctx context.Context, a Actor, key, deploymentID
 		for _, n := range cur.Nodes {
 			nodes = append(nodes, n.NodeID)
 		}
+		if err := s.sameProxyGeneration(ctx, tx, cur.SiteID, nodes); err != nil {
+			return nil, err
+		}
+		// Rolling back a deployment still in progress ends it as failed
+		// with rollback_requested in this transaction; its remaining
+		// commands leave the nodes' desired state (docs/05 section 6).
+		switch cur.State {
+		case "CREATED", "PREPARING", "CANARY", "ROLLING_OUT":
+			reason := FailRollbackRequested
+			if err := tx.SetDeploymentState(ctx, cur.ID, "FAILED", &reason); err != nil {
+				return nil, err
+			}
+			if err := s.audit(ctx, tx, a, &cur.SiteID, "deployment.fail", cur.ID, map[string]any{"from": cur.State, "failure_reason": reason}); err != nil {
+				return nil, err
+			}
+		}
 		err = tx.InsertRollback(ctx, id, cur.SiteID, cur.PolicyID, ver.ID, ver.ContentHash, val.ID, a.Subject, in.Reason, cur.ID, nodes)
 		var ref *storage.ErrReference
 		if errors.As(err, &ref) {
@@ -504,4 +543,17 @@ func (s *Service) CreateRollback(ctx context.Context, a Actor, key, deploymentID
 		return deploymentView(row), nil
 	})
 	return out, err
+}
+
+// sameProxyGeneration refuses target nodes that do not serve the site's
+// current proxy generation; the bundle is built for that generation.
+func (s *Service) sameProxyGeneration(ctx context.Context, tx *storage.Tx, siteID string, nodes []string) error {
+	off, err := tx.NodesOffGeneration(ctx, siteID, nodes)
+	if err != nil {
+		return err
+	}
+	if len(off) > 0 {
+		return &ValidationError{Problems: []string{"target nodes do not serve the site's current proxy generation"}}
+	}
+	return nil
 }

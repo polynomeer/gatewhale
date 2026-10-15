@@ -5,7 +5,10 @@ package control
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -114,7 +117,7 @@ func (r rollout) ack(t *testing.T, node, phase, result string) {
 
 func (r rollout) heartbeat(t *testing.T, node string) {
 	t.Helper()
-	if err := r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, node, true) }); err != nil {
+	if err := r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, node, true, 1) }); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -162,7 +165,7 @@ func TestRolloutThroughCanaryToSuccess(t *testing.T) {
 	if got := r.commands(t, r.nodes[1]); len(got) != 1 {
 		t.Fatalf("non-canary commands %v", got)
 	}
-	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false) })
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1) })
 	r.ack(t, r.nodes[0], "activate", "active")
 	if r.advance(t) != 0 {
 		t.Fatal("rolled out while the canary reports unready")
@@ -199,7 +202,7 @@ func TestCanaryGate(t *testing.T) {
 	}
 	// A canary that stopped reporting ready holds the rollout.
 	r.svc.SetRollout(RolloutConfig{PrepareTimeout: time.Hour, ActivateTimeout: time.Hour, CanaryWindow: 0, HeartbeatFresh: time.Hour})
-	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false) })
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1) })
 	if r.advance(t) != 0 || r.state(t).State != "CANARY" {
 		t.Fatal("rolled out with an unready canary")
 	}
@@ -337,7 +340,7 @@ func TestFailureWithdrawsCommandsAndCanaryTimesOut(t *testing.T) {
 	}
 	r.svc.SetRollout(RolloutConfig{PrepareTimeout: time.Hour, ActivateTimeout: time.Millisecond, CanaryWindow: time.Millisecond, HeartbeatFresh: time.Hour})
 	r.ack(t, r.nodes[0], "activate", "active")
-	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false) })
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[0], false, 1) })
 	time.Sleep(20 * time.Millisecond)
 	if r.advance(t) != 1 {
 		t.Fatal("an unhealthy canary did not time out")
@@ -373,7 +376,7 @@ func TestUnhealthyTargetsHoldTheCanary(t *testing.T) {
 	r := newRollout(t, 2)
 	r.svc.SetRollout(RolloutConfig{PrepareTimeout: time.Hour, ActivateTimeout: time.Hour, HeartbeatFresh: time.Hour})
 	drain(t, r.svc)
-	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[1], false) })
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[1], false, 1) })
 	r.ack(t, r.nodes[0], "prepare", "prepared")
 	r.ack(t, r.nodes[1], "prepare", "prepared")
 	if r.advance(t) != 0 || r.state(t).State != "PREPARING" {
@@ -382,5 +385,194 @@ func TestUnhealthyTargetsHoldTheCanary(t *testing.T) {
 	r.heartbeat(t, r.nodes[1])
 	if r.advance(t) != 1 || r.state(t).State != "CANARY" {
 		t.Fatal("canary not activated once every target was ready")
+	}
+}
+
+// runToSuccess drives the rollout through every phase with healthy nodes.
+func (r rollout) runToSuccess(t *testing.T) {
+	t.Helper()
+	drain(t, r.svc)
+	for _, n := range r.nodes {
+		r.ack(t, n, "prepare", "prepared")
+	}
+	r.advance(t)
+	r.ack(t, r.nodes[0], "activate", "active")
+	r.heartbeat(t, r.nodes[0])
+	r.advance(t)
+	for _, n := range r.nodes[1:] {
+		r.ack(t, n, "activate", "active")
+	}
+	r.advance(t)
+	if st := r.state(t); st.State != "SUCCEEDED" {
+		t.Fatalf("rollout did not succeed: %s", st.State)
+	}
+}
+
+// newVersion adds a validated version of the fixture's policy.
+func (r rollout) newVersion(t *testing.T, label string) (string, string) {
+	t.Helper()
+	b, _ := os.ReadFile("../../examples/policy.detect-only.json")
+	var doc map[string]any
+	json.Unmarshal(b, &doc)
+	doc["site_id"], doc["route_id"], doc["mode"] = r.siteID, r.routeID, "block"
+	content, _ := json.Marshal(doc)
+	ver, err := r.svc.CreateVersion(ctx, alice, idem("v-"+label), r.policyID, VersionInput{Content: content, Reason: "second version under test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	val, err := r.svc.RequestValidation(ctx, alice, idem("val-"+label), ver.ID, ValidationInput{Reason: "check before rollout"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain(t, r.svc)
+	return ver.ID, val.ID
+}
+
+func (r rollout) activeOn(t *testing.T, node string) string {
+	t.Helper()
+	var v string
+	r.pool.QueryRow(ctx, `SELECT active_version_id FROM node_policy_state WHERE node_id=$1 AND policy_id=$2`, node, r.policyID).Scan(&v)
+	return v
+}
+
+// T25: a deployment that some nodes activated shows its partial state,
+// and a rollback is a new deployment whose success needs the previous
+// version's real active acknowledgements (docs/05 section 6).
+func TestT25PartialFailureAndRollback(t *testing.T) {
+	r := newRollout(t, 2)
+	v1 := r.versionID
+	r.runToSuccess(t)
+	v1Validation := r.state(t).ValidationID
+
+	v2, v2Validation := r.newVersion(t, "2")
+	d2, err := r.svc.CreateDeployment(ctx, alice, idem("d2"), DeploymentInput{SiteID: r.siteID, PolicyID: r.policyID,
+		VersionID: v2, ValidationID: v2Validation, TargetNodeIDs: r.nodes, Reason: "roll out the second version"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.depID = d2.ID
+	drain(t, r.svc)
+	r.ack(t, r.nodes[0], "prepare", "prepared")
+	r.ack(t, r.nodes[1], "prepare", "prepared")
+	r.advance(t)
+	r.ack(t, r.nodes[0], "activate", "active")
+	r.advance(t) // ROLLING_OUT
+	r.ack(t, r.nodes[1], "activate", "rejected")
+	r.advance(t)
+	st := r.state(t)
+	if st.State != "FAILED" || *st.FailureReason != FailNodeRejected || !st.PartiallyApplied {
+		t.Fatalf("partial failure: %+v", st)
+	}
+	byNode := map[string]NodeView{}
+	for _, n := range st.Nodes {
+		byNode[n.NodeID] = n
+	}
+	if n := byNode[r.nodes[0]]; n.Phase != "active" || n.ActiveVersionID == nil || *n.ActiveVersionID != v2 {
+		t.Fatalf("activated node %+v", n)
+	}
+	if n := byNode[r.nodes[1]]; n.Phase != "rejected" || n.ReasonCode == nil || *n.ReasonCode != "compile_failed" {
+		t.Fatalf("rejecting node %+v", n)
+	}
+	if r.activeOn(t, r.nodes[0]) != v2 || r.activeOn(t, r.nodes[1]) != v1 {
+		t.Fatal("node policy state does not show the mixed versions")
+	}
+
+	rb, err := r.svc.CreateRollback(ctx, alice, idem("rb"), d2.ID, RollbackInput{TargetVersionID: v1, ValidationID: v1Validation, Reason: "return to the first version"})
+	if err != nil || rb.Kind != "rollback" || rb.RollbackOf == nil || *rb.RollbackOf != d2.ID {
+		t.Fatalf("rollback %+v, %v", rb, err)
+	}
+	r.depID = rb.ID
+	r.runToSuccess(t)
+	if r.activeOn(t, r.nodes[0]) != v1 || r.activeOn(t, r.nodes[1]) != v1 {
+		t.Fatal("the previous version is not active on every node after the rollback")
+	}
+	// The failed deployment keeps its history.
+	if old, _ := r.svc.GetDeployment(ctx, d2.ID); old.State != "FAILED" || !old.PartiallyApplied {
+		t.Fatalf("original deployment changed: %+v", old)
+	}
+}
+
+// Rolling back a deployment in progress ends it with rollback_requested
+// and withdraws its remaining commands in the same transaction.
+func TestRollbackOfRunningDeployment(t *testing.T) {
+	r := newRollout(t, 2)
+	v1 := r.versionID
+	r.runToSuccess(t)
+	v1Validation := r.state(t).ValidationID
+	v2, v2Validation := r.newVersion(t, "2")
+	d2, err := r.svc.CreateDeployment(ctx, alice, idem("d2"), DeploymentInput{SiteID: r.siteID, PolicyID: r.policyID,
+		VersionID: v2, ValidationID: v2Validation, TargetNodeIDs: r.nodes, Reason: "roll out the second version"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.depID = d2.ID
+	drain(t, r.svc)
+	r.ack(t, r.nodes[0], "prepare", "prepared")
+	rb, err := r.svc.CreateRollback(ctx, alice, idem("rb"), d2.ID, RollbackInput{TargetVersionID: v1, ValidationID: v1Validation, Reason: "stop the second version"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := r.state(t); st.State != "FAILED" || *st.FailureReason != FailRollbackRequested || st.PartiallyApplied {
+		t.Fatalf("rolled back deployment %+v", st)
+	}
+	var listed int
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error {
+		ds, _, err := tx.PendingDeliveries(ctx, r.nodes[1], 100)
+		for _, d := range ds {
+			if d.DeploymentID == d2.ID {
+				listed++
+			}
+		}
+		return err
+	})
+	if listed != 0 {
+		t.Fatal("the rolled back deployment still has commands for node 2")
+	}
+	r.depID = rb.ID
+	r.runToSuccess(t)
+}
+
+// A node that serves another proxy generation than the site cannot be a
+// target: the bundle is built for the site's generation (docs/07 section 3).
+func TestTargetsMustServeTheSiteProxyGeneration(t *testing.T) {
+	r := newRollout(t, 2)
+	v1 := r.versionID
+	r.runToSuccess(t)
+	v1Validation := r.state(t).ValidationID
+	v2, v2Validation := r.newVersion(t, "2")
+	// Node 2 now reports serving proxy generation 2.
+	r.svc.store.InTx(ctx, func(tx *storage.Tx) error { return tx.RecordHeartbeat(ctx, r.nodes[1], true, 2) })
+	var ve *ValidationError
+	if _, err := r.svc.CreateDeployment(ctx, alice, idem("d2"), DeploymentInput{SiteID: r.siteID, PolicyID: r.policyID,
+		VersionID: v2, ValidationID: v2Validation, TargetNodeIDs: r.nodes, Reason: "roll out the second version"}); !errors.As(err, &ve) {
+		t.Fatalf("deployment to a node of another generation: %v", err)
+	}
+	if _, err := r.svc.CreateRollback(ctx, alice, idem("rb"), r.depID, RollbackInput{TargetVersionID: v1, ValidationID: v1Validation, Reason: "roll back across generations"}); !errors.As(err, &ve) {
+		t.Fatalf("rollback to a node of another generation: %v", err)
+	}
+}
+
+// A node that activates after the deployment failed is still shown: the
+// late active acknowledgement updates the node's policy state, and the
+// failed deployment counts as partially applied (docs/08 section 3).
+func TestLateActivationIsVisible(t *testing.T) {
+	r := newRollout(t, 2)
+	drain(t, r.svc)
+	r.ack(t, r.nodes[0], "prepare", "prepared")
+	r.ack(t, r.nodes[1], "prepare", "prepared")
+	r.svc.SetRollout(RolloutConfig{PrepareTimeout: time.Hour, ActivateTimeout: time.Millisecond, HeartbeatFresh: time.Hour})
+	r.advance(t) // CANARY with an activate command that expires at once
+	time.Sleep(20 * time.Millisecond)
+	r.advance(t)
+	st := r.state(t)
+	if st.State != "FAILED" || *st.FailureReason != FailDeadlineExceeded || !st.PartiallyApplied {
+		t.Fatalf("expired canary: %+v", st)
+	}
+	r.ack(t, r.nodes[0], "activate", "active")
+	if r.activeOn(t, r.nodes[0]) != r.versionID {
+		t.Fatal("a late active acknowledgement did not reach the node policy state")
+	}
+	if n := r.state(t).Nodes[0]; n.Phase == "active" {
+		t.Fatal("a late acknowledgement moved the failed deployment's node row")
 	}
 }

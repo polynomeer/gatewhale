@@ -36,6 +36,8 @@ const (
 	FailNodeRejected     = "node_rejected"
 	FailDeadlineExceeded = "deadline_exceeded"
 	FailInternalError    = "internal_error"
+	// FailRollbackRequested ends a running deployment that is rolled back.
+	FailRollbackRequested = "rollback_requested"
 )
 
 // SetBundleSigner sets the key deployments sign bundles with. Without one

@@ -92,8 +92,11 @@ func (t *Tx) RecordAck(ctx context.Context, d Delivery, nodeID, phase, requestHa
 // for active, records what the node actually runs, in the caller's
 // transaction (specs/node-protocol.md section 3). An acknowledgement of a
 // delivery past its deadline, or superseded by a newer delivery for the
-// same deployment and node, is recorded but changes nothing, so late or
-// reordered acknowledgements cannot move a node backwards (docs/05).
+// same deployment and node, does not move the deployment row, so late or
+// reordered acknowledgements cannot move a deployment backwards (docs/05).
+// A late active acknowledgement still updates node_policy_state, because
+// the node does run that version; the generation guard keeps an older one
+// from replacing a newer activation.
 func (t *Tx) ApplyAck(ctx context.Context, d Delivery, nodeID, phase string, reason *string) (bool, error) {
 	tag, err := t.tx.Exec(ctx, `UPDATE deployment_nodes SET phase=$3, reason_code=$4,
 			active_version_id = CASE WHEN $3 = 'active' THEN $5::uuid ELSE active_version_id END, updated_at=now()
@@ -104,11 +107,9 @@ func (t *Tx) ApplyAck(ctx context.Context, d Delivery, nodeID, phase string, rea
 	if err != nil {
 		return false, mapErr(err)
 	}
-	if tag.RowsAffected() == 0 {
-		return false, nil
-	}
+	applied := tag.RowsAffected() == 1
 	if phase != "active" {
-		return true, nil
+		return applied, nil
 	}
 	_, err = t.tx.Exec(ctx, `INSERT INTO node_policy_state (node_id,policy_id,site_id,active_version_id,bundle_digest,generation)
 		VALUES ($1,$2,$3,$4,$5,$6)
@@ -116,13 +117,14 @@ func (t *Tx) ApplyAck(ctx context.Context, d Delivery, nodeID, phase string, rea
 			bundle_digest=EXCLUDED.bundle_digest, generation=EXCLUDED.generation, updated_at=now()
 		WHERE node_policy_state.generation <= EXCLUDED.generation`,
 		nodeID, d.PolicyID, d.SiteID, d.VersionID, d.BundleDigest, d.Generation)
-	return true, mapErr(err)
+	return applied, mapErr(err)
 }
 
-// RecordHeartbeat stores the node's readiness and the server's receive
-// time; the node's own clock is not trusted (docs/07 section 4).
-func (t *Tx) RecordHeartbeat(ctx context.Context, nodeID string, ready bool) error {
-	tag, err := t.tx.Exec(ctx, `UPDATE nodes SET ready=$2, last_seen_at=now() WHERE id=$1`, nodeID, ready)
+// RecordHeartbeat stores the node's readiness, the proxy generation it
+// serves, and the server's receive time; the node's own clock is not
+// trusted (docs/07 section 4).
+func (t *Tx) RecordHeartbeat(ctx context.Context, nodeID string, ready bool, proxyGeneration int64) error {
+	tag, err := t.tx.Exec(ctx, `UPDATE nodes SET ready=$2, proxy_generation=$3, last_seen_at=now() WHERE id=$1`, nodeID, ready, proxyGeneration)
 	if err != nil {
 		return mapErr(err)
 	}

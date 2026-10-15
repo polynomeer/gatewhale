@@ -151,3 +151,40 @@ func (t *Tx) Now(ctx context.Context) (time.Time, error) {
 	err := t.tx.QueryRow(ctx, `SELECT now()`).Scan(&now)
 	return now, mapErr(err)
 }
+
+// LockPolicy locks a policy row, serializing deployment changes of the
+// policy (docs/05 section 6).
+func (t *Tx) LockPolicy(ctx context.Context, policyID string) error {
+	err := t.tx.QueryRow(ctx, `SELECT 1 FROM policies WHERE id=$1 FOR UPDATE`, policyID).Scan(new(int))
+	return mapErr(err)
+}
+
+// LockDeploymentWait locks a deployment row, waiting for a worker that
+// holds it.
+func (t *Tx) LockDeploymentWait(ctx context.Context, id string) (DeploymentRow, error) {
+	if err := t.tx.QueryRow(ctx, `SELECT 1 FROM deployments WHERE id=$1 FOR UPDATE`, id).Scan(new(int)); err != nil {
+		return DeploymentRow{}, mapErr(err)
+	}
+	return t.GetDeployment(ctx, id)
+}
+
+// NodesOffGeneration returns the nodes, of those given, whose proxy
+// generation differs from the site's current one. A bundle is built for the
+// site's generation, so such nodes could not apply it (docs/07 section 3).
+func (t *Tx) NodesOffGeneration(ctx context.Context, siteID string, nodeIDs []string) ([]string, error) {
+	rows, err := t.tx.Query(ctx, `SELECT n.id FROM nodes n JOIN sites s ON s.id=$1
+		WHERE n.id = ANY($2::uuid[]) AND n.proxy_generation <> s.proxy_generation ORDER BY n.id`, siteID, nodeIDs)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, mapErr(err)
+		}
+		out = append(out, id)
+	}
+	return out, mapErr(rows.Err())
+}
