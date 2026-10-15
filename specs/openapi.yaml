@@ -1384,7 +1384,7 @@ components:
                 format: uuid
               exact_path:
                 type: string
-                pattern: '^/([A-Za-z0-9._~!$&()*+=:@-]+/?)*$'
+                pattern: '^/([A-Za-z0-9._~!$&()*+=:@-]+(/[A-Za-z0-9._~!$&()*+=:@-]+)*/?)?$'
                 maxLength: 8192
               method:
                 type: string
@@ -1634,7 +1634,7 @@ components:
           - segment_prefix
         path_value:
           type: string
-          pattern: ^/[^?#]*$
+          pattern: '^/([A-Za-z0-9._~!$&()*+=:@-]+(/[A-Za-z0-9._~!$&()*+=:@-]+)*/?)?$'
           maxLength: 8192
         origin_ref:
           type: string
@@ -1661,7 +1661,7 @@ components:
           - segment_prefix
         path_value:
           type: string
-          pattern: ^/[^?#]*$
+          pattern: '^/([A-Za-z0-9._~!$&()*+=:@-]+(/[A-Za-z0-9._~!$&()*+=:@-]+)*/?)?$'
           maxLength: 8192
         origin_ref:
           type: string

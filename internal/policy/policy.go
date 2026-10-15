@@ -229,7 +229,7 @@ func isControl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 
 // pathChars is RFC 3986 pchar without percent-encoding and without the
 // quote, comma, and semicolon characters that delimit SecLang operators and
 // action lists. specs/policy.schema.json carries the same pattern.
-var pathChars = regexp.MustCompile(`^/([A-Za-z0-9._~!$&()*+=:@-]+/?)*$`)
+var pathChars = regexp.MustCompile(`^/([A-Za-z0-9._~!$&()*+=:@-]+(/[A-Za-z0-9._~!$&()*+=:@-]+)*/?)?$`)
 
 // exactPath accepts only paths the proxy forwards unchanged after its path
 // normalization (docs/04 section 5): unreserved and a few sub-delimiter

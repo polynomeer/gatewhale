@@ -149,10 +149,12 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
   - 증거: `make check` 통과(T32 거부 25가지, 예외 의미 검증, 스키마 사본 일치, 예제 정책 검증, 오류에 값 미포함, CRS 탐지 규칙 281개 고정)입니다. 스키마 라이브러리는 ADR013입니다. `make test-integration GW_MESSAGE_TIMEOUT=1s`는 검토 반영 전 코드에서 통과 115개, 실패 0개였고 반영 후에는 미실행입니다(반영은 예외 검증과 오류 문구만 바꾸며 개발 정책에는 예외가 없습니다). invariant-reviewer 위반 없음, 지적 4건(경로 문자, 카운터 규칙, 대소문자 중복, 오류의 값 반복)을 반영했습니다. OQ06은 합성 요청으로 정했습니다.
 - [x] S3-02 정규화 JSON 바이트와 SHA 256 해시를 단일 서버 구현으로 고정합니다.
   - 증거: `make check` 통과(서식 변형 불변, UTF-16 키 순서, 정수 규칙, 모호한 입력 거부, 멱등성, 예제 해시 고정 시험), 예제 해시 8d2eb6a9는 Python 표준 json 정렬 직렬화와 같습니다. `make test-integration GW_MESSAGE_TIMEOUT=1s RUN='TestT01NormalRequests|TestS1T01NormalRequests|TestS1T31'` 통과 10개, 실패 0개이고 엔진 policy_hash가 정규화 해시로 바뀌었습니다. 전체 통합 시험은 미실행입니다. invariant-reviewer 위반 없음, Validate와 Canonical의 입력 차이 1건을 반영했습니다.
-- [ ] S3-03 호스트 정확 일치와 exact 및 segment_prefix 라우트 선택과 fuzz 대상을 구현합니다.
+- [x] S3-03 호스트 정확 일치와 exact 및 segment_prefix 라우트 선택과 fuzz 대상을 구현합니다.
+  - 증거: `make check` 통과(docs/05 1절 사례, 등록 거부, 개발 Envoy 사이트 라우트의 YAML 파싱 기반 순서와 정합 시험), `go test -fuzz FuzzSelect -fuzztime 60s` 통과(Select, 문서 기준 구현, Ordered 첫 일치가 일치)입니다. Envoy 설정은 바뀌지 않아 통합 시험은 미실행입니다. invariant-reviewer 위반 없음, 지적 3건(순서 시험의 느슨한 파싱, 계약 차이, 경로 패턴의 역추적 위험)을 반영했습니다.
 - [ ] S3-04 경로와 메서드와 규칙과 대상으로 제한한 예외 생성과 만료 집합 사전 컴파일을 구현합니다. T21과 T22입니다.
   - 추가 범위: 보안 이벤트의 필드 이름 마스킹을 정책에 선언한 필드 이름 허용 목록으로 바꿉니다. 현재 길이와 숫자 수 기준은 숫자가 적은 짧은 토큰을 남길 수 있습니다(S2-07 검토, docs/09 6절).
 - [ ] S3-05 번호 붙은 PostgreSQL 마이그레이션과 불변 트리거 및 복합 외래 키를 구현합니다.
+  - 추가 범위: routes.path_value와 sites.hostname에 routing.NewTable과 같은 문자, 길이, 소문자 CHECK를 둡니다. 지금 DDL 초안은 앞의 `/`만 확인합니다(S3-03 검토).
 - [ ] S3-06 사이트와 정책 및 버전 유스케이스와 같은 트랜잭션의 감사 기록 및 멱등키를 구현합니다.
 - [ ] S3-07 OIDC Bearer 인증과 사이트 역할 및 problem+json 오류를 구현합니다. T23의 관리 API 부분입니다.
 - [ ] S3-08 비동기 검증과 배포 생성 및 outbox와 진행 중 배포 단일 제약을 구현합니다. T24입니다.
