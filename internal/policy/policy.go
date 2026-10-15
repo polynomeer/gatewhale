@@ -9,21 +9,42 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
+	"time"
 )
 
 // Policy is one route's inspection specification, the content of a policy
 // version (specs/policy.schema.json, docs/05 section 2).
 type Policy struct {
-	SchemaVersion  int               `json:"schema_version"`
-	SiteID         string            `json:"site_id"`
-	RouteID        string            `json:"route_id"`
-	Mode           string            `json:"mode"`
-	FailureMode    string            `json:"failure_mode"`
-	CRS            CRS               `json:"crs"`
-	Limits         Limits            `json:"limits"`
-	AllowedMethods []string          `json:"allowed_methods"`
-	ContentTypes   []string          `json:"content_types"`
-	Exceptions     []json.RawMessage `json:"exceptions"`
+	SchemaVersion  int         `json:"schema_version"`
+	SiteID         string      `json:"site_id"`
+	RouteID        string      `json:"route_id"`
+	Mode           string      `json:"mode"`
+	FailureMode    string      `json:"failure_mode"`
+	CRS            CRS         `json:"crs"`
+	Limits         Limits      `json:"limits"`
+	AllowedMethods []string    `json:"allowed_methods"`
+	ContentTypes   []string    `json:"content_types"`
+	Exceptions     []Exception `json:"exceptions"`
+}
+
+// Exception removes one CRS detection rule for one field on one exact path
+// and method until it expires (docs/05 section 4).
+type Exception struct {
+	ID        string `json:"id"`
+	ExactPath string `json:"exact_path"`
+	Method    string `json:"method"`
+	RuleID    int    `json:"rule_id"`
+	Target    Target `json:"target"`
+	Reason    string `json:"reason"`
+	Owner     string `json:"owner"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+// Target names a Coraza collection and one field in it.
+type Target struct {
+	Collection string `json:"collection"`
+	Name       string `json:"name"`
 }
 
 // CRS selects the rule set sensitivity.
@@ -46,16 +67,27 @@ type Limits struct {
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// Parse decodes and validates one policy document. Unknown fields, keys that
-// differ from the schema names only in case, duplicate keys, trailing data,
-// and values outside the schema are errors, so the enforced policy is exactly
-// the one a reviewer reads. Features the engine cannot provide yet
-// (exceptions) are rejected rather than ignored (docs/02 section 5). The
-// structural limits json_depth, json_keys, and field_* are range-checked and
-// enforced from S2-01 and S2-02. Full schema and semantic validation of stored
-// versions is S3-01.
-func Parse(b []byte) (Policy, error) {
+// Validate decodes one policy document and checks it completely, as the
+// management API, gatewhalectl, and the engine all must (docs/05 section 2):
+//
+//  1. duplicate keys anywhere, and keys that differ from schema names, are
+//     refused before decoding, because encoding/json keeps the last
+//     duplicate and matches names case-insensitively;
+//  2. the document must satisfy specs/policy.schema.json (ADR013), which
+//     closes every object, so no SecLang, include, URL, or other field can
+//     be added, and failure_mode can only be fail_closed;
+//  3. semantic rules the schema cannot express: lowercase UUIDs, exception
+//     rule IDs that are pinned CRS detection rules, field names that cannot
+//     break the generated rule configuration, exact normalized paths,
+//     methods the policy allows, unique exceptions, and expiry after now in
+//     UTC.
+//
+// Errors name the field and rule only; the document is the caller's own.
+func Validate(b []byte, now time.Time) (Policy, error) {
 	if err := checkKeys(b); err != nil {
+		return Policy{}, fmt.Errorf("policy: %w", err)
+	}
+	if err := validateSchema(b); err != nil {
 		return Policy{}, fmt.Errorf("policy: %w", err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -67,8 +99,22 @@ func Parse(b []byte) (Policy, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Policy{}, errors.New("policy: trailing data after the policy object")
 	}
-	if err := p.validate(); err != nil {
+	if err := p.validate(now); err != nil {
 		return Policy{}, fmt.Errorf("policy %s: %w", p.RouteID, err)
+	}
+	return p, nil
+}
+
+// Parse validates a policy for the engine to enforce now. Exceptions pass
+// validation but are not applied before S3-04, so a policy that has any is
+// refused rather than enforced without them (docs/02 section 5).
+func Parse(b []byte) (Policy, error) {
+	p, err := Validate(b, time.Now())
+	if err != nil {
+		return Policy{}, err
+	}
+	if len(p.Exceptions) != 0 {
+		return Policy{}, fmt.Errorf("policy %s: exceptions are not applied yet (S3-04)", p.RouteID)
 	}
 	return p, nil
 }
@@ -81,7 +127,7 @@ func Hash(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (p Policy) validate() error {
+func (p Policy) validate(now time.Time) error {
 	switch {
 	case p.SchemaVersion != 1:
 		return fmt.Errorf("schema_version %d, want 1", p.SchemaVersion)
@@ -108,8 +154,104 @@ func (p Policy) validate() error {
 	if err := uniqueIn("content_types", p.ContentTypes, 3, "application/json", "application/x-www-form-urlencoded", "multipart/form-data"); err != nil {
 		return err
 	}
-	if len(p.Exceptions) != 0 {
-		return errors.New("exceptions are not supported yet (S3-04)")
+	return p.validateExceptions(now)
+}
+
+// Field names in exception targets become part of the generated rule
+// configuration, so they may only use characters with no meaning in SecLang
+// target syntax (no ':', '|', ',', ';', '!', '/', quotes, or spaces).
+var targetNames = map[string]*regexp.Regexp{
+	"ARGS":            regexp.MustCompile(`^[A-Za-z0-9_.\-\[\]]{1,128}$`),
+	"ARGS_GET":        regexp.MustCompile(`^[A-Za-z0-9_.\-\[\]]{1,128}$`),
+	"ARGS_POST":       regexp.MustCompile(`^[A-Za-z0-9_.\-\[\]]{1,128}$`),
+	"REQUEST_HEADERS": regexp.MustCompile(`^[a-z0-9-]{1,128}$`),
+	"REQUEST_COOKIES": regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,128}$`),
+}
+
+func (p Policy) validateExceptions(now time.Time) error {
+	allowed := map[string]bool{}
+	for _, m := range p.AllowedMethods {
+		allowed[m] = true
+	}
+	ids := map[string]bool{}
+	scopes := map[string]bool{}
+	for i, e := range p.Exceptions {
+		at := fmt.Sprintf("exceptions[%d]", i)
+		if !uuidPattern.MatchString(e.ID) {
+			return fmt.Errorf("%s.id is not a lowercase UUID", at)
+		}
+		if ids[e.ID] {
+			return fmt.Errorf("%s.id repeats an earlier exception", at)
+		}
+		ids[e.ID] = true
+		if err := exactPath(e.ExactPath); err != nil {
+			return fmt.Errorf("%s.exact_path: %w", at, err)
+		}
+		if !allowed[e.Method] {
+			return fmt.Errorf("%s.method %s is not in allowed_methods", at, e.Method)
+		}
+		if !detectionRuleIDs()[e.RuleID] {
+			return fmt.Errorf("%s.rule_id %d is not a detection rule of the pinned CRS", at, e.RuleID)
+		}
+		pattern, ok := targetNames[e.Target.Collection]
+		if !ok {
+			return fmt.Errorf("%s.target.collection %q is not supported", at, e.Target.Collection)
+		}
+		if !pattern.MatchString(e.Target.Name) {
+			return fmt.Errorf("%s.target.name has characters not allowed for %s", at, e.Target.Collection)
+		}
+		// Coraza compares target names case-insensitively, so names that
+		// differ only in case are the same exception.
+		scope := strings.Join([]string{e.ExactPath, e.Method, fmt.Sprint(e.RuleID), e.Target.Collection, strings.ToLower(e.Target.Name)}, "\x00")
+		if scopes[scope] {
+			return fmt.Errorf("%s repeats the path, method, rule, and target of an earlier exception", at)
+		}
+		scopes[scope] = true
+		for field, v := range map[string]string{"reason": e.Reason, "owner": e.Owner} {
+			if strings.ContainsFunc(v, isControl) {
+				return fmt.Errorf("%s.%s contains control characters", at, field)
+			}
+		}
+		if !strings.HasSuffix(e.ExpiresAt, "Z") {
+			return fmt.Errorf("%s.expires_at must be UTC (Z)", at)
+		}
+		exp, err := time.Parse(time.RFC3339, e.ExpiresAt)
+		if err != nil {
+			return fmt.Errorf("%s.expires_at is not an RFC 3339 time", at)
+		}
+		if !exp.After(now) {
+			return fmt.Errorf("%s.expires_at is not in the future", at)
+		}
+	}
+	return nil
+}
+
+func isControl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) }
+
+// pathChars is RFC 3986 pchar without percent-encoding and without the
+// quote, comma, and semicolon characters that delimit SecLang operators and
+// action lists. specs/policy.schema.json carries the same pattern.
+var pathChars = regexp.MustCompile(`^/([A-Za-z0-9._~!$&()*+=:@-]+/?)*$`)
+
+// exactPath accepts only paths the proxy forwards unchanged after its path
+// normalization (docs/04 section 5): unreserved and a few sub-delimiter
+// characters, no percent-encoding, and no empty, dot, or dot-dot segments,
+// so an exception names a path that reaches the engine in that spelling
+// and its value cannot change the syntax of generated rule configuration.
+func exactPath(p string) error {
+	if !pathChars.MatchString(p) {
+		return errors.New("must be / followed by segments of letters, digits, and -._~!$&()*+=:@")
+	}
+	// A trailing slash is a distinct, valid path; an empty segment
+	// elsewhere is "//", which the proxy does not merge (merge_slashes off).
+	segs := strings.Split(p[1:], "/")
+	for i, seg := range segs {
+		if seg == "" && i < len(segs)-1 {
+			return errors.New("must not contain empty segments")
+		}
+		if seg == "." || seg == ".." {
+			return errors.New("must not contain . or .. segments")
+		}
 	}
 	return nil
 }
@@ -178,7 +320,7 @@ func set(names ...string) map[string]bool {
 
 // checkKeys walks the document and rejects duplicate keys in any object and
 // keys that are not exact schema names in the top-level, crs, and limits
-// objects. Exceptions are rejected as a whole by validate for now.
+// objects; the schema closes the exception objects.
 func checkKeys(b []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()

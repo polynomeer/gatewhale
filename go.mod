@@ -7,6 +7,7 @@ toolchain go1.26.0
 require (
 	github.com/corazawaf/coraza/v3 v3.8.1
 	github.com/envoyproxy/go-control-plane/envoy v1.39.0
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/net v0.58.0
 	google.golang.org/grpc v1.82.0
 	google.golang.org/protobuf v1.36.11

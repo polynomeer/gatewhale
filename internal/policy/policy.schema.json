@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gatewhale.example/schemas/policy-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "site_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "route_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "detect_only",
+        "block"
+      ]
+    },
+    "failure_mode": {
+      "const": "fail_closed"
+    },
+    "crs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "paranoia_level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "inbound_threshold": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 5
+        }
+      },
+      "required": [
+        "paranoia_level",
+        "inbound_threshold"
+      ]
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "body_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 262144
+        },
+        "json_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "json_keys": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "field_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "field_name_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "field_value_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536
+        },
+        "multipart_parts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "multipart_header_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        }
+      },
+      "required": [
+        "body_bytes",
+        "json_depth",
+        "json_keys",
+        "field_count",
+        "field_name_bytes",
+        "field_value_bytes",
+        "multipart_parts",
+        "multipart_header_bytes"
+      ]
+    },
+    "allowed_methods": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "GET",
+          "HEAD",
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE",
+          "OPTIONS"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 7,
+      "uniqueItems": true
+    },
+    "content_types": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "application/json",
+          "application/x-www-form-urlencoded",
+          "multipart/form-data"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 3,
+      "uniqueItems": true
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "exact_path": {
+            "type": "string",
+            "pattern": "^/([A-Za-z0-9._~!$&()*+=:@-]+/?)*$",
+            "maxLength": 8192
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "HEAD",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE",
+              "OPTIONS"
+            ]
+          },
+          "rule_id": {
+            "type": "integer",
+            "minimum": 900000,
+            "maximum": 999999
+          },
+          "target": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "collection": {
+                "type": "string",
+                "enum": [
+                  "ARGS",
+                  "ARGS_GET",
+                  "ARGS_POST",
+                  "REQUEST_HEADERS",
+                  "REQUEST_COOKIES"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "collection",
+              "name"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 1000
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "exact_path",
+          "method",
+          "rule_id",
+          "target",
+          "reason",
+          "owner",
+          "expires_at"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 100
+    }
+  },
+  "required": [
+    "schema_version",
+    "site_id",
+    "route_id",
+    "mode",
+    "failure_mode",
+    "crs",
+    "limits",
+    "allowed_methods",
+    "content_types",
+    "exceptions"
+  ],
+  "description": "GateWhale v0.1 정책입니다. 참조 소속과 규칙 존재 및 UTC 만료와 필드 매핑은 서버 의미 검증이 추가로 필요합니다."
+}
