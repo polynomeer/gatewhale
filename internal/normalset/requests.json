@@ -1,0 +1,158 @@
+{
+ "description": "GateWhale normal regression set: synthetic benign requests (OQ06). Each must be delivered unchanged under the dev root policy. Bodies are UTF-8 text. Multipart requests carry form fields only: file parts are refused by design (docs/04 section 4). Line breaks inside multipart values are CRLF, as browsers send them.",
+ "requests": [
+  {
+   "name": "home page",
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "name": "search plain",
+   "method": "GET",
+   "path": "/search?q=whale+watching&page=2&sort=recent"
+  },
+  {
+   "name": "search apostrophe name",
+   "method": "GET",
+   "path": "/search?q=O%27Brien+family+history"
+  },
+  {
+   "name": "search korean",
+   "method": "GET",
+   "path": "/search?q=%EA%B3%A0%EB%9E%98+%EA%B4%80%EC%B0%B0+%ED%88%AC%EC%96%B4"
+  },
+  {
+   "name": "search price range",
+   "method": "GET",
+   "path": "/products?min_price=10&max_price=250&category=outdoor&in_stock=true"
+  },
+  {
+   "name": "pagination cursor",
+   "method": "GET",
+   "path": "/api/articles?limit=20&cursor=eyJpZCI6MTIzfQ"
+  },
+  {
+   "name": "date filter",
+   "method": "GET",
+   "path": "/api/events?from=2026-10-01T00:00:00Z&to=2026-10-15T23:59:59Z"
+  },
+  {
+   "name": "email lookup",
+   "method": "GET",
+   "path": "/api/users?email=jane.doe%40example.com"
+  },
+  {
+   "name": "url parameter",
+   "method": "GET",
+   "path": "/share?target=https%3A%2F%2Fexample.com%2Fblog%2Fpost-42"
+  },
+  {
+   "name": "static asset",
+   "method": "GET",
+   "path": "/assets/app.3f9c2a.js"
+  },
+  {
+   "name": "json create article",
+   "method": "POST",
+   "path": "/api/articles",
+   "content_type": "application/json",
+   "body": "{\"title\": \"Spring migration of grey whales\", \"tags\": [\"whales\", \"migration\"], \"draft\": false, \"word_count\": 812}"
+  },
+  {
+   "name": "json update profile",
+   "method": "POST",
+   "path": "/api/profile",
+   "content_type": "application/json",
+   "body": "{\"display_name\": \"Min-jun Kim\", \"bio\": \"Marine biologist. I study cetacean communication.\", \"timezone\": \"Asia/Seoul\"}"
+  },
+  {
+   "name": "json korean text",
+   "method": "POST",
+   "path": "/api/comments",
+   "content_type": "application/json",
+   "body": "{\"article_id\": 42, \"text\": \"정말 유익한 글이네요. 다음 투어 일정도 알려주세요!\"}"
+  },
+  {
+   "name": "json nested order",
+   "method": "POST",
+   "path": "/api/orders",
+   "content_type": "application/json",
+   "body": "{\"customer\": {\"id\": \"c-1001\", \"name\": \"Ana Souza\"}, \"items\": [{\"sku\": \"TOUR-STD\", \"qty\": 2, \"price\": 89.5}, {\"sku\": \"BINOC-01\", \"qty\": 1, \"price\": 49.0}], \"notes\": \"Please call before 9am.\"}"
+  },
+  {
+   "name": "json markdown",
+   "method": "POST",
+   "path": "/api/articles",
+   "content_type": "application/json",
+   "body": "{\"title\": \"Packing list\", \"body\": \"## What to bring\\n\\n- Rain jacket\\n- Sunscreen (SPF 50)\\n- A *good* camera\\n\\nSee [the guide](https://example.com/guide) for more.\"}"
+  },
+  {
+   "name": "json long text",
+   "method": "POST",
+   "path": "/api/feedback",
+   "content_type": "application/json",
+   "body": "{\"rating\": 5, \"message\": \"The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast. The crew was friendly and knowledgeable, and we saw three humpbacks near the coast.\"}"
+  },
+  {
+   "name": "json numbers and nulls",
+   "method": "POST",
+   "path": "/api/metrics",
+   "content_type": "application/json",
+   "body": "{\"lat\": 37.5665, \"lon\": 126.978, \"depth_m\": null, \"readings\": [1.5, 2.25, -0.75], \"ok\": true}"
+  },
+  {
+   "name": "form login",
+   "method": "POST",
+   "path": "/login",
+   "content_type": "application/x-www-form-urlencoded",
+   "body": "username=jane.doe&remember_me=on"
+  },
+  {
+   "name": "form contact",
+   "method": "POST",
+   "path": "/contact",
+   "content_type": "application/x-www-form-urlencoded",
+   "body": "name=Ana+Souza&email=ana%40example.com&subject=Group+booking&message=Hello%2C+we+are+a+group+of+12.+Is+the+morning+tour+available+next+Saturday%3F"
+  },
+  {
+   "name": "form newsletter",
+   "method": "POST",
+   "path": "/newsletter",
+   "content_type": "application/x-www-form-urlencoded",
+   "body": "email=reader%40example.org&lang=ko"
+  },
+  {
+   "name": "form search",
+   "method": "POST",
+   "path": "/search",
+   "content_type": "application/x-www-form-urlencoded",
+   "body": "q=best+time+to+see+whales&region=east-coast"
+  },
+  {
+   "name": "multipart form fields",
+   "method": "POST",
+   "path": "/api/reports",
+   "content_type": "multipart/form-data; boundary=----gatewhale-normal-boundary",
+   "body": "------gatewhale-normal-boundary\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nQuarterly report\r\n------gatewhale-normal-boundary\r\nContent-Disposition: form-data; name=\"summary\"\r\n\r\nRevenue grew 12% in Q3.\r\nCosts were flat.\r\n------gatewhale-normal-boundary\r\nContent-Disposition: form-data; name=\"visibility\"\r\n\r\nteam\r\n------gatewhale-normal-boundary--\r\n"
+  },
+  {
+   "name": "empty json object",
+   "method": "POST",
+   "path": "/api/ping",
+   "content_type": "application/json",
+   "body": "{}"
+  },
+  {
+   "name": "json array",
+   "method": "POST",
+   "path": "/api/batch",
+   "content_type": "application/json",
+   "body": "[{\"id\": 1}, {\"id\": 2}, {\"id\": 3}]"
+  },
+  {
+   "name": "query with plus and hyphen",
+   "method": "GET",
+   "path": "/search?q=c%2B%2B+tutorial+-video&lang=en-US"
+  }
+ ]
+}
