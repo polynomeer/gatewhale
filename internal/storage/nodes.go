@@ -20,8 +20,10 @@ type Delivery struct {
 	DeadlineAt                                            time.Time
 }
 
-// PendingDeliveries returns a node's unacknowledged, unexpired commands
-// (at most limit, oldest first) and the node's highest generation.
+// PendingDeliveries returns a node's unacknowledged, unexpired commands of
+// deployments still in progress (at most limit, oldest first) and the
+// node's highest generation. Once a deployment fails, its remaining
+// commands are withdrawn, so no node activates a failed rollout.
 func (t *Tx) PendingDeliveries(ctx context.Context, nodeID string, limit int) ([]Delivery, int64, error) {
 	var gen int64
 	if err := t.tx.QueryRow(ctx, `SELECT coalesce(max(generation),0) FROM node_deliveries WHERE node_id=$1`, nodeID).Scan(&gen); err != nil {
@@ -30,6 +32,7 @@ func (t *Tx) PendingDeliveries(ctx context.Context, nodeID string, limit int) ([
 	rows, err := t.tx.Query(ctx, `SELECT d.delivery_id, d.deployment_id, d.site_id, d.policy_id, d.version_id, d.phase, d.bundle_digest,
 			d.proxy_generation, d.generation, d.deadline_at
 		FROM node_deliveries d
+		JOIN deployments dep ON dep.id = d.deployment_id AND dep.state IN ('PREPARING','CANARY','ROLLING_OUT')
 		WHERE d.node_id = $1 AND d.deadline_at > now()
 		  AND NOT EXISTS (SELECT 1 FROM node_acks a WHERE a.delivery_id = d.delivery_id)
 		ORDER BY d.generation, d.created_at LIMIT $2`, nodeID, limit)

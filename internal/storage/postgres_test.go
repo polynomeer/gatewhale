@@ -113,7 +113,7 @@ func seed(t *testing.T, c *pgx.Conn) {
 func TestMigrateFreshThenIdempotent(t *testing.T) {
 	c := freshDB(t)
 	done, err := Migrate(ctx, c)
-	if err != nil || len(done) != 2 || done[0] != 1 || done[1] != 2 {
+	if err != nil || len(done) != 3 || done[0] != 1 || done[2] != 3 {
 		t.Fatalf("first run applied %v, %v", done, err)
 	}
 	done, err = Migrate(ctx, c)
@@ -168,7 +168,9 @@ func TestOneRunningDeploymentPerPolicy(t *testing.T) {
 	first := "00000000-0000-4000-8000-0000000000d1"
 	mustExec(t, c, insert, first, siteA, policyA, verA, hashOf(canonical), valA, "CREATED")
 	mustFail(t, c, "second running deployment", insert, "00000000-0000-4000-8000-0000000000d2", siteA, policyA, verA, hashOf(canonical), valA, "PREPARING")
-	mustExec(t, c, `UPDATE deployments SET state = 'SUCCEEDED' WHERE id = $1`, first)
+	for _, st := range []string{"PREPARING", "CANARY", "ROLLING_OUT", "SUCCEEDED"} {
+		mustExec(t, c, `UPDATE deployments SET state = $2 WHERE id = $1`, first, st)
+	}
 	mustExec(t, c, insert, "00000000-0000-4000-8000-0000000000d3", siteA, policyA, verA, hashOf(canonical), valA, "CREATED")
 }
 
@@ -233,4 +235,31 @@ func TestBundleAndDeliveryIntegrity(t *testing.T) {
 	if _, err := c.Exec(ctx, `DELETE FROM bundles`); err == nil {
 		t.Fatal("a stored bundle was deleted")
 	}
+}
+
+// The database allows only the transitions of docs/05 section 6 and keeps
+// finished deployments as they ended (migration 0003).
+func TestDeploymentTransitions(t *testing.T) {
+	c := migrated(t)
+	seed(t, c)
+	mustExec(t, c, `INSERT INTO validations (id,version_id,content_hash,status) VALUES ($1,$2,$3,'passed')`, valA, verA, hashOf(canonical))
+	const dep = "00000000-0000-4000-8000-0000000000d9"
+	mustExec(t, c, `INSERT INTO deployments (id,site_id,policy_id,version_id,content_hash,validation_id,kind,state,created_by,reason)
+		VALUES ($1,$2,$3,$4,$5,$6,'rollout','CREATED','t','deploy')`, dep, siteA, policyA, verA, hashOf(canonical), valA)
+	refused := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := c.Exec(ctx, sql, args...); err == nil {
+			t.Fatalf("allowed: %s %v", sql, args)
+		}
+	}
+	refused(`UPDATE deployments SET state='SUCCEEDED' WHERE id=$1`, dep)
+	refused(`UPDATE deployments SET state='CANARY' WHERE id=$1`, dep)
+	refused(`UPDATE deployments SET state='FAILED' WHERE id=$1`, dep)
+	refused(`UPDATE deployments SET failure_reason='node_rejected' WHERE id=$1`, dep)
+	refused(`UPDATE deployments SET version_id=$2 WHERE id=$1`, dep, verB)
+	refused(`DELETE FROM deployments WHERE id=$1`, dep)
+	mustExec(t, c, `UPDATE deployments SET state='PREPARING' WHERE id=$1`, dep)
+	mustExec(t, c, `UPDATE deployments SET state='FAILED', failure_reason='deadline_exceeded' WHERE id=$1`, dep)
+	refused(`UPDATE deployments SET state='PREPARING', failure_reason=NULL WHERE id=$1`, dep)
+	refused(`UPDATE deployments SET failure_reason='internal_error' WHERE id=$1`, dep)
 }

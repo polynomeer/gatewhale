@@ -2030,6 +2030,17 @@ components:
           - SUCCEEDED
           - FAILED
           - CANCELLED
+        failure_reason:
+          description: Why a FAILED deployment failed; null in every other state.
+          type:
+          - string
+          - 'null'
+          enum:
+          - node_rejected
+          - deadline_exceeded
+          - rollback_requested
+          - internal_error
+          - null
         nodes:
           type: array
           items:
@@ -2050,6 +2061,7 @@ components:
       - kind
       - rollback_of
       - state
+      - failure_reason
       - nodes
       - created_at
       - reason

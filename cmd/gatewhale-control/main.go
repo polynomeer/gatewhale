@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/polynomeer/gatewhale/internal/api"
+	"github.com/polynomeer/gatewhale/internal/bundle"
 	"github.com/polynomeer/gatewhale/internal/control"
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/corazaadapter"
@@ -48,6 +49,8 @@ func run(args []string) error {
 	audience := fs.String("oidc-audience", "", "expected token audience (required)")
 	jwksURL := fs.String("oidc-jwks-url", "", "JWKS URL; when empty it is discovered from the issuer")
 	owners := fs.String("install-owners", "", "comma-separated subjects allowed to create sites")
+	signingKey := fs.String("bundle-signing-key", "", "Ed25519 bundle signing key file (owner-only permissions; required)")
+	canaryWindow := fs.Duration("canary-window", control.DefaultRollout.CanaryWindow, "time the canary node runs a new version before the rest activate it")
 	nodeListen := fs.String("node-listen", "", "mTLS node API listen address; empty disables it")
 	nodeCert := fs.String("node-tls-cert", "", "node API server certificate file")
 	nodeKey := fs.String("node-tls-key", "", "node API server private key file")
@@ -61,6 +64,16 @@ func run(args []string) error {
 	}
 	if (*tlsCert == "") != (*tlsKey == "") {
 		return errors.New("-tls-cert and -tls-key go together")
+	}
+	if *signingKey == "" {
+		return errors.New("-bundle-signing-key is required")
+	}
+	if *canaryWindow < 0 {
+		return errors.New("-canary-window must not be negative")
+	}
+	signer, err := bundle.LoadSigner(*signingKey)
+	if err != nil {
+		return err
 	}
 	if *tlsCert == "" && !loopback(*listen) {
 		// Bearer tokens are credentials; plain HTTP is for local use only.
@@ -145,7 +158,12 @@ func run(args []string) error {
 	if err != nil || svc.SetCursorKey(cursorKey) != nil {
 		return errors.New("GW_CURSOR_KEY must be at least 32 bytes in hex")
 	}
+	svc.SetBundleSigner(signer)
+	rollout := control.DefaultRollout
+	rollout.CanaryWindow = *canaryWindow
+	svc.SetRollout(rollout)
 	go runOutbox(ctx, svc, log)
+	go runRollouts(ctx, svc, log)
 	srv := &http.Server{
 		Addr:              *listen,
 		Handler:           api.NewServer(svc, api.OIDC{Verifier: verifier}, strings.Split(*owners, ","), log).Handler(),
@@ -209,6 +227,22 @@ func loopback(addr string) bool {
 
 // runOutbox processes outbox messages until ctx ends, polling once a
 // second when there is nothing to do.
+// runRollouts advances running deployments once a second.
+func runRollouts(ctx context.Context, svc *control.Service, log *slog.Logger) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		if _, err := svc.AdvanceDeployments(ctx); err != nil && ctx.Err() == nil {
+			log.Error("deployment advance failed; will retry", slog.String("error", err.Error()))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 func runOutbox(ctx context.Context, svc *control.Service, log *slog.Logger) {
 	for ctx.Err() == nil {
 		found, err := svc.ProcessOutbox(ctx)

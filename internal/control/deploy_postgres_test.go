@@ -205,7 +205,7 @@ func TestDeployments(t *testing.T) {
 	}
 
 	// A validation that has not passed cannot be deployed.
-	f.pool.Exec(ctx, `UPDATE deployments SET state = 'SUCCEEDED' WHERE id = $1`, d.ID)
+	finish(t, f, d.ID, "SUCCEEDED")
 	v2 := f.validate(t, "val2")
 	notYet := in
 	notYet.ValidationID = v2.ID
@@ -263,7 +263,7 @@ func TestRollbackTargetsAnEarlierSucceededVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.pool.Exec(ctx, `UPDATE deployments SET state='SUCCEEDED' WHERE id=$1`, d1.ID)
+	finish(t, f, d1.ID, "SUCCEEDED")
 
 	b, _ := os.ReadFile("../../examples/policy.detect-only.json")
 	var doc map[string]any
@@ -281,7 +281,7 @@ func TestRollbackTargetsAnEarlierSucceededVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.pool.Exec(ctx, `UPDATE deployments SET state='FAILED' WHERE id=$1`, d2.ID)
+	finish(t, f, d2.ID, "FAILED")
 
 	var ve *ValidationError
 	for name, in := range map[string]RollbackInput{
@@ -297,8 +297,28 @@ func TestRollbackTargetsAnEarlierSucceededVersion(t *testing.T) {
 		t.Fatalf("rollback = %+v, %v", r, err)
 	}
 	// Version two never succeeded, so rolling "back" to it is refused.
-	f.pool.Exec(ctx, `UPDATE deployments SET state='SUCCEEDED' WHERE id=$1`, r.ID)
+	finish(t, f, r.ID, "SUCCEEDED")
 	if _, err := f.svc.CreateRollback(ctx, alice, idem("r2"), r.ID, RollbackInput{TargetVersionID: v2.ID, ValidationID: val2.ID, Reason: "never succeeded before"}); !errors.As(err, &ve) {
 		t.Fatalf("rollback to a never-succeeded version: %v", err)
+	}
+}
+
+// finish walks a deployment through the allowed states to a final one;
+// the database refuses any shortcut (migration 0003).
+func finish(t *testing.T, f fixture, id, final string) {
+	t.Helper()
+	steps := []string{"PREPARING", "CANARY", "ROLLING_OUT", "SUCCEEDED"}
+	if final == "FAILED" {
+		steps = []string{"PREPARING"}
+	}
+	for _, st := range steps {
+		if _, err := f.pool.Exec(ctx, `UPDATE deployments SET state=$2 WHERE id=$1`, id, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if final == "FAILED" {
+		if _, err := f.pool.Exec(ctx, `UPDATE deployments SET state='FAILED', failure_reason='node_rejected' WHERE id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

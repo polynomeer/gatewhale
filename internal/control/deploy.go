@@ -123,7 +123,12 @@ func (s *Service) ProcessOutbox(ctx context.Context) (bool, error) {
 	found := false
 	var claimed *storage.OutboxMessage
 	err := s.store.InTx(ctx, func(tx *storage.Tx) (err error) {
-		m, err := tx.ClaimOutbox(ctx, []string{KindValidationRequested})
+		kinds := []string{KindValidationRequested}
+		if s.signer != nil {
+			// Without a signing key rollouts wait in the outbox.
+			kinds = append(kinds, KindDeploymentCreated)
+		}
+		m, err := tx.ClaimOutbox(ctx, kinds)
 		if err != nil || m == nil {
 			return err
 		}
@@ -136,6 +141,10 @@ func (s *Service) ProcessOutbox(ctx context.Context) (bool, error) {
 		switch m.Kind {
 		case KindValidationRequested:
 			if err := s.runValidation(ctx, tx, m.AggregateID); err != nil {
+				return err
+			}
+		case KindDeploymentCreated:
+			if err := s.startDeployment(ctx, tx, m.AggregateID); err != nil {
 				return err
 			}
 		}
@@ -151,8 +160,13 @@ func (s *Service) ProcessOutbox(ctx context.Context) (bool, error) {
 	var rerr error
 	if claimed.Attempts+1 >= MaxOutboxAttempts {
 		rerr = s.store.InTx(bg, func(tx *storage.Tx) error {
-			if claimed.Kind == KindValidationRequested {
+			switch claimed.Kind {
+			case KindValidationRequested:
 				if err := s.giveUpValidation(bg, tx, claimed.AggregateID); err != nil {
+					return err
+				}
+			case KindDeploymentCreated:
+				if err := s.giveUpDeployment(bg, tx, claimed.AggregateID); err != nil {
 					return err
 				}
 			}
@@ -267,17 +281,18 @@ type DeploymentInput struct {
 
 // DeploymentView is a deployment as the API returns it.
 type DeploymentView struct {
-	ID           string     `json:"id"`
-	SiteID       string     `json:"site_id"`
-	PolicyID     string     `json:"policy_id"`
-	VersionID    string     `json:"version_id"`
-	ValidationID string     `json:"validation_id"`
-	Kind         string     `json:"kind"`
-	RollbackOf   *string    `json:"rollback_of"`
-	State        string     `json:"state"`
-	Nodes        []NodeView `json:"nodes"`
-	CreatedAt    time.Time  `json:"created_at"`
-	Reason       string     `json:"reason"`
+	ID            string     `json:"id"`
+	SiteID        string     `json:"site_id"`
+	PolicyID      string     `json:"policy_id"`
+	VersionID     string     `json:"version_id"`
+	ValidationID  string     `json:"validation_id"`
+	Kind          string     `json:"kind"`
+	RollbackOf    *string    `json:"rollback_of"`
+	State         string     `json:"state"`
+	FailureReason *string    `json:"failure_reason"`
+	Nodes         []NodeView `json:"nodes"`
+	CreatedAt     time.Time  `json:"created_at"`
+	Reason        string     `json:"reason"`
 }
 
 // NodeView is one target node's progress.
@@ -292,8 +307,8 @@ type NodeView struct {
 
 // CreateDeployment starts a rollout of a version whose validation passed
 // for the same content (docs/07 section 3). One deployment per policy may
-// be in progress; a second one is a conflict. The rollout itself is driven
-// by node agents (S4) from the deployment.created outbox message.
+// be in progress; a second one is a conflict. The deployment.created outbox
+// message starts the rollout and AdvanceDeployments drives it.
 func (s *Service) CreateDeployment(ctx context.Context, a Actor, key string, in DeploymentInput) (DeploymentView, error) {
 	var out DeploymentView
 	for _, id := range append([]string{in.SiteID, in.PolicyID, in.VersionID, in.ValidationID}, in.TargetNodeIDs...) {
@@ -373,7 +388,7 @@ func (s *Service) GetDeployment(ctx context.Context, id string) (DeploymentView,
 
 func deploymentView(d storage.DeploymentRow) DeploymentView {
 	v := DeploymentView{ID: d.ID, SiteID: d.SiteID, PolicyID: d.PolicyID, VersionID: d.VersionID, ValidationID: d.ValidationID,
-		Kind: d.Kind, RollbackOf: d.RollbackOf, State: d.State, CreatedAt: d.CreatedAt.UTC(), Reason: d.Reason, Nodes: []NodeView{}}
+		Kind: d.Kind, RollbackOf: d.RollbackOf, State: d.State, FailureReason: d.FailureReason, CreatedAt: d.CreatedAt.UTC(), Reason: d.Reason, Nodes: []NodeView{}}
 	for _, n := range d.Nodes {
 		v.Nodes = append(v.Nodes, NodeView{NodeID: n.NodeID, DesiredVersionID: n.DesiredVersionID, ActiveVersionID: n.ActiveVersionID,
 			Phase: n.Phase, ReasonCode: n.ReasonCode, UpdatedAt: n.UpdatedAt.UTC()})

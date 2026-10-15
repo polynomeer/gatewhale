@@ -432,7 +432,7 @@ func (t *Tx) insertDeployment(ctx context.Context, id, siteID, policyID, version
 // DeploymentRow is a stored deployment with its nodes.
 type DeploymentRow struct {
 	ID, SiteID, PolicyID, VersionID, ValidationID, Kind, State, Reason string
-	RollbackOf                                                         *string
+	RollbackOf, FailureReason                                          *string
 	CreatedAt                                                          time.Time
 	Nodes                                                              []DeploymentNodeRow
 }
@@ -447,8 +447,8 @@ type DeploymentNodeRow struct {
 // GetDeployment returns a deployment and its nodes, or ErrNotFound.
 func (t *Tx) GetDeployment(ctx context.Context, id string) (DeploymentRow, error) {
 	var d DeploymentRow
-	err := t.tx.QueryRow(ctx, `SELECT id, site_id, policy_id, version_id, validation_id, kind, state, reason, rollback_of, created_at
-		FROM deployments WHERE id=$1`, id).Scan(&d.ID, &d.SiteID, &d.PolicyID, &d.VersionID, &d.ValidationID, &d.Kind, &d.State, &d.Reason, &d.RollbackOf, &d.CreatedAt)
+	err := t.tx.QueryRow(ctx, `SELECT id, site_id, policy_id, version_id, validation_id, kind, state, reason, rollback_of, failure_reason, created_at
+		FROM deployments WHERE id=$1`, id).Scan(&d.ID, &d.SiteID, &d.PolicyID, &d.VersionID, &d.ValidationID, &d.Kind, &d.State, &d.Reason, &d.RollbackOf, &d.FailureReason, &d.CreatedAt)
 	if err != nil {
 		return d, mapErr(err)
 	}

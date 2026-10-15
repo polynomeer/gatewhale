@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/polynomeer/gatewhale/internal/bundle"
 	"github.com/polynomeer/gatewhale/internal/policy"
 	"github.com/polynomeer/gatewhale/internal/routing"
 	"github.com/polynomeer/gatewhale/internal/storage"
@@ -71,11 +72,13 @@ type Service struct {
 	now       func() time.Time
 	engine    policy.EngineFactory // compiles policies during validation
 	cursorKey []byte               // signs page cursors
+	signer    *bundle.Signer       // signs deployment bundles
+	rollout   RolloutConfig
 }
 
 // NewService returns a service over store.
 func NewService(store *storage.Store) *Service {
-	return &Service{store: store, now: time.Now}
+	return &Service{store: store, now: time.Now, rollout: DefaultRollout}
 }
 
 // SiteInput creates a site with its initial routes (POST /v1/sites).
