@@ -25,8 +25,8 @@ Envoy ext_proc와 별도 Go 검사 서비스를 사용합니다. 설정은 examp
 | Envoy | v1.39.4, 빌드 commit 72315c1입니다 |
 | Envoy 이미지 | envoyproxy/envoy 다중 아키텍처 index digest sha256:74bd4eb5입니다 |
 | Go API 모듈 | github.com/envoyproxy/go-control-plane/envoy v1.39.0이며 Envoy API commit c7c7b0d에서 생성되었습니다 |
-| gRPC | google.golang.org/grpc v1.82.0이며 API 모듈의 전이 의존성입니다 |
-| Go | go1.26.0 toolchain이고 모듈 최소 버전은 go 1.25.0입니다 |
+| gRPC | google.golang.org/grpc v1.82.0이며 API 모듈의 전이 의존성입니다. S5-06b에서 도달 가능한 취약점 때문에 v1.83.2로 올렸습니다 |
+| Go | go1.26.0 toolchain이고 모듈 최소 버전은 go 1.25.0입니다. S5-06b에서 표준 라이브러리 취약점 때문에 go1.26.9 toolchain과 go 1.26.0으로 올렸습니다 |
 
 v1.39 계열은 2026년 10월 13일 기준 최신 안정 계열이며 v1.39.4는 그 최신 패치입니다. API 모듈 v1.39.0은 같은 부 버전의 생성 타입입니다. 패치 버전 사이에 API proto는 바뀌지 않는다고 가정하지 않고, ext_proc 필드를 사용하는 시험을 고정 이미지에서 실행해 확인합니다.
 

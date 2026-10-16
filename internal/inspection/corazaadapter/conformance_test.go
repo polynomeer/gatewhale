@@ -319,7 +319,7 @@ func TestJSONFieldMappingToArgsPost(t *testing.T) {
 			want := map[string]int{}
 			expectedArgs(t, body, want)
 			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("ARGS_POST differs from the documented mapping\n got  %q\n want %q", got, want)
+				t.Fatalf("ARGS_POST differs from the documented mapping\n got  %v\n want %v", got, want)
 			}
 			names := map[string]bool{}
 			for _, m := range v.ArgsPostNames().FindAll() {
@@ -433,7 +433,7 @@ func FuzzJSONMapping(f *testing.F) {
 		want := map[string]int{}
 		expectedArgs(t, string(body), want)
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("mapping differs for %q\n got  %q\n want %q", body, got, want)
+			t.Fatalf("mapping differs for %q\n got  %v\n want %v", body, got, want)
 		}
 	})
 }
@@ -487,7 +487,7 @@ func FuzzFormMapping(f *testing.F) {
 			want[fl.Name+"\x00"+fl.Value]++
 		}
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("Coraza reads %q differently\n coraza    %q\n formcheck %q", body, got, want)
+			t.Fatalf("Coraza reads %q differently\n coraza    %v\n formcheck %v", body, got, want)
 		}
 	})
 }
