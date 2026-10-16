@@ -10,7 +10,7 @@ Execute exactly one task from `docs/work_plan.md` (or keep going when the argume
 
 ## 1. Select
 
-1. Read `docs/work_plan.md`. If section 10 (blocker log) has an open item, report it and stop.
+1. Read `docs/work_plan.md`. If section 11 (blocker log) has an open item, report it and stop.
 2. If an argument names a task ID, use it. Otherwise take the first `- [ ]` task in document order whose earlier tasks in the same stage are checked and whose previous stage is closed.
 3. If the selected task is the first task of a new stage and the previous stage's report has not been reviewed by the user in this conversation, stop and ask before starting the new stage.
 
@@ -48,6 +48,6 @@ Stop and summarize (task, commit hash, tests run, remaining risks, next task) wh
 - a new external account, secret, paid service, or human decision is needed;
 - the pinned API differs from what the docs assume.
 
-For blockers, add an entry to section 10 of the plan (date, task, cause, decision needed), commit it as `docs: record blocker for <task id>`, and stop.
+For blockers, add an entry to section 11 of the plan (date, task, cause, decision needed), commit it as `docs: record blocker for <task id>`, and stop.
 
 With the `loop` argument and no stop condition, return to step 1.
