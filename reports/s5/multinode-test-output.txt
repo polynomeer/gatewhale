@@ -1,0 +1,11 @@
+=== RUN   TestTwoNodeRolloutOutageAndIsolation
+    multinode_test.go:337: signed policy deployed to both nodes through canary; events carry the real version ID
+=== RUN   TestTwoNodeRolloutOutageAndIsolation/T19_control_plane_and_database_down
+    multinode_test.go:360: both nodes kept judging with the deployed policy while control and PostgreSQL were stopped; engine A restarted from its cache
+=== RUN   TestTwoNodeRolloutOutageAndIsolation/T20_restart_without_a_valid_local_policy
+    multinode_test.go:398: node B with an emptied cache stayed unready and failed closed until a new deployment
+=== RUN   TestTwoNodeRolloutOutageAndIsolation/T29_only_the_data_nodes_reach_the_origin
+    multinode_test.go:415: the origin is reachable only from the upstream network the data nodes' Envoys share; testctl shares a network with the origin's query API, and its data port is unreachable there because it binds to the upstream address only
+--- PASS: TestTwoNodeRolloutOutageAndIsolation (93.26s)
+PASS
+ok  	github.com/polynomeer/gatewhale/tests/multinode	93.822s
