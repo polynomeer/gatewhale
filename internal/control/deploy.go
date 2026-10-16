@@ -217,8 +217,15 @@ func (s *Service) runValidation(ctx context.Context, tx *storage.Tx, validationI
 		cerr = errors.New("hash mismatch")
 	}
 	ok := add("canonical_hash", cerr, "hash_mismatch")
-	_, verr := policy.Validate(ver.Canonical, s.now())
+	pol, verr := policy.Validate(ver.Canonical, s.now())
 	ok = add("schema_and_semantics", verr, "invalid_policy") && ok
+	if verr == nil {
+		// A version stored before the support scope narrowed (ADR022)
+		// cannot be validated for deployment.
+		ok = add("support_scope", pol.CheckSupported(), "outside_support_scope") && ok
+	} else {
+		checks = append(checks, CheckResult{Name: "support_scope", Status: "skipped", Code: "earlier_check_failed"})
+	}
 	var snap *policy.Snapshot
 	if ok {
 		var berr error
@@ -364,6 +371,9 @@ func (s *Service) CreateDeployment(ctx context.Context, a Actor, key string, in 
 		}
 		if val.Status != "passed" || val.ContentHash != ver.ContentHash {
 			return nil, &ValidationError{Problems: []string{"the validation has not passed for this content"}}
+		}
+		if err := versionInScope(ver.Canonical); err != nil {
+			return nil, err
 		}
 		if err := s.sameProxyGeneration(ctx, tx, ver.SiteID, in.TargetNodeIDs); err != nil {
 			return nil, err
@@ -515,6 +525,9 @@ func (s *Service) CreateRollback(ctx context.Context, a Actor, key, deploymentID
 		if err != nil {
 			return nil, err
 		}
+		if err := versionInScope(ver.Canonical); err != nil {
+			return nil, err
+		}
 		nodes := make([]string, 0, len(cur.Nodes))
 		for _, n := range cur.Nodes {
 			nodes = append(nodes, n.NodeID)
@@ -568,6 +581,21 @@ func (s *Service) sameProxyGeneration(ctx context.Context, tx *storage.Tx, siteI
 	}
 	if len(off) > 0 {
 		return &ValidationError{Problems: []string{"target nodes do not serve the site's current proxy generation"}}
+	}
+	return nil
+}
+
+// versionInScope refuses to deploy or roll back to a version outside the
+// v0.1 support scope (ADR022), even with a validation that passed before
+// the scope narrowed; validations do not expire. Parse, not Validate, so an
+// exception that expired since does not block a rollback.
+func versionInScope(canonical []byte) error {
+	p, err := policy.Parse(canonical)
+	if err == nil {
+		err = p.CheckSupported()
+	}
+	if err != nil {
+		return &ValidationError{Problems: []string{err.Error()}}
 	}
 	return nil
 }

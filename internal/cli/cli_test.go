@@ -31,6 +31,13 @@ func TestPolicyValidateIsLocal(t *testing.T) {
 	if code, out, _ := run(t, nil, "--output", "json", "policy", "validate", "--file", bad); code != ExitInput || !strings.Contains(out, `"valid": false`) {
 		t.Fatalf("invalid policy: %d %s", code, out)
 	}
+	// ADR022: PL2 is a valid document but outside the v0.1 support scope.
+	b, _ := os.ReadFile(good)
+	pl2 := filepath.Join(t.TempDir(), "pl2.json")
+	os.WriteFile(pl2, []byte(strings.Replace(string(b), `"paranoia_level": 1`, `"paranoia_level": 2`, 1)), 0o600)
+	if code, out, _ := run(t, nil, "--output", "json", "policy", "validate", "--file", pl2); code != ExitInput || !strings.Contains(out, "support scope") {
+		t.Fatalf("PL2 policy: %d %s", code, out)
+	}
 	if code, _, _ := run(t, nil, "policy", "validate"); code != ExitInput {
 		t.Fatalf("missing --file: %d", code)
 	}

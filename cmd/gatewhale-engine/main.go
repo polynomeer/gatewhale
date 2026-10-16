@@ -475,6 +475,14 @@ func selectInspector(profile, name string, allowCrash bool, trace func(string, [
 		return nil, errors.New("-inspector is required")
 	case "coraza-crs":
 		return func(c policy.EngineConfig) (inspection.Engine, error) {
+			// Production runs only the v0.1 support scope (ADR022); the
+			// development profile keeps PL2 for the CRS regression and
+			// performance experiments.
+			if profile == "production" {
+				if err := policy.CheckSupportedConfig(c); err != nil {
+					return nil, err
+				}
+			}
 			return corazaadapter.NewEngine(corazaadapter.Config{
 				MaxBodyBytes: c.MaxBodyBytes, ParanoiaLevel: c.ParanoiaLevel, InboundThreshold: c.InboundThreshold,
 				Trace: trace, MarkerHeader: marker,

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -94,7 +95,7 @@ func TestValidationRunsOnceThroughTheOutbox(t *testing.T) {
 		t.Fatalf("%d workers processed the message, want 1", n)
 	}
 	got, err := f.svc.GetValidation(ctx, v.ID)
-	if err != nil || got.Status != "passed" || got.ReportHash == nil || len(got.Checks) != 4 {
+	if err != nil || got.Status != "passed" || got.ReportHash == nil || len(got.Checks) != 5 {
 		t.Fatalf("validation = %+v, %v", got, err)
 	}
 	for _, c := range got.Checks {
@@ -325,46 +326,112 @@ func finish(t *testing.T, f fixture, id, final string) {
 
 // S5-04c: a version that blocks one of its own approved normal requests
 // fails validation before any deployment, and a version that lets them
-// through passes (docs/05 section 7).
+// through passes (docs/05 section 7). ADR022: a PL2 version is refused when
+// it is created, because only PL1 is inside the v0.1 support scope.
 func TestValidationJudgesApprovedNormalRequests(t *testing.T) {
 	f := newFixture(t, "policy.detect-only.json")
 	markdown := map[string]any{"name": "article with a link", "method": "POST", "path": "/api/articles", "content_type": "application/json",
 		"body": `{"title":"Packing list","body":"See [the guide](https://example.com/guide) for more."}`}
-	version := func(label string, pl int) string {
+	// An operator mistake: an approved "normal" request that PL1 blocks.
+	injection := map[string]any{"name": "search mistaken for normal", "method": "GET", "path": "/api/articles?q=1%27%20OR%20%271%27%3D%271"}
+	content := func(pl int, normal ...any) []byte {
 		b, _ := os.ReadFile("../../examples/policy.detect-only.json")
 		var doc map[string]any
 		json.Unmarshal(b, &doc)
 		doc["site_id"], doc["route_id"], doc["mode"] = f.siteID, f.routeID, "block"
 		doc["crs"].(map[string]any)["paranoia_level"] = pl
 		doc["exceptions"] = []any{}
-		doc["normal_requests"] = []any{markdown}
-		content, _ := json.Marshal(doc)
-		v, err := f.svc.CreateVersion(ctx, alice, idem("v-"+label), f.policyID, VersionInput{Content: content, Reason: "version with approved requests"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v.ID
+		doc["normal_requests"] = normal
+		out, _ := json.Marshal(doc)
+		return out
+	}
+	var ve *ValidationError
+	_, err := f.svc.CreateVersion(ctx, alice, idem("v-pl2"), f.policyID, VersionInput{Content: content(2, markdown), Reason: "version at paranoia level 2"})
+	if !errors.As(err, &ve) || !strings.Contains(strings.Join(ve.Problems, " "), "support scope") {
+		t.Fatalf("PL2 version: %v, want a support scope validation error", err)
 	}
 	for _, c := range []struct {
 		label, want string
-		pl          int
-	}{{"pl1", "passed", 1}, {"pl2", "failed", 2}} {
-		id := version(c.label, c.pl)
-		v, err := f.svc.RequestValidation(ctx, alice, idem("val-"+c.label), id, ValidationInput{Reason: "check the approved requests"})
+		normal      []any
+	}{{"markdown", "passed", []any{markdown}}, {"injection", "failed", []any{markdown, injection}}} {
+		v, err := f.svc.CreateVersion(ctx, alice, idem("v-"+c.label), f.policyID, VersionInput{Content: content(1, c.normal...), Reason: "version with approved requests"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		val, err := f.svc.RequestValidation(ctx, alice, idem("val-"+c.label), v.ID, ValidationInput{Reason: "check the approved requests"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		f.svc.ProcessOutbox(ctx)
-		got, _ := f.svc.GetValidation(ctx, v.ID)
+		got, _ := f.svc.GetValidation(ctx, val.ID)
 		codes := map[string]string{}
 		for _, ch := range got.Checks {
 			codes[ch.Name] = ch.Code
 		}
-		if got.Status != c.want {
+		if got.Status != c.want || codes["support_scope"] != "ok" {
 			t.Fatalf("%s: status %s, checks %+v", c.label, got.Status, got.Checks)
 		}
 		if c.want == "failed" && codes["normal_requests"] != "normal_request_blocked" {
 			t.Fatalf("%s: checks %+v", c.label, got.Checks)
 		}
+	}
+}
+
+// ADR022: a PL2 version stored, and even validated, before the support scope
+// narrowed can neither pass a new validation nor be deployed with its old
+// passed validation. The rows are seeded directly because the service no
+// longer creates PL2 versions.
+func TestVersionOutsideSupportScopeIsNotDeployed(t *testing.T) {
+	f := newFixture(t, "policy.detect-only.json")
+	b, _ := os.ReadFile("../../examples/policy.detect-only.json")
+	var doc map[string]any
+	json.Unmarshal(b, &doc)
+	doc["site_id"], doc["route_id"] = f.siteID, f.routeID
+	doc["crs"].(map[string]any)["paranoia_level"] = 2
+	doc["exceptions"] = []any{}
+	content, _ := json.Marshal(doc)
+	canonical, hash, err := policy.Canonical(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const versionID, oldValidation = "00000000-0000-4000-8000-0000000000a2", "00000000-0000-4000-8000-0000000000b2"
+	const node = "00000000-0000-4000-8000-0000000000e1"
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO policy_versions (id,policy_id,site_id,version_no,content,canonical_content,content_hash,created_by,reason)
+			VALUES ($1,$2,$3,99,$4::jsonb,$5,$6,'alice','version from before ADR022')`, []any{versionID, f.policyID, f.siteID, string(content), canonical, hash}},
+		{`INSERT INTO validations (id,version_id,content_hash,status) VALUES ($1,$2,$3,'queued')`, []any{oldValidation, versionID, hash}},
+		{`UPDATE validations SET status='passed', report='{}'::jsonb, report_hash=$2, finished_at=now() WHERE id=$1`, []any{oldValidation, hash}},
+		{`INSERT INTO nodes (id,name,certificate_subject,proxy_generation) VALUES ($1,'nodea','nodea',1)`, []any{node}},
+		{`INSERT INTO node_sites (node_id,site_id) VALUES ($1,$2)`, []any{node, f.siteID}},
+	} {
+		if _, err := f.pool.Exec(ctx, q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	val, err := f.svc.RequestValidation(ctx, alice, idem("val-pl2"), versionID, ValidationInput{Reason: "revalidate an old version"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.ProcessOutbox(ctx)
+	got, _ := f.svc.GetValidation(ctx, val.ID)
+	codes := map[string]string{}
+	for _, ch := range got.Checks {
+		codes[ch.Name] = ch.Code
+	}
+	if got.Status != "failed" || codes["support_scope"] != "outside_support_scope" || codes["engine_compile"] != "earlier_check_failed" {
+		t.Fatalf("revalidation: status %s, checks %+v", got.Status, got.Checks)
+	}
+
+	var ve *ValidationError
+	in := DeploymentInput{SiteID: f.siteID, PolicyID: f.policyID, VersionID: versionID, ValidationID: oldValidation, TargetNodeIDs: []string{node}, Reason: "deploy an old validation"}
+	if _, err := f.svc.CreateDeployment(ctx, alice, idem("d-pl2"), in); !errors.As(err, &ve) || !strings.Contains(strings.Join(ve.Problems, " "), "support scope") {
+		t.Fatalf("deployment with an old passed validation: %v, want a support scope validation error", err)
+	}
+	if count(t, f.pool, "deployments") != 0 {
+		t.Fatal("a refused deployment left a row behind")
 	}
 }

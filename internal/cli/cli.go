@@ -189,7 +189,10 @@ func (c *cli) policyValidate(args []string) error {
 	}
 	// A local schema and semantic check only; the server's validation also
 	// compiles the policy with the engine (docs/07 section 5).
-	_, verr := policy.Validate(b, time.Now())
+	p, verr := policy.Validate(b, time.Now())
+	if verr == nil {
+		verr = p.CheckSupported()
+	}
 	_, hash, cerr := policy.Canonical(b)
 	if verr != nil || cerr != nil {
 		msg := "invalid"

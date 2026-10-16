@@ -225,6 +225,9 @@ func (s *Service) CreateVersion(ctx context.Context, a Actor, key, policyID stri
 	// content has expired since (docs/07 section 1).
 	err := s.idempotent(ctx, a, key, "POST", "/v1/policies/"+policyID+"/versions", in, &out, 201, func(tx *storage.Tx) (any, error) {
 		p, err := policy.Validate(in.Content, s.now())
+		if err == nil {
+			err = p.CheckSupported()
+		}
 		if err != nil {
 			return nil, &ValidationError{Problems: []string{err.Error()}}
 		}

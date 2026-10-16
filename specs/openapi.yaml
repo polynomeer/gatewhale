@@ -1482,6 +1482,7 @@ components:
               type: integer
               minimum: 1
               maximum: 2
+              description: 형식은 1과 2를 표현하지만 v0.1 지원 범위는 1뿐입니다(ADR022). 2인 버전은 생성 시 422이고 배포 검증의 support_scope 검사가 실패합니다.
             inbound_threshold:
               type: integer
               minimum: 5

@@ -61,6 +61,31 @@ func TestLoadPolicies(t *testing.T) {
 	}
 }
 
+// ADR022: the production engine compiles only PL1; the development profile
+// keeps PL2 for the CRS regression and performance experiments.
+func TestProductionCompilesOnlySupportedParanoiaLevel(t *testing.T) {
+	prod, err := selectInspector("production", "coraza-crs", false, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl2 := policy.EngineConfig{ParanoiaLevel: 2, InboundThreshold: 5, MaxBodyBytes: 64 << 10}
+	if _, err := prod(pl2); err == nil || !strings.Contains(err.Error(), "support scope") {
+		t.Fatalf("production PL2 err = %v, want a support scope refusal", err)
+	}
+	pl1 := pl2
+	pl1.ParanoiaLevel = 1
+	if _, err := prod(pl1); err != nil {
+		t.Fatalf("production PL1: %v", err)
+	}
+	dev, err := selectInspector("development", "coraza-crs", false, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dev(pl2); err != nil {
+		t.Fatalf("development PL2: %v", err)
+	}
+}
+
 func TestDebugListenRefusedInProduction(t *testing.T) {
 	err := run([]string{"-profile", "production", "-inspector", "coraza-crs", "-proxy-generation", "1",
 		"-node-id", "00000000-0000-4000-8000-0000000000d1", "-policy-dir", filepath.Join("..", "..", "deploy", "dev", "policies"),

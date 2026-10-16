@@ -641,3 +641,55 @@ func TestApprovedNormalRequestsGateActivation(t *testing.T) {
 		t.Fatalf("restore: %v %q", err, h.activeVersion(t))
 	}
 }
+
+// ADR022: with the production engine's factory, which refuses paranoia
+// level 2, a signed PL2 bundle is rejected as compile_failed while the
+// active version stays, and a PL2 bundle cached before the scope narrowed
+// is not restored: the node stays unready until a new deployment.
+func TestUnsupportedParanoiaLevelFailsClosed(t *testing.T) {
+	scoped := func(c *Config) {
+		c.Factory = func(e policy.EngineConfig) (inspection.Engine, error) {
+			if err := policy.CheckSupportedConfig(e); err != nil {
+				return nil, err
+			}
+			return factory(e)
+		}
+	}
+	pl2 := policyWith(t, func(d map[string]any) {
+		d["crs"].(map[string]any)["paranoia_level"] = 2
+		d["exceptions"] = []any{}
+	})
+
+	t.Run("activation", func(t *testing.T) {
+		h := newHarness(t)
+		a := h.agent(t, scoped)
+		a.Restore()
+		b1, d1 := build(t, h.keys, manifest(ver1), devPolicy(t, "block"))
+		h.deploy(t, a, ver1, b1, d1, 1)
+		b2, d2 := build(t, h.keys, manifest(ver2), pl2)
+		h.ctl.command(nextDelivery(), "prepare", ver2, d2, 10, b2)
+		if err := a.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if ack := h.ctl.lastAck(t); ack.Phase != "rejected" || *ack.ReasonCode != nodeproto.ReasonCompileFailed {
+			t.Fatalf("PL2 bundle: %+v", ack)
+		}
+		if !h.ready || h.activeVersion(t) != ver1 {
+			t.Fatalf("ready %v version %q, want the PL1 version still active", h.ready, h.activeVersion(t))
+		}
+	})
+	t.Run("restore", func(t *testing.T) {
+		h := newHarness(t)
+		a := h.agent(t)
+		a.Restore()
+		b2, d2 := build(t, h.keys, manifest(ver2), pl2)
+		h.deploy(t, a, ver2, b2, d2, 1)
+		if h.activeVersion(t) != ver2 {
+			t.Fatal("the unscoped factory did not activate the PL2 bundle")
+		}
+		a = h.agent(t, scoped)
+		if err := a.Restore(); err == nil || h.ready || h.activeVersion(t) != "" {
+			t.Fatalf("restore: err %v ready %v version %q", err, h.ready, h.activeVersion(t))
+		}
+	})
+}
