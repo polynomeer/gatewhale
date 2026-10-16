@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -168,3 +168,27 @@ fuzz: ## Run every fuzz target for FUZZTIME each (not part of check)
 	$(GO) test -tags $(GO_TAGS) ./internal/inspection/corazaadapter/ -run '^$$' -fuzz FuzzFormMapping -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/routing/ -run '^$$' -fuzz FuzzSelect -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/bundle/ -run '^$$' -fuzz FuzzVerify -fuzztime $(FUZZTIME)
+
+GOVULNCHECK_VERSION = v1.8.0
+RELEASE_OUT = dist/release
+SBOM_FLAGS = -tags $(GO_TAGS) -version "$$(git rev-parse HEAD)" -timestamp "$$(git log -1 --format=%cI)"
+
+vuln-tool: ## Install the pinned govulncheck (ADR021) into bin/tools
+	GOBIN=$(CURDIR)/bin/tools GOFLAGS= $(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+
+vulncheck: ## Scan Go modules and the standard library for reachable known vulnerabilities (S5-06)
+	@go version -m bin/tools/govulncheck 2>/dev/null | grep -q "golang.org/x/vuln	$(GOVULNCHECK_VERSION)" || { echo "bin/tools/govulncheck is missing or not $(GOVULNCHECK_VERSION); run make vuln-tool" >&2; exit 1; }
+	@mkdir -p $(RELEASE_OUT)
+	@bin/tools/govulncheck -version > $(RELEASE_OUT)/govulncheck.txt
+	@bin/tools/govulncheck -tags $(GO_TAGS) ./... >> $(RELEASE_OUT)/govulncheck.txt 2>&1; status=$$?; tail -4 $(RELEASE_OUT)/govulncheck.txt; echo "vulncheck: exit $$status, report in $(RELEASE_OUT)/govulncheck.txt"; exit $$status
+
+sbom: ## Write the CycloneDX SBOM and third-party notices to dist/release (run ui-install first)
+	@mkdir -p $(RELEASE_OUT)
+	$(GO) run ./tools/release/cmd/sbom $(SBOM_FLAGS) -sbom $(RELEASE_OUT)/sbom.cdx.json -notices $(RELEASE_OUT)/THIRD_PARTY_NOTICES
+	@echo "sbom: $(RELEASE_OUT)/sbom.cdx.json and $(RELEASE_OUT)/THIRD_PARTY_NOTICES"
+
+notices-check: ## Fail if the committed THIRD_PARTY_NOTICES differs from the dependencies (run ui-install first)
+	@mkdir -p $(RELEASE_OUT)
+	@$(GO) run ./tools/release/cmd/sbom $(SBOM_FLAGS) -notices $(RELEASE_OUT)/THIRD_PARTY_NOTICES
+	@diff -u THIRD_PARTY_NOTICES $(RELEASE_OUT)/THIRD_PARTY_NOTICES >/dev/null || { echo "THIRD_PARTY_NOTICES is stale; copy $(RELEASE_OUT)/THIRD_PARTY_NOTICES over it" >&2; exit 1; }
+	@echo "notices-check: ok"

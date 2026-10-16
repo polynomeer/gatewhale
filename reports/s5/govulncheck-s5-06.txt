@@ -1,0 +1,1289 @@
+Go: go1.26.0
+Scanner: govulncheck@v1.8.0
+DB: https://vuln.go.dev
+DB updated: 2026-10-08 22:31:09 +0000 UTC
+
+=== Symbol Results ===
+
+Vulnerability #1: GO-2026-6617
+    HTTP/2 server crash due to HPACK encoder race in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6617
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Example traces found:
+      #1: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.ConnectionError.Error
+      #2: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.ErrCode.String
+      #3: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.FrameHeader.String
+      #4: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.FrameType.String
+      #5: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrame
+      #6: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrameForHeader
+      #7: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrameHeader
+      #8: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteContinuation
+      #9: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteGoAway
+      #10: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteHeaders
+      #11: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WritePing
+      #12: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteRSTStream
+      #13: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteSettings
+      #14: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteSettingsAck
+      #15: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteWindowUpdate
+      #16: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.GoAwayError.Error
+      #17: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.Setting.String
+      #18: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.SettingID.String
+      #19: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.SettingsFrame.ForeachSetting
+      #20: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.StreamError.Error
+      #21: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.bufferedWriterTimeoutWriter.Write
+      #22: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.chunkWriter.Write
+      #23: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.connError.Error
+      #24: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.duplicatePseudoHeaderError.Error
+      #25: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.gzipReader.Close
+      #26: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http2.gzipReader.Read
+      #27: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.headerFieldNameError.Error
+      #28: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.headerFieldValueError.Error
+      #29: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.pseudoHeaderError.Error
+      #30: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.stickyErrWriter.Write
+      #31: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close
+      #32: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http2.transportResponseBody.Read
+      #33: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.writeData.String
+
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.CanonicalHeaderKey
+      #2: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.CanonicalHeaderKey
+      #3: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #4: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #5: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #6: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #7: cmd/gatewhale-engine/main.go:28:2: gatewhale.init calls grpc.init, which eventually calls http.HandleFunc
+      #8: cmd/gatewhale-engine/main.go:28:2: gatewhale.init calls grpc.init, which eventually calls http.HandleFunc
+      #9: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Header.Add
+      #10: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Header.Add
+      #11: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.Header.Del
+      #12: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.Header.Del
+      #13: cmd/gatewhale-control/main.go:142:36: gatewhale.run calls oidc.NewProvider, which eventually calls http.Header.Get
+      #14: cmd/gatewhale-control/main.go:142:36: gatewhale.run calls oidc.NewProvider, which eventually calls http.Header.Get
+      #15: tests/perf/cmd/loadgen/main.go:246:19: loadgen.main calls http.Header.Set
+      #16: tests/perf/cmd/loadgen/main.go:246:19: loadgen.main calls http.Header.Set
+      #17: tests/perf/cmd/loadgen/main.go:243:29: loadgen.main calls http.NewRequest
+      #18: tests/perf/cmd/loadgen/main.go:243:29: loadgen.main calls http.NewRequest
+      #19: internal/agent/agent.go:566:40: agent.Agent.do calls http.NewRequestWithContext
+      #20: internal/agent/agent.go:566:40: agent.Agent.do calls http.NewRequestWithContext
+      #21: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.ReadResponse
+      #22: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.ReadResponse
+      #23: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Request.Write
+      #24: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Request.Write
+      #25: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Response.Write
+      #26: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Response.Write
+      #27: cmd/gatewhale-control/main.go:174:13: gatewhale.run calls http.ServeMux.Handle
+      #28: cmd/gatewhale-control/main.go:174:13: gatewhale.run calls http.ServeMux.Handle
+      #29: tests/origin/recorder.go:132:16: origin.Recorder.ControlHandler calls http.ServeMux.HandleFunc
+      #30: tests/origin/recorder.go:132:16: origin.Recorder.ControlHandler calls http.ServeMux.HandleFunc
+      #31: cmd/gatewhale-control/main.go:182:3: gatewhale.run calls http.Server.Close
+      #32: cmd/gatewhale-control/main.go:182:3: gatewhale.run calls http.Server.Close
+      #33: tests/origin/cmd/recording-origin/main.go:48:38: recording.main calls http.Server.ListenAndServe
+      #34: tests/origin/cmd/recording-origin/main.go:48:38: recording.main calls http.Server.ListenAndServe
+      #35: cmd/gatewhale-control/main.go:241:30: gatewhale.run calls http.Server.ListenAndServeTLS
+      #36: cmd/gatewhale-control/main.go:241:30: gatewhale.run calls http.Server.ListenAndServeTLS
+      #37: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve
+      #38: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve
+      #39: cmd/gatewhale-control/main.go:236:14: gatewhale.run calls http.Server.Shutdown
+      #40: cmd/gatewhale-control/main.go:236:14: gatewhale.run calls http.Server.Shutdown
+      #41: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+      #42: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+      #43: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.body.Close
+      #44: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.body.Close
+      #45: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.body.Read
+      #46: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.body.Read
+      #47: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.bodyEOFSignal.Close
+      #48: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.bodyEOFSignal.Close
+      #49: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.bodyEOFSignal.Read
+      #50: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.bodyEOFSignal.Read
+      #51: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.bodyLocked.Read
+      #52: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.bodyLocked.Read
+      #53: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.bufioFlushWriter.Write
+      #54: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.bufioFlushWriter.Write
+      #55: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.cancelTimerBody.Close
+      #56: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.cancelTimerBody.Close
+      #57: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.cancelTimerBody.Read
+      #58: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.cancelTimerBody.Read
+      #59: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.checkConnErrorWriter.Write
+      #60: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.checkConnErrorWriter.Write
+      #61: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.chunkWriter.Write
+      #62: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.chunkWriter.Write
+      #63: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.connReader.Read
+      #64: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.connReader.Read
+      #65: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #66: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #67: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.expectContinueReader.Read
+      #68: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.expectContinueReader.Read
+      #69: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.gzipReader.Close
+      #70: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.gzipReader.Close
+      #71: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.gzipReader.Read
+      #72: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.gzipReader.Read
+      #73: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2ConnectionError.Error
+      #74: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2ConnectionError.Error
+      #75: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #76: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #77: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #78: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #79: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #80: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #81: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #82: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #83: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2GoAwayError.Error
+      #84: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2GoAwayError.Error
+      #85: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #86: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #87: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #88: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #89: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2StreamError.Error
+      #90: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2StreamError.Error
+      #91: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #92: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #93: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2chunkWriter.Write
+      #94: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2chunkWriter.Write
+      #95: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2connError.Error
+      #96: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2connError.Error
+      #97: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2duplicatePseudoHeaderError.Error
+      #98: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2duplicatePseudoHeaderError.Error
+      #99: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2gzipReader.Close
+      #100: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2gzipReader.Close
+      #101: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2gzipReader.Read
+      #102: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2gzipReader.Read
+      #103: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldNameError.Error
+      #104: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldNameError.Error
+      #105: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldValueError.Error
+      #106: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldValueError.Error
+      #107: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2pseudoHeaderError.Error
+      #108: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2pseudoHeaderError.Error
+      #109: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.http2requestBody.Close
+      #110: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.http2requestBody.Close
+      #111: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2requestBody.Read
+      #112: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2requestBody.Read
+      #113: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.Write
+      #114: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.Write
+      #115: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.WriteString
+      #116: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.WriteString
+      #117: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2stickyErrWriter.Write
+      #118: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2stickyErrWriter.Write
+      #119: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2transportResponseBody.Close
+      #120: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2transportResponseBody.Close
+      #121: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2transportResponseBody.Read
+      #122: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2transportResponseBody.Read
+      #123: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #124: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #125: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.loggingConn.Read
+      #126: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.loggingConn.Read
+      #127: internal/telemetry/metrics.go:246:13: telemetry.Exposition.Header calls fmt.Fprintf, which calls http.loggingConn.Write
+      #128: internal/telemetry/metrics.go:246:13: telemetry.Exposition.Header calls fmt.Fprintf, which calls http.loggingConn.Write
+      #129: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.maxBytesReader.Read
+      #130: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.maxBytesReader.Read
+      #131: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #132: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #133: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConn.Read
+      #134: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConn.Read
+      #135: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #136: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #137: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.persistConnWriter.Write
+      #138: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.persistConnWriter.Write
+      #139: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #140: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #141: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readTrackingBody.Read
+      #142: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readTrackingBody.Read
+      #143: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readWriteCloserBody.Read
+      #144: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readWriteCloserBody.Read
+      #145: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.response.ReadFrom
+      #146: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.response.ReadFrom
+      #147: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.Write
+      #148: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.Write
+      #149: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.WriteString
+      #150: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.WriteString
+      #151: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.transportReadFromServerError.Error
+      #152: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.transportReadFromServerError.Error
+
+Vulnerability #2: GO-2026-6613
+    HTTP/1 server connection desynchronization after 2xx CONNECT response in
+    net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6613
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.CanonicalHeaderKey
+      #2: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #3: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #4: cmd/gatewhale-engine/main.go:28:2: gatewhale.init calls grpc.init, which eventually calls http.HandleFunc
+      #5: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Header.Add
+      #6: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.Header.Del
+      #7: cmd/gatewhale-control/main.go:142:36: gatewhale.run calls oidc.NewProvider, which eventually calls http.Header.Get
+      #8: tests/perf/cmd/loadgen/main.go:246:19: loadgen.main calls http.Header.Set
+      #9: tests/perf/cmd/loadgen/main.go:243:29: loadgen.main calls http.NewRequest
+      #10: internal/agent/agent.go:566:40: agent.Agent.do calls http.NewRequestWithContext
+      #11: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.ReadResponse
+      #12: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Request.Write
+      #13: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Response.Write
+      #14: cmd/gatewhale-control/main.go:174:13: gatewhale.run calls http.ServeMux.Handle
+      #15: tests/origin/recorder.go:132:16: origin.Recorder.ControlHandler calls http.ServeMux.HandleFunc
+      #16: cmd/gatewhale-control/main.go:182:3: gatewhale.run calls http.Server.Close
+      #17: tests/origin/cmd/recording-origin/main.go:48:38: recording.main calls http.Server.ListenAndServe
+      #18: cmd/gatewhale-control/main.go:241:30: gatewhale.run calls http.Server.ListenAndServeTLS
+      #19: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve
+      #20: cmd/gatewhale-control/main.go:236:14: gatewhale.run calls http.Server.Shutdown
+      #21: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+      #22: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.body.Close
+      #23: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.body.Read
+      #24: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.bodyEOFSignal.Close
+      #25: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.bodyEOFSignal.Read
+      #26: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.bodyLocked.Read
+      #27: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.bufioFlushWriter.Write
+      #28: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.cancelTimerBody.Close
+      #29: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.cancelTimerBody.Read
+      #30: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.checkConnErrorWriter.Write
+      #31: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.chunkWriter.Write
+      #32: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.connReader.Read
+      #33: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #34: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.expectContinueReader.Read
+      #35: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.gzipReader.Close
+      #36: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.gzipReader.Read
+      #37: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.loggingConn.Read
+      #38: internal/telemetry/metrics.go:246:13: telemetry.Exposition.Header calls fmt.Fprintf, which calls http.loggingConn.Write
+      #39: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.maxBytesReader.Read
+      #40: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #41: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConn.Read
+      #42: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #43: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.persistConnWriter.Write
+      #44: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #45: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readTrackingBody.Read
+      #46: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readWriteCloserBody.Read
+      #47: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.response.ReadFrom
+      #48: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.Write
+      #49: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.WriteString
+      #50: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.transportReadFromServerError.Error
+
+Vulnerability #3: GO-2026-6612
+    Double flow control refund on HTTP/2 server streams in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6612
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Example traces found:
+      #1: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.ConnectionError.Error
+      #2: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.ErrCode.String
+      #3: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.FrameHeader.String
+      #4: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.FrameType.String
+      #5: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrame
+      #6: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrameForHeader
+      #7: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrameHeader
+      #8: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteContinuation
+      #9: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteGoAway
+      #10: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteHeaders
+      #11: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WritePing
+      #12: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteRSTStream
+      #13: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteSettings
+      #14: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteSettingsAck
+      #15: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteWindowUpdate
+      #16: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.GoAwayError.Error
+      #17: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.Setting.String
+      #18: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.SettingID.String
+      #19: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.SettingsFrame.ForeachSetting
+      #20: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.StreamError.Error
+      #21: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.bufferedWriterTimeoutWriter.Write
+      #22: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.chunkWriter.Write
+      #23: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.connError.Error
+      #24: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.duplicatePseudoHeaderError.Error
+      #25: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.gzipReader.Close
+      #26: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http2.gzipReader.Read
+      #27: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.headerFieldNameError.Error
+      #28: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.headerFieldValueError.Error
+      #29: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.pseudoHeaderError.Error
+      #30: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.stickyErrWriter.Write
+      #31: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close
+      #32: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http2.transportResponseBody.Read
+      #33: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.writeData.String
+
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.CanonicalHeaderKey
+      #2: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.CanonicalHeaderKey
+      #3: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #4: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #5: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #6: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #7: cmd/gatewhale-engine/main.go:28:2: gatewhale.init calls grpc.init, which eventually calls http.HandleFunc
+      #8: cmd/gatewhale-engine/main.go:28:2: gatewhale.init calls grpc.init, which eventually calls http.HandleFunc
+      #9: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Header.Add
+      #10: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Header.Add
+      #11: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.Header.Del
+      #12: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.Header.Del
+      #13: cmd/gatewhale-control/main.go:142:36: gatewhale.run calls oidc.NewProvider, which eventually calls http.Header.Get
+      #14: cmd/gatewhale-control/main.go:142:36: gatewhale.run calls oidc.NewProvider, which eventually calls http.Header.Get
+      #15: tests/perf/cmd/loadgen/main.go:246:19: loadgen.main calls http.Header.Set
+      #16: tests/perf/cmd/loadgen/main.go:246:19: loadgen.main calls http.Header.Set
+      #17: tests/perf/cmd/loadgen/main.go:243:29: loadgen.main calls http.NewRequest
+      #18: tests/perf/cmd/loadgen/main.go:243:29: loadgen.main calls http.NewRequest
+      #19: internal/agent/agent.go:566:40: agent.Agent.do calls http.NewRequestWithContext
+      #20: internal/agent/agent.go:566:40: agent.Agent.do calls http.NewRequestWithContext
+      #21: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.ReadResponse
+      #22: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.ReadResponse
+      #23: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Request.Write
+      #24: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Request.Write
+      #25: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Response.Write
+      #26: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Response.Write
+      #27: cmd/gatewhale-control/main.go:174:13: gatewhale.run calls http.ServeMux.Handle
+      #28: cmd/gatewhale-control/main.go:174:13: gatewhale.run calls http.ServeMux.Handle
+      #29: tests/origin/recorder.go:132:16: origin.Recorder.ControlHandler calls http.ServeMux.HandleFunc
+      #30: tests/origin/recorder.go:132:16: origin.Recorder.ControlHandler calls http.ServeMux.HandleFunc
+      #31: cmd/gatewhale-control/main.go:182:3: gatewhale.run calls http.Server.Close
+      #32: cmd/gatewhale-control/main.go:182:3: gatewhale.run calls http.Server.Close
+      #33: tests/origin/cmd/recording-origin/main.go:48:38: recording.main calls http.Server.ListenAndServe
+      #34: tests/origin/cmd/recording-origin/main.go:48:38: recording.main calls http.Server.ListenAndServe
+      #35: cmd/gatewhale-control/main.go:241:30: gatewhale.run calls http.Server.ListenAndServeTLS
+      #36: cmd/gatewhale-control/main.go:241:30: gatewhale.run calls http.Server.ListenAndServeTLS
+      #37: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve
+      #38: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve
+      #39: cmd/gatewhale-control/main.go:236:14: gatewhale.run calls http.Server.Shutdown
+      #40: cmd/gatewhale-control/main.go:236:14: gatewhale.run calls http.Server.Shutdown
+      #41: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+      #42: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+      #43: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.body.Close
+      #44: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.body.Close
+      #45: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.body.Read
+      #46: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.body.Read
+      #47: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.bodyEOFSignal.Close
+      #48: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.bodyEOFSignal.Close
+      #49: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.bodyEOFSignal.Read
+      #50: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.bodyEOFSignal.Read
+      #51: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.bodyLocked.Read
+      #52: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.bodyLocked.Read
+      #53: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.bufioFlushWriter.Write
+      #54: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.bufioFlushWriter.Write
+      #55: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.cancelTimerBody.Close
+      #56: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.cancelTimerBody.Close
+      #57: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.cancelTimerBody.Read
+      #58: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.cancelTimerBody.Read
+      #59: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.checkConnErrorWriter.Write
+      #60: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.checkConnErrorWriter.Write
+      #61: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.chunkWriter.Write
+      #62: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.chunkWriter.Write
+      #63: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.connReader.Read
+      #64: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.connReader.Read
+      #65: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #66: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #67: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.expectContinueReader.Read
+      #68: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.expectContinueReader.Read
+      #69: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.gzipReader.Close
+      #70: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.gzipReader.Close
+      #71: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.gzipReader.Read
+      #72: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.gzipReader.Read
+      #73: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2ConnectionError.Error
+      #74: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2ConnectionError.Error
+      #75: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #76: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #77: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #78: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #79: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #80: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #81: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #82: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #83: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2GoAwayError.Error
+      #84: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2GoAwayError.Error
+      #85: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #86: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #87: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #88: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #89: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2StreamError.Error
+      #90: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2StreamError.Error
+      #91: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #92: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #93: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2chunkWriter.Write
+      #94: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2chunkWriter.Write
+      #95: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2connError.Error
+      #96: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2connError.Error
+      #97: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2duplicatePseudoHeaderError.Error
+      #98: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2duplicatePseudoHeaderError.Error
+      #99: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2gzipReader.Close
+      #100: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2gzipReader.Close
+      #101: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2gzipReader.Read
+      #102: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2gzipReader.Read
+      #103: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldNameError.Error
+      #104: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldNameError.Error
+      #105: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldValueError.Error
+      #106: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldValueError.Error
+      #107: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2pseudoHeaderError.Error
+      #108: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2pseudoHeaderError.Error
+      #109: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.http2requestBody.Close
+      #110: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.http2requestBody.Close
+      #111: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2requestBody.Read
+      #112: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2requestBody.Read
+      #113: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.Write
+      #114: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.Write
+      #115: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.WriteString
+      #116: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.WriteString
+      #117: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2stickyErrWriter.Write
+      #118: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2stickyErrWriter.Write
+      #119: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2transportResponseBody.Close
+      #120: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2transportResponseBody.Close
+      #121: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2transportResponseBody.Read
+      #122: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2transportResponseBody.Read
+      #123: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #124: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #125: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.loggingConn.Read
+      #126: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.loggingConn.Read
+      #127: internal/telemetry/metrics.go:246:13: telemetry.Exposition.Header calls fmt.Fprintf, which calls http.loggingConn.Write
+      #128: internal/telemetry/metrics.go:246:13: telemetry.Exposition.Header calls fmt.Fprintf, which calls http.loggingConn.Write
+      #129: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.maxBytesReader.Read
+      #130: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.maxBytesReader.Read
+      #131: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #132: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #133: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConn.Read
+      #134: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConn.Read
+      #135: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #136: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #137: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.persistConnWriter.Write
+      #138: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.persistConnWriter.Write
+      #139: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #140: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #141: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readTrackingBody.Read
+      #142: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readTrackingBody.Read
+      #143: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readWriteCloserBody.Read
+      #144: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readWriteCloserBody.Read
+      #145: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.response.ReadFrom
+      #146: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.response.ReadFrom
+      #147: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.Write
+      #148: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.Write
+      #149: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.WriteString
+      #150: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.WriteString
+      #151: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.transportReadFromServerError.Error
+      #152: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.transportReadFromServerError.Error
+
+Vulnerability #4: GO-2026-6611
+    Excessive CPU consumption from repeated initial window changes in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6611
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Example traces found:
+      #1: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.ConnectionError.Error
+      #2: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.ErrCode.String
+      #3: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.FrameHeader.String
+      #4: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.FrameType.String
+      #5: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrame
+      #6: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrameForHeader
+      #7: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrameHeader
+      #8: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteContinuation
+      #9: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteGoAway
+      #10: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteHeaders
+      #11: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WritePing
+      #12: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteRSTStream
+      #13: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteSettings
+      #14: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteSettingsAck
+      #15: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteWindowUpdate
+      #16: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.GoAwayError.Error
+      #17: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.Setting.String
+      #18: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.SettingID.String
+      #19: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.SettingsFrame.ForeachSetting
+      #20: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.StreamError.Error
+      #21: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.bufferedWriterTimeoutWriter.Write
+      #22: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.chunkWriter.Write
+      #23: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.connError.Error
+      #24: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.duplicatePseudoHeaderError.Error
+      #25: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.gzipReader.Close
+      #26: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http2.gzipReader.Read
+      #27: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.headerFieldNameError.Error
+      #28: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.headerFieldValueError.Error
+      #29: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.pseudoHeaderError.Error
+      #30: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.stickyErrWriter.Write
+      #31: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close
+      #32: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http2.transportResponseBody.Read
+      #33: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.writeData.String
+
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.CanonicalHeaderKey
+      #2: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.CanonicalHeaderKey
+      #3: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #4: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #5: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #6: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #7: cmd/gatewhale-engine/main.go:28:2: gatewhale.init calls grpc.init, which eventually calls http.HandleFunc
+      #8: cmd/gatewhale-engine/main.go:28:2: gatewhale.init calls grpc.init, which eventually calls http.HandleFunc
+      #9: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Header.Add
+      #10: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Header.Add
+      #11: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.Header.Del
+      #12: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.Header.Del
+      #13: cmd/gatewhale-control/main.go:142:36: gatewhale.run calls oidc.NewProvider, which eventually calls http.Header.Get
+      #14: cmd/gatewhale-control/main.go:142:36: gatewhale.run calls oidc.NewProvider, which eventually calls http.Header.Get
+      #15: tests/perf/cmd/loadgen/main.go:246:19: loadgen.main calls http.Header.Set
+      #16: tests/perf/cmd/loadgen/main.go:246:19: loadgen.main calls http.Header.Set
+      #17: tests/perf/cmd/loadgen/main.go:243:29: loadgen.main calls http.NewRequest
+      #18: tests/perf/cmd/loadgen/main.go:243:29: loadgen.main calls http.NewRequest
+      #19: internal/agent/agent.go:566:40: agent.Agent.do calls http.NewRequestWithContext
+      #20: internal/agent/agent.go:566:40: agent.Agent.do calls http.NewRequestWithContext
+      #21: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.ReadResponse
+      #22: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.ReadResponse
+      #23: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Request.Write
+      #24: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Request.Write
+      #25: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Response.Write
+      #26: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Response.Write
+      #27: cmd/gatewhale-control/main.go:174:13: gatewhale.run calls http.ServeMux.Handle
+      #28: cmd/gatewhale-control/main.go:174:13: gatewhale.run calls http.ServeMux.Handle
+      #29: tests/origin/recorder.go:132:16: origin.Recorder.ControlHandler calls http.ServeMux.HandleFunc
+      #30: tests/origin/recorder.go:132:16: origin.Recorder.ControlHandler calls http.ServeMux.HandleFunc
+      #31: cmd/gatewhale-control/main.go:182:3: gatewhale.run calls http.Server.Close
+      #32: cmd/gatewhale-control/main.go:182:3: gatewhale.run calls http.Server.Close
+      #33: tests/origin/cmd/recording-origin/main.go:48:38: recording.main calls http.Server.ListenAndServe
+      #34: tests/origin/cmd/recording-origin/main.go:48:38: recording.main calls http.Server.ListenAndServe
+      #35: cmd/gatewhale-control/main.go:241:30: gatewhale.run calls http.Server.ListenAndServeTLS
+      #36: cmd/gatewhale-control/main.go:241:30: gatewhale.run calls http.Server.ListenAndServeTLS
+      #37: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve
+      #38: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve
+      #39: cmd/gatewhale-control/main.go:236:14: gatewhale.run calls http.Server.Shutdown
+      #40: cmd/gatewhale-control/main.go:236:14: gatewhale.run calls http.Server.Shutdown
+      #41: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+      #42: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+      #43: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.body.Close
+      #44: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.body.Close
+      #45: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.body.Read
+      #46: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.body.Read
+      #47: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.bodyEOFSignal.Close
+      #48: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.bodyEOFSignal.Close
+      #49: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.bodyEOFSignal.Read
+      #50: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.bodyEOFSignal.Read
+      #51: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.bodyLocked.Read
+      #52: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.bodyLocked.Read
+      #53: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.bufioFlushWriter.Write
+      #54: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.bufioFlushWriter.Write
+      #55: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.cancelTimerBody.Close
+      #56: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.cancelTimerBody.Close
+      #57: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.cancelTimerBody.Read
+      #58: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.cancelTimerBody.Read
+      #59: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.checkConnErrorWriter.Write
+      #60: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.checkConnErrorWriter.Write
+      #61: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.chunkWriter.Write
+      #62: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.chunkWriter.Write
+      #63: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.connReader.Read
+      #64: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.connReader.Read
+      #65: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #66: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #67: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.expectContinueReader.Read
+      #68: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.expectContinueReader.Read
+      #69: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.gzipReader.Close
+      #70: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.gzipReader.Close
+      #71: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.gzipReader.Read
+      #72: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.gzipReader.Read
+      #73: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2ConnectionError.Error
+      #74: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2ConnectionError.Error
+      #75: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #76: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #77: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #78: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #79: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #80: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #81: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #82: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #83: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2GoAwayError.Error
+      #84: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2GoAwayError.Error
+      #85: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #86: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #87: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #88: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #89: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2StreamError.Error
+      #90: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2StreamError.Error
+      #91: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #92: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #93: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2chunkWriter.Write
+      #94: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2chunkWriter.Write
+      #95: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2connError.Error
+      #96: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2connError.Error
+      #97: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2duplicatePseudoHeaderError.Error
+      #98: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2duplicatePseudoHeaderError.Error
+      #99: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2gzipReader.Close
+      #100: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2gzipReader.Close
+      #101: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2gzipReader.Read
+      #102: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2gzipReader.Read
+      #103: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldNameError.Error
+      #104: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldNameError.Error
+      #105: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldValueError.Error
+      #106: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldValueError.Error
+      #107: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2pseudoHeaderError.Error
+      #108: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2pseudoHeaderError.Error
+      #109: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.http2requestBody.Close
+      #110: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.http2requestBody.Close
+      #111: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2requestBody.Read
+      #112: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2requestBody.Read
+      #113: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.Write
+      #114: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.Write
+      #115: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.WriteString
+      #116: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.WriteString
+      #117: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2stickyErrWriter.Write
+      #118: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2stickyErrWriter.Write
+      #119: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2transportResponseBody.Close
+      #120: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2transportResponseBody.Close
+      #121: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2transportResponseBody.Read
+      #122: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2transportResponseBody.Read
+      #123: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #124: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #125: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.loggingConn.Read
+      #126: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.loggingConn.Read
+      #127: internal/telemetry/metrics.go:246:13: telemetry.Exposition.Header calls fmt.Fprintf, which calls http.loggingConn.Write
+      #128: internal/telemetry/metrics.go:246:13: telemetry.Exposition.Header calls fmt.Fprintf, which calls http.loggingConn.Write
+      #129: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.maxBytesReader.Read
+      #130: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.maxBytesReader.Read
+      #131: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #132: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #133: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConn.Read
+      #134: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConn.Read
+      #135: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #136: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #137: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.persistConnWriter.Write
+      #138: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.persistConnWriter.Write
+      #139: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #140: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #141: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readTrackingBody.Read
+      #142: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readTrackingBody.Read
+      #143: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readWriteCloserBody.Read
+      #144: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readWriteCloserBody.Read
+      #145: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.response.ReadFrom
+      #146: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.response.ReadFrom
+      #147: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.Write
+      #148: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.Write
+      #149: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.WriteString
+      #150: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.WriteString
+      #151: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.transportReadFromServerError.Error
+      #152: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.transportReadFromServerError.Error
+
+Vulnerability #5: GO-2026-6610
+    HTTP/2 transport accepts malformed framing-related headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6610
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.60.0
+
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #2: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #3: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #4: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #5: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+      #6: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+
+Vulnerability #6: GO-2026-6609
+    Lack of limit on size of parsed Range headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6609
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/uiserve/uiserve.go:67:21: uiserve.Handler calls http.ServeFileFS
+
+Vulnerability #7: GO-2026-6608
+    Memory limit bypass when parsing MIME headers in net/textproto,
+    mime/multipart
+  More info: https://pkg.go.dev/vuln/GO-2026-6608
+  Standard library
+    Found in: net/textproto@go1.26
+    Fixed in: net/textproto@go1.26.9
+    Example traces found:
+      #1: internal/inspection/corazaadapter/engine.go:285:34: corazaadapter.request.InspectBody calls corazawaf.Transaction.ProcessRequestBody, which eventually calls multipart.Reader.NextPart
+      #2: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls multipart.Reader.ReadForm
+      #3: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls textproto.Reader.ReadMIMEHeader
+
+Vulnerability #8: GO-2026-6607
+    Reject malformed ECH outer extension references in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-6607
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.9
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls tls.Conn.Read
+      #3: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls tls.Conn.Write
+      #4: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #9: GO-2026-6605
+    HTTP/1 client connection desynchronization after CONNECT rejection in
+    net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6605
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #2: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #3: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+
+Vulnerability #10: GO-2026-6603
+    HTTP/2 server memory exhaustion due to Trailer headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6603
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Example traces found:
+      #1: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.ConnectionError.Error
+      #2: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.ErrCode.String
+      #3: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.FrameHeader.String
+      #4: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.FrameType.String
+      #5: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrame
+      #6: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrameForHeader
+      #7: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.ReadFrameHeader
+      #8: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteContinuation
+      #9: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteGoAway
+      #10: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteHeaders
+      #11: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WritePing
+      #12: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteRSTStream
+      #13: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteSettings
+      #14: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteSettingsAck
+      #15: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.Framer.WriteWindowUpdate
+      #16: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.GoAwayError.Error
+      #17: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.Setting.String
+      #18: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.SettingID.String
+      #19: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls http2.SettingsFrame.ForeachSetting
+      #20: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.StreamError.Error
+      #21: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.bufferedWriterTimeoutWriter.Write
+      #22: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.chunkWriter.Write
+      #23: internal/agent/agent.go:309:58: agent.errTransient.Error calls http2.connError.Error
+      #24: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.duplicatePseudoHeaderError.Error
+      #25: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.gzipReader.Close
+      #26: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http2.gzipReader.Read
+      #27: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.headerFieldNameError.Error
+      #28: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.headerFieldValueError.Error
+      #29: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls http2.pseudoHeaderError.Error
+      #30: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http2.stickyErrWriter.Write
+      #31: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close
+      #32: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http2.transportResponseBody.Read
+      #33: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http2.writeData.String
+
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.CanonicalHeaderKey
+      #2: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.CanonicalHeaderKey
+      #3: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #4: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #5: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #6: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #7: cmd/gatewhale-engine/main.go:28:2: gatewhale.init calls grpc.init, which eventually calls http.HandleFunc
+      #8: cmd/gatewhale-engine/main.go:28:2: gatewhale.init calls grpc.init, which eventually calls http.HandleFunc
+      #9: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Header.Add
+      #10: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Header.Add
+      #11: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.Header.Del
+      #12: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.Header.Del
+      #13: cmd/gatewhale-control/main.go:142:36: gatewhale.run calls oidc.NewProvider, which eventually calls http.Header.Get
+      #14: cmd/gatewhale-control/main.go:142:36: gatewhale.run calls oidc.NewProvider, which eventually calls http.Header.Get
+      #15: tests/perf/cmd/loadgen/main.go:246:19: loadgen.main calls http.Header.Set
+      #16: tests/perf/cmd/loadgen/main.go:246:19: loadgen.main calls http.Header.Set
+      #17: tests/perf/cmd/loadgen/main.go:243:29: loadgen.main calls http.NewRequest
+      #18: tests/perf/cmd/loadgen/main.go:243:29: loadgen.main calls http.NewRequest
+      #19: internal/agent/agent.go:566:40: agent.Agent.do calls http.NewRequestWithContext
+      #20: internal/agent/agent.go:566:40: agent.Agent.do calls http.NewRequestWithContext
+      #21: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.ReadResponse
+      #22: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.ReadResponse
+      #23: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Request.Write
+      #24: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Request.Write
+      #25: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Response.Write
+      #26: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.Response.Write
+      #27: cmd/gatewhale-control/main.go:174:13: gatewhale.run calls http.ServeMux.Handle
+      #28: cmd/gatewhale-control/main.go:174:13: gatewhale.run calls http.ServeMux.Handle
+      #29: tests/origin/recorder.go:132:16: origin.Recorder.ControlHandler calls http.ServeMux.HandleFunc
+      #30: tests/origin/recorder.go:132:16: origin.Recorder.ControlHandler calls http.ServeMux.HandleFunc
+      #31: cmd/gatewhale-control/main.go:182:3: gatewhale.run calls http.Server.Close
+      #32: cmd/gatewhale-control/main.go:182:3: gatewhale.run calls http.Server.Close
+      #33: tests/origin/cmd/recording-origin/main.go:48:38: recording.main calls http.Server.ListenAndServe
+      #34: tests/origin/cmd/recording-origin/main.go:48:38: recording.main calls http.Server.ListenAndServe
+      #35: cmd/gatewhale-control/main.go:241:30: gatewhale.run calls http.Server.ListenAndServeTLS
+      #36: cmd/gatewhale-control/main.go:241:30: gatewhale.run calls http.Server.ListenAndServeTLS
+      #37: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve
+      #38: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve
+      #39: cmd/gatewhale-control/main.go:236:14: gatewhale.run calls http.Server.Shutdown
+      #40: cmd/gatewhale-control/main.go:236:14: gatewhale.run calls http.Server.Shutdown
+      #41: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+      #42: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+      #43: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.body.Close
+      #44: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.body.Close
+      #45: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.body.Read
+      #46: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.body.Read
+      #47: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.bodyEOFSignal.Close
+      #48: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.bodyEOFSignal.Close
+      #49: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.bodyEOFSignal.Read
+      #50: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.bodyEOFSignal.Read
+      #51: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.bodyLocked.Read
+      #52: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.bodyLocked.Read
+      #53: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.bufioFlushWriter.Write
+      #54: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.bufioFlushWriter.Write
+      #55: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.cancelTimerBody.Close
+      #56: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.cancelTimerBody.Close
+      #57: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.cancelTimerBody.Read
+      #58: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.cancelTimerBody.Read
+      #59: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.checkConnErrorWriter.Write
+      #60: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.checkConnErrorWriter.Write
+      #61: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.chunkWriter.Write
+      #62: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.chunkWriter.Write
+      #63: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.connReader.Read
+      #64: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.connReader.Read
+      #65: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #66: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #67: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.expectContinueReader.Read
+      #68: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.expectContinueReader.Read
+      #69: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.gzipReader.Close
+      #70: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.gzipReader.Close
+      #71: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.gzipReader.Read
+      #72: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.gzipReader.Read
+      #73: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2ConnectionError.Error
+      #74: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2ConnectionError.Error
+      #75: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #76: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #77: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #78: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #79: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #80: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #81: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #82: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #83: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2GoAwayError.Error
+      #84: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2GoAwayError.Error
+      #85: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #86: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #87: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #88: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #89: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2StreamError.Error
+      #90: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2StreamError.Error
+      #91: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #92: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #93: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2chunkWriter.Write
+      #94: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2chunkWriter.Write
+      #95: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2connError.Error
+      #96: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2connError.Error
+      #97: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2duplicatePseudoHeaderError.Error
+      #98: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2duplicatePseudoHeaderError.Error
+      #99: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2gzipReader.Close
+      #100: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2gzipReader.Close
+      #101: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2gzipReader.Read
+      #102: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2gzipReader.Read
+      #103: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldNameError.Error
+      #104: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldNameError.Error
+      #105: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldValueError.Error
+      #106: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2headerFieldValueError.Error
+      #107: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2pseudoHeaderError.Error
+      #108: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.http2pseudoHeaderError.Error
+      #109: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.http2requestBody.Close
+      #110: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.http2requestBody.Close
+      #111: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2requestBody.Read
+      #112: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2requestBody.Read
+      #113: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.Write
+      #114: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.Write
+      #115: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.WriteString
+      #116: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.http2responseWriter.WriteString
+      #117: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2stickyErrWriter.Write
+      #118: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.http2stickyErrWriter.Write
+      #119: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2transportResponseBody.Close
+      #120: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http.http2transportResponseBody.Close
+      #121: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2transportResponseBody.Read
+      #122: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.http2transportResponseBody.Read
+      #123: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #124: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #125: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.loggingConn.Read
+      #126: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.loggingConn.Read
+      #127: internal/telemetry/metrics.go:246:13: telemetry.Exposition.Header calls fmt.Fprintf, which calls http.loggingConn.Write
+      #128: internal/telemetry/metrics.go:246:13: telemetry.Exposition.Header calls fmt.Fprintf, which calls http.loggingConn.Write
+      #129: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.maxBytesReader.Read
+      #130: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.maxBytesReader.Read
+      #131: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #132: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #133: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConn.Read
+      #134: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConn.Read
+      #135: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #136: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #137: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.persistConnWriter.Write
+      #138: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which eventually calls http.persistConnWriter.Write
+      #139: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #140: internal/agent/agent.go:603:2: agent.Agent.postJSON calls http2.transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #141: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readTrackingBody.Read
+      #142: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readTrackingBody.Read
+      #143: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readWriteCloserBody.Read
+      #144: internal/agent/agent.go:585:22: agent.Agent.getJSON calls io.ReadAll, which calls http.readWriteCloserBody.Read
+      #145: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.response.ReadFrom
+      #146: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls http.response.ReadFrom
+      #147: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.Write
+      #148: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.Write
+      #149: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.WriteString
+      #150: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls http.response.WriteString
+      #151: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.transportReadFromServerError.Error
+      #152: internal/agent/agent.go:309:58: agent.errTransient.Error calls http.transportReadFromServerError.Error
+
+Vulnerability #11: GO-2026-6600
+    Recognize yield as regexp preceder keyword in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-6600
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.9
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.Execute
+      #2: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.ExecuteTemplate
+
+Vulnerability #12: GO-2026-6599
+    Reset context tracking on consecutive template expressions in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-6599
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.9
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.Execute
+      #2: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.ExecuteTemplate
+
+Vulnerability #13: GO-2026-6443
+    Server panic via missing authority or Host headers in google.golang.org/grpc
+  More info: https://pkg.go.dev/vuln/GO-2026-6443
+  Module: google.golang.org/grpc
+    Found in: google.golang.org/grpc@v1.82.0
+    Fixed in: google.golang.org/grpc@v1.82.2
+    Example traces found:
+      #1: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls transport.http2Server.HandleStreams
+
+Vulnerability #14: GO-2026-6348
+    Heap Memory Exhaustion (OOM) via HTTP/2 DATA Frame Fragmentation in
+    google.golang.org/grpc
+  More info: https://pkg.go.dev/vuln/GO-2026-6348
+  Module: google.golang.org/grpc
+    Found in: google.golang.org/grpc@v1.82.0
+    Fixed in: google.golang.org/grpc@v1.83.1
+    Example traces found:
+      #1: internal/inspection/extproc/server.go:240:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Send, which eventually calls mem.BufferSlice.MaterializeToBuffer
+      #2: internal/inspection/extproc/server.go:240:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Send, which eventually calls mem.IsBelowBufferPoolingThreshold
+      #3: internal/inspection/extproc/server.go:240:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Send, which eventually calls mem.NewBuffer
+      #4: internal/inspection/extproc/server.go:202:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Recv, which eventually calls mem.ReadAll
+      #5: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.ClientStream.Close
+      #6: internal/inspection/extproc/server.go:202:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Recv, which eventually calls transport.ClientStream.Read
+      #7: internal/inspection/extproc/server.go:202:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Recv, which eventually calls transport.ClientStream.RecvCompress
+      #8: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.NewHTTP2Client
+      #9: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls transport.NewServerTransport
+      #10: internal/inspection/extproc/server.go:202:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Recv, which eventually calls transport.ServerStream.Read
+      #11: internal/inspection/extproc/server.go:202:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Recv, which eventually calls transport.Stream.ReadMessageHeader
+      #12: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.http2Client.Close
+      #13: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.http2Client.GracefulClose
+      #14: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.http2Client.NewStream
+      #15: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls transport.http2Server.Close
+      #16: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls transport.http2Server.HandleStreams
+
+Vulnerability #15: GO-2026-6218
+    Avoid quadratic complexity in resolvePath in net/url
+  More info: https://pkg.go.dev/vuln/GO-2026-6218
+  Standard library
+    Found in: net/url@go1.26
+    Fixed in: net/url@go1.26.6
+    Example traces found:
+      #1: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do, which eventually calls url.URL.Parse
+      #2: internal/policy/schema.go:42:21: policy.mustCompileSchema calls jsonschema.Compiler.Compile, which eventually calls url.URL.ResolveReference
+
+Vulnerability #16: GO-2026-6091
+    Fix Javascript regexp context tracking in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-6091
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.6
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.Execute
+      #2: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.ExecuteTemplate
+
+Vulnerability #17: GO-2026-6090
+    Limit handshake messages we are willing to accept post-handshake in
+    crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-6090
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.6
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls tls.Conn.Read
+      #3: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls tls.Conn.Write
+      #4: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #18: GO-2026-6089
+    Apply ReadHeaderTimeout when doing unencrypted HTTP/2 check in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6089
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.6
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:48:38: recording.main calls http.Server.ListenAndServe
+      #2: cmd/gatewhale-control/main.go:241:30: gatewhale.run calls http.Server.ListenAndServeTLS
+      #3: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve
+
+Vulnerability #19: GO-2026-6088
+    Add recursion depth guard during decode in encoding/xml
+  More info: https://pkg.go.dev/vuln/GO-2026-6088
+  Standard library
+    Found in: encoding/xml@go1.26
+    Fixed in: encoding/xml@go1.26.6
+    Example traces found:
+      #1: internal/inspection/corazaadapter/engine.go:285:34: corazaadapter.request.InspectBody calls corazawaf.Transaction.ProcessRequestBody, which eventually calls xml.Decoder.Token
+      #2: internal/storage/store.go:542:22: storage.Tx.ListAuditEvents calls pgx.baseRows.Scan, which eventually calls xml.Unmarshal
+
+Vulnerability #20: GO-2026-6061
+    Vulnerabilities in the xDS RBAC authorization engine and the HTTP/2
+    transport server implementation in google.golang.org/grpc
+  More info: https://pkg.go.dev/vuln/GO-2026-6061
+  Module: google.golang.org/grpc
+    Found in: google.golang.org/grpc@v1.82.0
+    Fixed in: google.golang.org/grpc@v1.82.1
+    Example traces found:
+      #1: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.ClientStream.Close
+      #2: internal/inspection/extproc/server.go:202:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Recv, which eventually calls transport.ClientStream.Read
+      #3: internal/inspection/extproc/server.go:202:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Recv, which eventually calls transport.ClientStream.RecvCompress
+      #4: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.ClientStream.Write
+      #5: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.NewHTTP2Client
+      #6: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls transport.NewServerTransport
+      #7: internal/inspection/extproc/server.go:202:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Recv, which eventually calls transport.ServerStream.Read
+      #8: internal/inspection/extproc/server.go:240:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Send, which eventually calls transport.ServerStream.Write
+      #9: internal/inspection/extproc/server.go:202:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Recv, which eventually calls transport.ServerStream.WriteStatus
+      #10: internal/inspection/extproc/server.go:202:26: extproc.Server.Process calls ext_proc.externalProcessorProcessServer.Recv, which eventually calls transport.Stream.ReadMessageHeader
+      #11: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.http2Client.Close
+      #12: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.http2Client.GracefulClose
+      #13: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls transport.http2Client.NewStream
+      #14: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls transport.http2Server.Drain
+      #15: cmd/gatewhale-engine/main.go:304:18: gatewhale.run calls grpc.Server.Serve, which eventually calls transport.http2Server.HandleStreams
+
+Vulnerability #21: GO-2026-5972
+    Enforce maximum recursion depth in encoding/asn1
+  More info: https://pkg.go.dev/vuln/GO-2026-5972
+  Standard library
+    Found in: encoding/asn1@go1.26
+    Fixed in: encoding/asn1@go1.26.6
+    Example traces found:
+      #1: internal/bundle/keys.go:121:36: bundle.LoadTrusted calls x509.ParsePKIXPublicKey, which calls asn1.Unmarshal
+
+Vulnerability #22: GO-2026-5856
+    Invoking Encrypted Client Hello privacy leak in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-5856
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.5
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls tls.Conn.Read
+      #3: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls tls.Conn.Write
+      #4: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #23: GO-2026-5039
+    Arbitrary inputs are included in errors without any escaping in
+    net/textproto
+  More info: https://pkg.go.dev/vuln/GO-2026-5039
+  Standard library
+    Found in: net/textproto@go1.26
+    Fixed in: net/textproto@go1.26.4
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls textproto.Reader.ReadMIMEHeader
+
+Vulnerability #24: GO-2026-5037
+    Inefficient candidate hostname parsing in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-5037
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.4
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls x509.Certificate.Verify
+      #2: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls x509.Certificate.VerifyHostname
+      #3: internal/agent/agent.go:309:58: agent.errTransient.Error calls x509.HostnameError.Error
+
+Vulnerability #25: GO-2026-5026
+    Invoking failure to reject ASCII-only Punycode-encoded labels in
+    golang.org/x/net/idna
+  More info: https://pkg.go.dev/vuln/GO-2026-5026
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.6
+    Example traces found:
+      #1: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #2: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #3: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+
+Vulnerability #26: GO-2026-4986
+    Quadratic string concatentation in consumeComment in net/mail
+  More info: https://pkg.go.dev/vuln/GO-2026-4986
+  Standard library
+    Found in: net/mail@go1.26
+    Fixed in: net/mail@go1.26.3
+    Example traces found:
+      #1: internal/inspection/corazaadapter/engine.go:318:21: corazaadapter.request.Close calls corazawaf.Transaction.ProcessLogging, which eventually calls mail.ParseAddress
+
+Vulnerability #27: GO-2026-4982
+    Bypass of meta content URL escaping causes XSS in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-4982
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.3
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.Execute
+      #2: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.ExecuteTemplate
+
+Vulnerability #28: GO-2026-4980
+    Escaper bypass leads to XSS in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-4980
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.3
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.Execute
+      #2: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.ExecuteTemplate
+
+Vulnerability #29: GO-2026-4977
+    Quadratic string concatenation in consumePhrase in net/mail
+  More info: https://pkg.go.dev/vuln/GO-2026-4977
+  Standard library
+    Found in: net/mail@go1.26
+    Fixed in: net/mail@go1.26.3
+    Example traces found:
+      #1: internal/inspection/corazaadapter/engine.go:318:21: corazaadapter.request.Close calls corazawaf.Transaction.ProcessLogging, which eventually calls mail.ParseAddress
+
+Vulnerability #30: GO-2026-4971
+    Panic in Dial and LookupPort when handling NUL byte on Windows in net
+  More info: https://pkg.go.dev/vuln/GO-2026-4971
+  Standard library
+    Found in: net@go1.26
+    Fixed in: net@go1.26.3
+    Example traces found:
+      #1: internal/inspection/corazaadapter/engine.go:318:21: corazaadapter.request.Close calls corazawaf.Transaction.ProcessLogging, which eventually calls net.Dial
+      #2: tests/origin/cmd/recording-origin/main.go:27:28: recording.main calls net.DialTimeout
+      #3: internal/storage/store.go:540:15: storage.Tx.ListAuditEvents calls pgx.baseRows.Next, which eventually calls net.Dialer.DialContext
+      #4: tests/origin/cmd/recording-origin/main.go:39:22: recording.main calls net.Listen
+      #5: internal/inspection/corazaadapter/engine.go:318:21: corazaadapter.request.Close calls corazawaf.Transaction.ProcessLogging, which eventually calls net.Resolver.LookupHost
+      #6: internal/inspection/corazaadapter/engine.go:318:21: corazaadapter.request.Close calls corazawaf.Transaction.ProcessLogging, which eventually calls net.Resolver.LookupTXT
+
+Vulnerability #31: GO-2026-4947
+    Unexpected work during chain building in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4947
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls x509.Certificate.Verify
+
+Vulnerability #32: GO-2026-4946
+    Inefficient policy validation in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4946
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls x509.Certificate.Verify
+
+Vulnerability #33: GO-2026-4918
+    Infinite loop in HTTP/2 transport when given bad SETTINGS_MAX_FRAME_SIZE in
+    net/http/internal/http2 in golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-4918
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.3
+    Example traces found:
+      #1: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do
+      #2: tests/perf/cmd/loadgen/main.go:67:20: loadgen.dockerStats calls http.Client.Get
+      #3: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip
+
+Vulnerability #34: GO-2026-4870
+    Unauthenticated TLS 1.3 KeyUpdate record can cause persistent connection
+    retention and DoS in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-4870
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.2
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/agent/agent.go:604:9: agent.Agent.postJSON calls io.Copy, which eventually calls tls.Conn.Read
+      #3: internal/telemetry/metrics.go:234:26: telemetry.Metrics.WriteTo calls io.WriteString, which calls tls.Conn.Write
+      #4: internal/api/api.go:630:23: api.KeyFetchLimiter.RoundTrip calls http.Transport.RoundTrip, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #35: GO-2026-4869
+    Unbounded allocation for old GNU sparse in archive/tar
+  More info: https://pkg.go.dev/vuln/GO-2026-4869
+  Standard library
+    Found in: archive/tar@go1.26
+    Fixed in: archive/tar@go1.26.2
+    Example traces found:
+      #1: internal/bundle/bundle.go:258:20: bundle.readArchive calls tar.Reader.Next
+
+Vulnerability #36: GO-2026-4866
+    Case-sensitive excludedSubtrees name constraints cause Auth Bypass in
+    crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4866
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls x509.Certificate.Verify
+
+Vulnerability #37: GO-2026-4865
+    JsBraceDepth Context Tracking Bugs (XSS) in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-4865
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.2
+    Example traces found:
+      #1: internal/agent/agent.go:309:58: agent.errTransient.Error calls pgconn.ConnectError.Error, which eventually calls template.Error.Error
+      #2: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.Execute
+      #3: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.ExecuteTemplate
+      #4: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls template.Template.Funcs
+      #5: internal/policy/snapshot.go:52:50: policy.Snapshot.markDrained calls sync.Once.Do, which eventually calls template.Template.Parse
+      #6: tests/perf/cmd/perfsummary/main.go:88:15: perfsummary.main calls fmt.Fprintln, which eventually calls template.context.String
+
+Vulnerability #38: GO-2026-4603
+    URLs in meta content attribute actions are not escaped in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-4603
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.1
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.Execute
+      #2: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls template.Template.ExecuteTemplate
+
+Vulnerability #39: GO-2026-4602
+    FileInfo can escape from a Root in os
+  More info: https://pkg.go.dev/vuln/GO-2026-4602
+  Standard library
+    Found in: os@go1.26
+    Fixed in: os@go1.26.1
+    Example traces found:
+      #1: internal/storage/migrate.go:34:28: storage.Migrations calls fs.ReadDir, which calls os.File.ReadDir
+      #2: internal/agent/cache.go:164:28: agent.Cache.records calls os.ReadDir
+
+Vulnerability #40: GO-2026-4601
+    Incorrect parsing of IPv6 host literals in net/url
+  More info: https://pkg.go.dev/vuln/GO-2026-4601
+  Standard library
+    Found in: net/url@go1.26
+    Fixed in: net/url@go1.26.1
+    Example traces found:
+      #1: internal/uiserve/uiserve.go:28:26: uiserve.Handler calls url.Parse
+      #2: internal/inspection/corazaadapter/engine.go:221:15: corazaadapter.request.InspectHeaders calls corazawaf.Transaction.ProcessURI, which calls url.ParseRequestURI
+      #3: tests/perf/cmd/loadgen/main.go:249:26: loadgen.main calls http.Client.Do, which eventually calls url.URL.Parse
+
+Vulnerability #41: GO-2026-4600
+    Panic in name constraint checking for malformed certificates in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4600
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.1
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls x509.Certificate.Verify
+
+Vulnerability #42: GO-2026-4599
+    Incorrect enforcement of email constraints in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4599
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.1
+    Example traces found:
+      #1: tests/origin/cmd/recording-origin/main.go:51:27: recording.main calls http.Server.Serve, which eventually calls x509.Certificate.Verify
+
+Your code is affected by 42 vulnerabilities from 1 module and the Go standard library.
+This scan also found 7 vulnerabilities in packages you import and 1
+vulnerability in modules you require, but your code doesn't appear to call these
+vulnerabilities.
+Use '-show verbose' for more details.

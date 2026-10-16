@@ -1,0 +1,351 @@
+{
+  "crs": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "97ea43d779892a3aced6dab9ff4815fff90b09f7d133b538de5e5d6c8e3e9f2f"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:github.com/cncf/xds/go": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:github.com/corazawaf/coraza/v3": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "aac51bcb84fa282e8214f6301da5948eee11caf9d4699b144fdc3222db7c4de9"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:github.com/corazawaf/libinjection-go": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "3296b49ab7f460064a220ce0c5b0ea698a9c82a3d72bec5f10d0e0529cce1023"
+      }
+    ],
+    "license": "BSD-3-Clause"
+  },
+  "go:github.com/coreos/go-oidc/v3": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "cb5e8e7e5f4a3988e1063c142c60dc2df75605f4c46515e776e3aca6df976e14"
+      },
+      {
+        "name": "NOTICE",
+        "sha256": "dccd26c6fd9c296daf44d0bc56bb4efc566edd4880381b3331c9a63e6e471338"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:github.com/envoyproxy/go-control-plane/envoy": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:github.com/envoyproxy/protoc-gen-validate": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:github.com/go-jose/go-jose/v4": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:github.com/goccy/go-json": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "a707cd425201945d57500566c47c74dc9fb8cd02ef91b9a761abddeb2401e6a7"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/goccy/go-yaml": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "43fe703ea9ebe27f0a6e5d2a1f6dd094fbe324251c743498f3ec19986d7349cd"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/gotnospirit/makeplural": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "b8c158998cd7b90dc515207de641bfca6ef64b19cc36d8baab3b12617efc56dc"
+      }
+    ],
+    "license": "BSD-2-Clause"
+  },
+  "go:github.com/gotnospirit/messageformat": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "b8c158998cd7b90dc515207de641bfca6ef64b19cc36d8baab3b12617efc56dc"
+      }
+    ],
+    "license": "BSD-2-Clause"
+  },
+  "go:github.com/jackc/pgpassfile": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "adb1663fda031df8f4344aa68f299fd87d80353e31339406742ded21dae65702"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/jackc/pgservicefile": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "fc505773403fe869ed64cc2235cdd13988a427bb7e3a7e7004a3f4b27420f8fc"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/jackc/pgx/v5": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "467f95e074fe23079a5623ed652619682692041b8551da27e3c2ddb9659a1507"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/jackc/puddle/v2": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "2d50e98a4900b4d6457a38d39c1432fdc156fc2f7b365f2e33ec9344acbb0057"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/kaptinlin/go-i18n": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "40b491cd50bd8ed096161a1fbfa6129619d7d37b322854419d56c5d206ca5796"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/kaptinlin/jsonschema": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "5d814ade985a3820b8bafba311ea323ab1929a7d864a5a7c3e6cfeb283cd42c5"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/petar-dambovaliev/aho-corasick": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "74966845d68faf110f9b5142c1610392e668d981f500eabe34702aafa86b6825"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/santhosh-tekuri/jsonschema/v6": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "c8858a5a76440bbca484e134cf7df46385d090dd18b2c58e650f939258802e5b"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:github.com/tidwall/gjson": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "be83ad53208d03a9fe08c7fac231cabf79422989ef5706bff217bd35104ebf07"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/tidwall/match": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "be83ad53208d03a9fe08c7fac231cabf79422989ef5706bff217bd35104ebf07"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/tidwall/pretty": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "0ca70311227fe097c662dece3f359e3317fa7f9d41f8d29eb45fc5135e216139"
+      }
+    ],
+    "license": "MIT"
+  },
+  "go:github.com/valllabh/ocsf-schema-golang": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:golang.org/x/net": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      }
+    ],
+    "license": "BSD-3-Clause"
+  },
+  "go:golang.org/x/oauth2": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      }
+    ],
+    "license": "BSD-3-Clause"
+  },
+  "go:golang.org/x/sync": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      }
+    ],
+    "license": "BSD-3-Clause"
+  },
+  "go:golang.org/x/sys": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      }
+    ],
+    "license": "BSD-3-Clause"
+  },
+  "go:golang.org/x/text": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      }
+    ],
+    "license": "BSD-3-Clause"
+  },
+  "go:google.golang.org/genproto/googleapis/rpc": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:google.golang.org/grpc": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      {
+        "name": "NOTICE.txt",
+        "sha256": "693ff28ec216d5112ac1bbfe64ef539005867d1c7bd427b57d579683293b947f"
+      }
+    ],
+    "license": "Apache-2.0"
+  },
+  "go:google.golang.org/protobuf": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "4835612df0098ca95f8e7d9e3bffcb02358d435dbb38057c844c99d7f725eb20"
+      }
+    ],
+    "license": "BSD-3-Clause"
+  },
+  "go:rsc.io/binaryregexp": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067"
+      }
+    ],
+    "license": "BSD-3-Clause"
+  },
+  "image:envoy": {
+    "files": [],
+    "license": "Apache-2.0"
+  },
+  "image:postgres": {
+    "files": [],
+    "license": "PostgreSQL"
+  },
+  "npm:react": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+      }
+    ],
+    "license": "MIT"
+  },
+  "npm:react-dom": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+      }
+    ],
+    "license": "MIT"
+  },
+  "npm:scheduler": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+      }
+    ],
+    "license": "MIT"
+  },
+  "stdlib": {
+    "files": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      }
+    ],
+    "license": "BSD-3-Clause"
+  }
+}

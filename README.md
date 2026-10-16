@@ -29,6 +29,7 @@ GateWhale은 Envoy와 Go 검사 서비스 및 Coraza와 OWASP CRS를 사용하�
 | docs/14_decisions_and_risks.md | 설계 결정 10개와 검증 과제입니다 |
 | docs/15_references.md | 공식 기술 자료와 적용 범위입니다 |
 | docs/work_plan.md | 커밋 단위 작업 계획과 진행 기록입니다 |
+| docs/release_checklist.md | 릴리스 후보의 점검표입니다 |
 
 ## 명세와 예제
 
@@ -43,3 +44,9 @@ templates에는 구현 후 작성할 테스트 결과, 성능 결과, 장애 결
 통합 Word 파일은 docs 아래 15개 본문의 읽기용 편집본입니다. OpenAPI와 JSON Schema 및 SQL의 전체 원문은 ZIP의 specs에서 확인합니다. 코드와 명세 예제가 본문의 모든 운영 조건을 자동 보장하지는 않습니다. 스키마 검증 뒤의 의미 검사와 권한 및 동시성 제어는 반드시 구현해야 합니다.
 
 문서의 S01부터 S09 표시는 docs/15_references.md의 공식 자료를 참조합니다. 성능과 탐지 효과는 구현 후 실험 결과로 확정합니다.
+
+## 라이선스와 보안 제보
+
+GateWhale은 Apache License 2.0으로 배포합니다(LICENSE, NOTICE). 함께 쓰는 제3자 구성 요소와 그 라이선스는 THIRD_PARTY_NOTICES에 있으며 `make sbom`이 CycloneDX SBOM을 만듭니다.
+
+보안 취약점은 공개 이슈로 올리지 말고 GitHub 비공개 취약점 제보로 알려 주세요. 절차와 범위 및 수정 릴리스 과정은 SECURITY.md에 있습니다.

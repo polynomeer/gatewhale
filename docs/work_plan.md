@@ -215,7 +215,9 @@ S0 시험 중 본문 판정 전에 헤더나 본문이 원본에 전달되면 �
   - 증거: `make check` 통과(정책 normal_requests 의미 검사, 판정 함수의 차단과 탐지 전용 허용과 거부, 에이전트가 PL2 차단 정책을 self_test_failed로 거부하고 활성 버전 유지, 같은 요청의 탐지 전용 정책 활성화, 재기동 복원 시 재판정 없음), `make test-postgres` 통과 77개(검증이 PL2 차단 버전을 normal_request_blocked로 실패시키고 PL1 버전은 통과)입니다. 처음에는 내장 합성 집합을 노드 전체 스냅샷에 적용했으나, invariant-reviewer가 PL2 정책에서 정상 요청 일부가 차단되어 노드의 모든 배포와 재기동이 막히는 문제를 재현했고 사용자 결정으로 라우트별 승인 목록(정책의 선택 필드 normal_requests, 서명 번들로 전달)으로 바꿨습니다. 노드는 명령의 정책만 판정합니다. 합성 요청을 카나리에 보내는 장치는 v0.1에 두지 않습니다(docs/05 7절). `make test-multinode GW_MESSAGE_TIMEOUT=1s` 통과입니다. 재검토에서 openapi YAML 들여쓰기 오류를 찾아 고쳤고, 그동안 JSON만 보던 check-specs에 YAML 파싱을 더했습니다.
 - [x] S5-05 11번 문서의 A부터 E 비교 성능 실험을 수행하고 보고서를 작성합니다.
   - 증거: GW_MESSAGE_TIMEOUT=1s make perf 종료 코드 0, 결과 109줄입니다. 축소 행렬은 A~E, 본문 0/1/16/256 KiB, 100/500 RPS, 3회 반복과 D 램프입니다. 1 KiB 500 RPS에서 A 대비 D의 p95 증가는 약 23 ms로 초기 목표 10 ms 이하를 충족하지 못했습니다. D 1 KiB는 800 RPS까지 무오류였습니다. 보고서는 reports/s5_performance_report.md이고 원시 결과는 reports/s5/perf-results.jsonl입니다.
-- [ ] S5-06 SBOM, 라이선스 고지, 보안 제보 경로, 릴리스 점검표를 갖춥니다.
+- [x] S5-06 SBOM, 라이선스 고지, 보안 제보 경로, 릴리스 점검표를 갖춥니다.
+  - 증거: `make check` 통과(SBOM 도구 시험: go list 해석과 교체 모듈 거부, npm 무결성 해시, 이미지 digest 요구, 검토 목록에 없는 구성 요소와 바뀐 라이선스 파일과 남은 항목 거부, 같은 입력의 같은 출력), `make sbom`과 `make notices-check` 통과(구성 요소 39개)입니다. `make vulncheck`(govulncheck v1.8.0)는 종료 코드 3으로, 도달 가능한 취약점 42개가 나왔습니다. 표준 라이브러리 go1.26.0이 34개, golang.org/x/net v0.58.0이 5개, google.golang.org/grpc v1.82.0이 3개이며 결과는 reports/s5/govulncheck-s5-06.txt이고 S5-06b에서 해소합니다. 사용자 결정은 Apache-2.0 라이선스(LICENSE, NOTICE, THIRD_PARTY_NOTICES), GitHub 비공개 취약점 제보(SECURITY.md, README), govulncheck 다운로드입니다(ADR021). 릴리스 점검표는 docs/release_checklist.md입니다. 컨테이너 이미지 검사와 npm audit은 미실행이며 저장소의 비공개 제보 설정은 소유자가 켜야 합니다.
+- [ ] S5-06b govulncheck가 찾은 도달 가능한 취약점을 Go 도구 체인과 모듈의 고정 버전 갱신으로 해소하고 전체 시험을 다시 실행합니다.
 - [ ] S5-07 전체 필수 시험 보고서와 출시 판정을 작성합니다.
 
 ## 10 차단 기록
