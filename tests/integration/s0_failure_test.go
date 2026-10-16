@@ -103,7 +103,13 @@ func TestStalledInspectionRestartsEngine(t *testing.T) {
 	requireInspector(t, "s0-marker")
 	before := engineRestartCount(t)
 	start := time.Now()
-	o := run(t, "STALL", "spin body", http1, sendOpts{method: http.MethodPost, path: "/t14", body: []byte("payload GW-S0-SPIN-BODY")})
+	// Sent once, without the harness's per-message-timeout retry: a stalled
+	// request is expected to time out, and a retry would stall the engine a
+	// second time and restart it again while the next tests run.
+	o := runOnce(t, "STALL", "spin body", string(http1), func(testID string) int {
+		status, _ := send(t, http1, testID, sendOpts{method: http.MethodPost, path: "/t14", body: []byte("payload GW-S0-SPIN-BODY")})
+		return status
+	})
 	assertNotDelivered(t, o, anyServerError)
 	if o.engine != nil {
 		t.Fatalf("engine finalized %+v for a request whose inspection never returned", o.engine)
