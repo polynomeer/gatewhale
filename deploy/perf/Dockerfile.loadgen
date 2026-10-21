@@ -1,0 +1,5 @@
+# Performance load generator for make perf-reference (S6-02). Static binary
+# built by the make target; development and measurement only.
+FROM scratch
+COPY bin/linux/loadgen /loadgen
+ENTRYPOINT ["/loadgen"]

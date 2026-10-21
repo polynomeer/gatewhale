@@ -1,0 +1,4 @@
+/gatewhale-dev-envoy-1 cpuset=0-3 memory=1073741824
+/gatewhale-dev-envoy-a-1 cpuset=0-3 memory=1073741824
+/gatewhale-dev-engine-1 cpuset=0-3 memory=3221225472
+/gatewhale-dev-origin-1 cpuset=4-5 memory=0

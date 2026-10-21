@@ -1,0 +1,38 @@
+# Overlay on deploy/dev/compose.yaml and deploy/perf/compose.yaml that
+# approximates the docs/02 reference data node on one host (ADR022, S6-02,
+# make perf-reference): Envoy and the engine share CPUs 0-3 and 4 GiB in
+# total (Envoy 1 GiB, engine 3 GiB); the origin runs on CPUs 4-5 and the
+# load generator in its own container on CPUs 6-9, so neither competes with
+# the data node and requests do not cross the host's port forwarder.
+# envoy-a is configuration A (no ext_proc) on the same CPUs; it idles while
+# configuration D is measured and the reverse.
+services:
+  envoy:
+    command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info", "--file-flush-interval-msec", "100", "--cpuset-threads"]
+    cpuset: "0-3"
+    mem_limit: 1g
+  engine:
+    cpuset: "0-3"
+    mem_limit: 3g
+  envoy-a:
+    image: envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
+    command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info", "--cpuset-threads"]
+    volumes:
+      - ${GW_ENVOY_A_CONFIG:?set by make perf-reference}:/etc/envoy/envoy.yaml:ro
+    networks: [edge, upstream]
+    depends_on: [origin]
+    cpuset: "0-3"
+    mem_limit: 1g
+  origin:
+    cpuset: "4-5"
+  loadgen:
+    build:
+      context: ../..
+      dockerfile: deploy/perf/Dockerfile.loadgen
+    image: gatewhale/loadgen:dev
+    profiles: [loadgen]
+    # Read-only Docker API access for the container CPU and memory figures.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [edge]
+    cpuset: "6-9"

@@ -248,11 +248,12 @@ S5 판정(reports/s5_test_report.md)은 v0.1 출시 보류였습니다. 사람 �
   - 증거: `make test-postgres` 통과 78개입니다. PL2 버전 생성 422, PL1에서 막히는 승인 요청 normal_request_blocked, DB에 직접 넣은 이전 PL2 버전의 재검증 outside_support_scope, 예전에 통과한 검증으로 만든 배포 422를 확인합니다. `make test-multinode GW_MESSAGE_TIMEOUT=1s`도 통과입니다.
   - 증거: invariant-reviewer는 위반 없음이었습니다. 지적 3건(이전 검증으로 배포와 롤백, 에이전트 수준 시험 부재, 건너뛴 검사 표시)을 반영했습니다. 롤백 대상이 PL2인 경우의 시험은 미실행입니다.
   - 증거: `make test-integration GW_MESSAGE_TIMEOUT=1s` 전체 실행 4회는 매번 서로 다른 시험 1~3개가 실패했습니다. 다른 프로젝트 컨테이너로 부하 평균이 13~19였고, 실패는 모두 실패 차단 응답이었습니다(엔진 헬스 체크 0.5 s 초과로 인한 500 no_healthy_upstream, T17의 408 idle timeout). 실패한 시험을 따로 다시 실행하면 T17을 빼고 모두 통과했고, T17은 따로 3회 통과한 뒤 한 번 더 408로 실패했습니다. 의도적으로 멈추는 요청이 재시도로 두 번 보내지던 시험 결함은 별도 커밋으로 고쳤습니다. 이 작업은 development 프로필 경로를 바꾸지 않습니다.
-- [ ] S6-02 성능 하네스를 근사 기준 환경으로 바꾸고 지원 범위 후보를 측정합니다.
+- [x] S6-02 성능 하네스를 근사 기준 환경으로 바꾸고 지원 범위 후보를 측정합니다.
   - 엔진과 Envoy는 cpuset으로 CPU 4개에 묶고 합계 메모리를 4 GiB로 제한합니다. 부하 발생기와 원본은 다른 CPU에 묶습니다.
   - 메시지 예산은 기본 200 ms에 본문 크기 비례 연장(ADR012)을 씁니다. 1 s로 바꾸면 그 사실과 이유를 기록합니다.
   - 구성 A와 D, 본문 0, 1, 2, 4, 8, 16 KiB, 처리율 단계 증가를 3회 반복합니다.
   - 결과는 reports/s6_performance_report.md에 씁니다.
+  - 증거: `make perf-reference`(기본 메시지 예산 200 ms, Envoy와 엔진 cpuset 0-3과 합계 4 GiB, 원본 4-5, 부하 발생기 컨테이너 6-9) 종료 코드 0, 결과 120줄입니다. ADR022 규칙의 후보는 0 B 800 RPS(측정 최고), 1 KiB 200 RPS, 2 KiB 50 RPS이고 4 KiB 이상은 지원 셀이 없습니다. 0 B 800 RPS는 반복 1에서 오류 3.4%였으나 중앙값 규칙으로 지원이라 S6-03의 판단 대상으로 남겼습니다. `make check`와 envelope 규칙 시험이 통과했습니다. 보고서는 reports/s6_performance_report.md이고 원시 결과는 reports/s6입니다.
 - [ ] S6-03 측정 결과에 ADR022 규칙을 적용해 지원 범위를 확정합니다.
   - 정책의 본문 상한 최댓값, 기본값, 공개 용량을 정합니다.
   - NF01과 NF02는 지원 범위 안의 목표로 다시 적습니다. ADR022, docs/02, docs/04, specs, 예제, 시험을 같이 바꿉니다.

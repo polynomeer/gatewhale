@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check perf-reference
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -156,6 +156,16 @@ perf: build-linux envoy-render ## Run the reduced performance matrix of S5-05 (s
 	@$(MAKE) -s build-linux >/dev/null
 	@docker compose -f deploy/dev/compose.yaml build >/dev/null
 	@OUT=$(CURDIR)/$(PERF_OUT) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) ./tests/perf/run.sh
+
+PERF_REF_OUT = tests/perf/reference/out
+
+perf-reference: build-linux envoy-render ## Measure the support envelope on the approximated reference node (S6-02; hours; results in tests/perf/reference/out)
+	@$(MAKE) dev-down >/dev/null 2>&1 || true
+	@rm -rf $(PERF_REF_OUT) && mkdir -p $(PERF_REF_OUT)
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) $(GO) build -trimpath -o bin/linux/loadgen ./tests/perf/cmd/loadgen
+	@docker compose -f deploy/dev/compose.yaml build >/dev/null
+	@OUT=$(CURDIR)/$(PERF_REF_OUT) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) ./tests/perf/reference.sh
+	$(GO) run ./tests/perf/cmd/envelope $(PERF_REF_OUT)/results.jsonl > $(PERF_REF_OUT)/envelope.md
 
 test-differential: ## Compare backend parsers (python3, node, ruby) with the WAF on accepted bodies
 	$(GO) test -tags differential,$(GO_TAGS) -count=1 -v ./tests/differential/
