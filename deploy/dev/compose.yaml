@@ -24,6 +24,15 @@ services:
     image: gatewhale/engine:dev
     # T14 crash markers exit the process; restart so later tests can run.
     restart: on-failure
+    # The engine admits work against its container memory limit (NF03,
+    # ADR023). The default leaves the dev VM's memory to the engine;
+    # make test-memory sets a small limit.
+    mem_limit: ${GW_ENGINE_MEM_LIMIT:-6g}
+    # An operator-set GOMEMLIMIT replaces the engine's soft limit; empty
+    # leaves it to the engine. make test-memory sets off to reach the gate.
+    environment:
+      GOMEMLIMIT: ${GW_ENGINE_GOMEMLIMIT:-}
+      GOGC: ${GW_ENGINE_GOGC:-}
     # GW_INSPECTOR selects the engine: coraza-crs (default) or s0-marker for
     # the S0 marker tests. Crash markers need GW_S0_ALLOW_CRASH=true too.
     # gRPC binds only to the internal inspect network address; the debug
@@ -41,6 +50,8 @@ services:
       - -log-level=debug
       # Must equal the rendered Envoy message_timeout (make GW_MESSAGE_TIMEOUT).
       - -body-timeout-base=${GW_MESSAGE_TIMEOUT:-0.200s}
+      # 0 uses GOMAXPROCS; make test-memory sets the reference node's 4.
+      - -inspect-slots=${GW_ENGINE_SLOTS:-0}
     volumes:
       # make test-integration mounts a writable copy (GW_POLICY_DIR) so tests
       # can change a policy and send SIGHUP to reload it (T17).

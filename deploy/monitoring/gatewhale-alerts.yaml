@@ -42,6 +42,21 @@ groups:
           severity: warning
         annotations:
           summary: The inspection wait queue is over 80 percent full for 1 minute.
+      - alert: GatewhaleMemoryHigh
+        # docs/11 section 4: warn at 70 percent of the node limit; the engine
+        # refuses new inspections from 75 percent (ADR023).
+        expr: gatewhale_memory_bytes / clamp_min(gatewhale_memory_limit_bytes, 1) > 0.7
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Engine memory is over 70 percent of the node limit for 1 minute.
+      - alert: GatewhaleMemoryRefusing
+        expr: increase(gatewhale_memory_refused_total[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: The engine is refusing inspections because its memory is above the admission threshold.
       - alert: GatewhaleEventLoss
         expr: increase(gatewhale_event_dropped_total[5m]) > 0
         labels:

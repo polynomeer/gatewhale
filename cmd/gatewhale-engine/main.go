@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"sync"
 	"syscall"
@@ -77,7 +78,7 @@ func run(args []string) error {
 	allowCrash := fs.Bool("s0-allow-crash", false, "development only: let s0-marker crash markers terminate the process (T14)")
 	// Inspection limits from ADR012. Rule evaluation is CPU bound, so slots
 	// default to the usable CPUs.
-	slotCount := fs.Int("inspect-slots", runtime.GOMAXPROCS(0), "concurrent inspector calls")
+	slotCount := fs.Int("inspect-slots", 0, "concurrent inspector calls; 0 uses GOMAXPROCS")
 	slotQueue := fs.Int("inspect-queue", 64, "callers that may wait for a slot")
 	slotWait := fs.Duration("inspect-queue-wait", 20*time.Millisecond, "longest wait for a slot before 503 overloaded")
 	bodyBase := fs.Duration("body-timeout-base", 200*time.Millisecond, "the proxy ext_proc message_timeout")
@@ -88,6 +89,11 @@ func run(args []string) error {
 	// treated as stuck rather than slow.
 	stallDeadline := fs.Duration("stall-deadline", 10*time.Second, "inspector call age after which the engine withdraws readiness and exits")
 	stallExitDelay := fs.Duration("stall-exit-delay", time.Second, "time between withdrawing readiness and exiting after a stall")
+	// NF03 and docs/11 section 4: alert at 70 percent of the node memory
+	// limit and refuse new inspections before 80 percent (ADR023).
+	memLimit := fs.Uint64("memory-limit", 0, "node memory limit in bytes; 0 reads the cgroup v2 memory.max")
+	memAdmission := fs.Float64("memory-admission-share", 0.75, "share of the memory limit at which new inspections are refused")
+	memSoft := fs.Float64("memory-soft-share", 0.70, "share of the memory limit set as the Go runtime soft limit unless GOMEMLIMIT is set")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -119,6 +125,9 @@ func run(args []string) error {
 	}
 	if !uuidPattern.MatchString(*nodeID) {
 		return errors.New("-node-id must be a lowercase UUID")
+	}
+	if *slotCount == 0 {
+		*slotCount = runtime.GOMAXPROCS(0)
 	}
 	slots, err := extproc.NewSlots(*slotCount, *slotQueue, *slotWait)
 	if err != nil {
@@ -243,11 +252,19 @@ func run(args []string) error {
 	watchdogCtx, stopWatchdog := context.WithCancel(context.Background())
 	defer stopWatchdog()
 	go watchdog.Run(watchdogCtx)
+	memory, err := memoryGate(*profile, *memLimit, *memAdmission, *memSoft, cgroupDir, os.Getenv("GOMEMLIMIT") != "", log)
+	if err != nil {
+		return err
+	}
+	if memory != nil {
+		go memory.Run(watchdogCtx, 100*time.Millisecond)
+	}
 
 	server := extproc.NewServer(policies, events, extproc.Config{
 		ProxyGeneration: *proxyGeneration,
 		NodeID:          *nodeID,
 		Slots:           slots,
+		Memory:          memory,
 		BodyTimeout:     extproc.BodyTimeout{Base: *bodyBase, PerKiB: *bodyPerKiB, Max: *bodyMax},
 		Watchdog:        watchdog,
 		Metrics:         metrics,
@@ -258,6 +275,7 @@ func run(args []string) error {
 	metrics.SetSources(telemetry.Sources{
 		ActiveJobs: slots.InUse, QueueDepth: slots.Waiting, QueueCapacity: slots.Capacity,
 		EventsDropped: events.Dropped, Policies: func() []telemetry.PolicyInfo { return policyInfo(policies) },
+		Memory: memorySource(memory),
 	})
 	if *metricsListen != "" {
 		go serveMetrics(*metricsListen, metrics, log)
@@ -583,4 +601,57 @@ func (l *ftwLog) trace(marker string, ids []int) {
 	for _, id := range ids {
 		fmt.Fprintf(l.w, "gatewhale-ftw [id \"%d\"]\n", id)
 	}
+}
+
+// cgroupDir is the engine container's cgroup v2 directory.
+const cgroupDir = "/sys/fs/cgroup"
+
+// memoryGate builds the memory admission gate (NF03, ADR023) from the
+// explicit limit or the cgroup's, whichever is smaller, and sets the Go
+// runtime soft limit below it unless GOMEMLIMIT already set one. Production
+// refuses to start without a known limit, because the engine could not
+// refuse work before the kernel kills it; development runs without the gate
+// and says so.
+func memoryGate(profile string, limit uint64, admission, soft float64, cgroup string, goMemLimitSet bool, log *slog.Logger) (*extproc.MemoryGate, error) {
+	if soft <= 0 || soft >= admission || admission >= 0.8 {
+		return nil, errors.New("memory shares: want 0 < -memory-soft-share < -memory-admission-share < 0.8")
+	}
+	l, ok, err := extproc.CgroupMemoryLimit(filepath.Join(cgroup, "memory.max"))
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case ok && (limit == 0 || l < limit):
+		limit = l
+	case limit == 0 && profile == "production":
+		return nil, errors.New("no memory limit: set -memory-limit or run the engine with a cgroup memory limit")
+	case limit == 0:
+		log.Warn("no memory limit known; memory admission is off (development only)")
+		return nil, nil
+	}
+	softBytes := int64(float64(limit) * soft)
+	if !goMemLimitSet {
+		debug.SetMemoryLimit(softBytes)
+	}
+	effective := debug.SetMemoryLimit(-1)
+	if effective > softBytes {
+		// An operator GOMEMLIMIT above the soft share leaves only the
+		// admission gate between the engine and the kernel's limit.
+		log.Warn("GOMEMLIMIT is above the memory soft share", slog.Int64("gomemlimit_bytes", effective), slog.Int64("soft_bytes", softBytes))
+	}
+	g, err := extproc.NewMemoryGate(limit, admission, extproc.NodeMemory(cgroup))
+	if err != nil {
+		return nil, err
+	}
+	log.Info("memory admission on", slog.Uint64("limit_bytes", limit), slog.Uint64("threshold_bytes", g.Threshold()),
+		slog.Int64("gomemlimit_bytes", effective))
+	return g, nil
+}
+
+// memorySource keeps a nil gate a nil interface for the metrics.
+func memorySource(g *extproc.MemoryGate) telemetry.MemorySource {
+	if g == nil {
+		return nil
+	}
+	return g
 }

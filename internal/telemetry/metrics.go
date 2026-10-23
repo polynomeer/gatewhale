@@ -56,6 +56,17 @@ type Sources struct {
 	QueueCapacity func() int
 	EventsDropped func() map[string]uint64
 	Policies      func() []PolicyInfo
+	// Memory is the engine's memory admission gate (NF03); nil when the
+	// engine runs without a known memory limit.
+	Memory MemorySource
+}
+
+// MemorySource reports the engine's memory admission state.
+type MemorySource interface {
+	Used() uint64
+	Limit() uint64
+	Threshold() uint64
+	Refused() int64
 }
 
 // PolicyInfo names one active policy.
@@ -208,6 +219,16 @@ func (m *Metrics) WriteTo(w io.Writer) (int64, error) {
 	if src.QueueCapacity != nil {
 		e.Header("gatewhale_queue_capacity", "gauge", "Inspections that may wait for a slot before 503 overloaded.")
 		e.Sample("gatewhale_queue_capacity", node, float64(src.QueueCapacity()))
+	}
+	if src.Memory != nil {
+		e.Header("gatewhale_memory_bytes", "gauge", "Memory the engine's Go runtime holds from the operating system.")
+		e.Sample("gatewhale_memory_bytes", node, float64(src.Memory.Used()))
+		e.Header("gatewhale_memory_limit_bytes", "gauge", "The node memory limit the engine admits work against.")
+		e.Sample("gatewhale_memory_limit_bytes", node, float64(src.Memory.Limit()))
+		e.Header("gatewhale_memory_admission_threshold_bytes", "gauge", "Memory at which new inspections are refused with 503 overloaded.")
+		e.Sample("gatewhale_memory_admission_threshold_bytes", node, float64(src.Memory.Threshold()))
+		e.Header("gatewhale_memory_refused_total", "counter", "Inspections refused because engine memory was above the admission threshold.")
+		e.Sample("gatewhale_memory_refused_total", node, float64(src.Memory.Refused()))
 	}
 	if src.EventsDropped != nil {
 		e.Header("gatewhale_event_dropped_total", "counter", "Security events lost, by reason.")

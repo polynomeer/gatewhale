@@ -208,3 +208,37 @@ func TestFTWLog(t *testing.T) {
 		t.Fatalf("err %v, want -ftw-log refusal", err)
 	}
 }
+
+// NF03 (ADR023): production needs a known memory limit; development runs
+// without the gate when none is known; the smaller of the flag and the
+// cgroup limit wins; shares must leave room below 80%.
+func TestMemoryGateSetup(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	none := t.TempDir()
+	if _, err := memoryGate("production", 0, 0.75, 0.70, none, true, log); err == nil {
+		t.Fatal("production without a memory limit started")
+	}
+	if g, err := memoryGate("development", 0, 0.75, 0.70, none, true, log); err != nil || g != nil {
+		t.Fatalf("development without a limit: %v %v", g, err)
+	}
+	cg := t.TempDir()
+	os.WriteFile(filepath.Join(cg, "memory.max"), []byte("4294967296\n"), 0o600)
+	g, err := memoryGate("production", 0, 0.75, 0.70, cg, true, log)
+	if err != nil || g.Limit() != 4<<30 || g.Threshold() != 3<<30 {
+		t.Fatalf("cgroup limit: %v %+v", err, g)
+	}
+	if g, err := memoryGate("production", 8<<30, 0.75, 0.70, cg, true, log); err != nil || g.Limit() != 4<<30 {
+		t.Fatalf("a flag above the cgroup limit must not raise it: %v %v", g, err)
+	}
+	if g, err := memoryGate("production", 1<<30, 0.75, 0.70, cg, true, log); err != nil || g.Limit() != 1<<30 {
+		t.Fatalf("a smaller flag wins: %v %v", g, err)
+	}
+	if g, err := memoryGate("production", 1<<30, 0.75, 0.70, none, true, log); err != nil || g.Limit() != 1<<30 {
+		t.Fatalf("explicit limit without a cgroup: %v %v", g, err)
+	}
+	for _, s := range [][2]float64{{0.75, 0.75}, {0.8, 0.7}, {0.75, 0}} {
+		if _, err := memoryGate("production", 1<<30, s[0], s[1], none, true, log); err == nil {
+			t.Errorf("shares admission=%v soft=%v accepted", s[0], s[1])
+		}
+	}
+}

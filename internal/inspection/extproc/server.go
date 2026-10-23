@@ -59,6 +59,9 @@ type Config struct {
 	// Slots bounds concurrent inspector calls. Nil refuses every request
 	// as overloaded rather than inspecting without a bound.
 	Slots *Slots
+	// Memory refuses new inspector calls while the engine's memory is above
+	// its threshold (NF03, ADR023). Nil disables the check.
+	Memory *MemoryGate
 	// BodyTimeout sizes the proxy's message timeout for the body message.
 	BodyTimeout BodyTimeout
 	// Watchdog, when set, times every inspector call (docs/04 section 6).
@@ -344,6 +347,12 @@ func maxBodyBytes(s inspection.Settings) int64 {
 // ended while waiting is cancelled. On success resp is nil and release must
 // be called after the call returns.
 func (s *Server) acquire(ctx context.Context, tx *inspection.Transaction, requestID string) (release func(), resp *extprocv3.ProcessingResponse) {
+	if s.cfg.Memory != nil && !s.cfg.Memory.admit() {
+		tx.Fail(inspection.ReasonOverloaded)
+		s.log.LogAttrs(ctx, slog.LevelWarn, "engine memory above the admission threshold; refusing request",
+			slog.String("request_id", requestID))
+		return nil, immediate(tx.Verdict(), requestID)
+	}
 	if s.cfg.Slots != nil {
 		release, err := s.cfg.Slots.Acquire(ctx)
 		if err == nil {

@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check perf-reference
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check perf-reference test-memory
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -15,6 +15,12 @@ LINUX_ARCH ?= $(shell $(GO) env GOARCH)
 # host may raise it (0.200s to 2s, for example 1s) until S2-05 sets the
 # budget (B-01). Above 2s the over-budget body test may stop timing out.
 GW_MESSAGE_TIMEOUT ?= 0.200s
+# Container memory limit of the dev engine (NF03, ADR023); test-memory
+# lowers it so the memory admission gate can be exercised.
+GW_ENGINE_MEM_LIMIT ?= 6g
+GW_ENGINE_GOMEMLIMIT ?=
+GW_ENGINE_GOGC ?=
+GW_ENGINE_SLOTS ?= 0
 ENVOY_RENDERED = deploy/dev/.generated/envoy.yaml
 
 help: ## Show available targets
@@ -58,7 +64,7 @@ envoy-render: ## Render the dev Envoy config with GW_MESSAGE_TIMEOUT
 	@echo "envoy-render: message_timeout $(GW_MESSAGE_TIMEOUT)"
 
 dev-up: build-linux envoy-render ## Start the S0 dev stack (Envoy, engine, recording origin)
-	GW_ENVOY_CONFIG=./.generated/envoy.yaml GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) GW_POLICY_DIR=$(or $(GW_POLICY_DIR),./policies) $(COMPOSE) up -d --build --wait
+	GW_ENVOY_CONFIG=./.generated/envoy.yaml GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) GW_ENGINE_MEM_LIMIT=$(GW_ENGINE_MEM_LIMIT) GW_ENGINE_GOMEMLIMIT=$(GW_ENGINE_GOMEMLIMIT) GW_ENGINE_GOGC=$(GW_ENGINE_GOGC) GW_ENGINE_SLOTS=$(GW_ENGINE_SLOTS) GW_POLICY_DIR=$(or $(GW_POLICY_DIR),./policies) $(COMPOSE) up -d --build --wait
 
 dev-down: ## Stop the dev stack and remove its containers and networks
 	$(COMPOSE) down --remove-orphans
@@ -89,6 +95,9 @@ integration-suite:
 	  $(COMPOSE) logs --no-color --no-log-prefix engine > tests/integration/out/$(SUITE)-engine.log 2>&1; \
 	  if [ -z "$(KEEP)" ]; then $(MAKE) dev-down >/dev/null 2>&1; fi; \
 	  exit $$status
+
+test-memory: ## Flood a 4-slot engine with a 256 MiB limit, no soft limit, and GOGC=200 and check memory admission (NF03, S6-04)
+	@$(MAKE) --no-print-directory integration-suite SUITE=memory GW_INSPECTOR=coraza-crs GW_S0_ALLOW_CRASH=false GW_ENGINE_MEM_LIMIT=$(or $(MEM),256m) GW_ENGINE_GOMEMLIMIT=$(or $(GOMEM),off) GW_ENGINE_GOGC=$(or $(GOGC),200) GW_ENGINE_SLOTS=4 RUN=TestS6MemoryAdmission
 
 FUZZTIME ?= 30s
 

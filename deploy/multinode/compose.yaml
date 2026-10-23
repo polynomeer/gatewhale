@@ -12,6 +12,8 @@ x-engine-common: &engine-common
     dockerfile: deploy/dev/Dockerfile.engine
   image: gatewhale/engine:dev
   restart: on-failure
+  # Production engines need a memory limit to admit work against (ADR023).
+  mem_limit: 1g
   depends_on:
     init: { condition: service_completed_successfully }
 

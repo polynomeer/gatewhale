@@ -41,7 +41,8 @@ func TestAlertRulesReadExportedMetrics(t *testing.T) {
 	m.ObserveRequest("s", "r", inspection.Verdict{Decision: inspection.DecisionError, Inspection: inspection.CoverageIncomplete, Reason: inspection.ReasonEngineError}, time.Millisecond)
 	m.BeginSwitch()("success")
 	m.SetSources(telemetry.Sources{ActiveJobs: func() int { return 0 }, QueueDepth: func() int { return 0 }, QueueCapacity: func() int { return 1 },
-		EventsDropped: func() map[string]uint64 { return map[string]uint64{"x": 1} }, Policies: func() []telemetry.PolicyInfo { return nil }})
+		EventsDropped: func() map[string]uint64 { return map[string]uint64{"x": 1} }, Policies: func() []telemetry.PolicyInfo { return nil },
+		Memory: fakeMemory{}})
 	var b strings.Builder
 	m.WriteTo(&b)
 	exported := map[string]bool{}
@@ -84,3 +85,10 @@ func TestAlertRulesReadExportedMetrics(t *testing.T) {
 		}
 	}
 }
+
+type fakeMemory struct{}
+
+func (fakeMemory) Used() uint64      { return 1 }
+func (fakeMemory) Limit() uint64     { return 4 }
+func (fakeMemory) Threshold() uint64 { return 3 }
+func (fakeMemory) Refused() int64    { return 0 }
