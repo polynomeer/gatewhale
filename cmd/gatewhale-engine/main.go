@@ -91,6 +91,13 @@ func run(args []string) error {
 	stallExitDelay := fs.Duration("stall-exit-delay", time.Second, "time between withdrawing readiness and exiting after a stall")
 	// NF03 and docs/11 section 4: alert at 70 percent of the node memory
 	// limit and refuse new inspections before 80 percent (ADR023).
+	// docs/06 section 5 and T26: the bounded security event queue and where
+	// it is written. v0.1 has no collector of its own; whatever reads this
+	// output (stdout by default) is the collector.
+	eventOutput := fs.String("event-output", "-", "security event output: - for stdout, or a file path")
+	eventQueueEvents := fs.Int("event-queue-events", telemetry.DefaultQueueEvents, "most security events queued for output")
+	eventQueueBytes := fs.Int("event-queue-bytes", telemetry.DefaultQueueBytes, "most bytes of security events queued for output")
+	eventStall := fs.Bool("event-output-stall", false, "development only: block the event writer to simulate a stalled collector (T26)")
 	memLimit := fs.Uint64("memory-limit", 0, "node memory limit in bytes; 0 reads the cgroup v2 memory.max")
 	memAdmission := fs.Float64("memory-admission-share", 0.75, "share of the memory limit at which new inspections are refused")
 	memSoft := fs.Float64("memory-soft-share", 0.70, "share of the memory limit set as the Go runtime soft limit unless GOMEMLIMIT is set")
@@ -135,6 +142,12 @@ func run(args []string) error {
 	}
 	if *bodyBase <= 0 || *bodyPerKiB < 0 || *bodyMax < 0 || (*bodyMax > 0 && *bodyMax < *bodyBase) {
 		return errors.New("body timeouts: base must be positive and max 0 or at least base")
+	}
+	if *eventStall && *profile != "development" {
+		return errors.New("-event-output-stall is only allowed in the development profile")
+	}
+	if *eventQueueEvents <= 0 || *eventQueueBytes <= 0 {
+		return errors.New("-event-queue-events and -event-queue-bytes must be positive")
 	}
 	if *debugListen != "" && *profile != "development" {
 		return errors.New("-debug-listen is only allowed in the development profile")
@@ -200,13 +213,27 @@ func run(args []string) error {
 	}
 	srv := grpc.NewServer(grpc.MaxRecvMsgSize(maxRecvMsgSize))
 	healthpb.RegisterHealthServer(srv, health)
-	// Security events go to stdout as JSON lines, separate from the
-	// diagnostic log on stderr. The queue never blocks inspection.
-	events := telemetry.NewQueue(telemetry.DefaultQueueEvents, telemetry.DefaultQueueBytes)
+	// Security events go to stdout (or -event-output) as JSON lines,
+	// separate from the diagnostic log on stderr. The queue never blocks
+	// inspection; a failing or stalled output only loses events, counted
+	// by reason (T26).
+	events := telemetry.NewQueue(*eventQueueEvents, *eventQueueBytes)
+	var out io.Writer = os.Stdout
+	if *eventOutput != "-" {
+		f, err := openEventOutput(*eventOutput)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		out = f
+	}
+	if *eventStall {
+		out = stalledWriter{}
+	}
 	drainCtx, stopDrain := context.WithCancel(context.Background())
 	drained := make(chan struct{})
 	go func() {
-		events.Drain(drainCtx, os.Stdout)
+		events.Drain(drainCtx, out)
 		close(drained)
 	}()
 	defer func() {
@@ -215,7 +242,8 @@ func run(args []string) error {
 		select {
 		case <-drained:
 		case <-time.After(drainTimeout):
-			log.Error("security event flush timed out", slog.Int("events_left", events.Len()))
+			stalled := events.AbandonInFlight()
+			log.Error("security event flush timed out", slog.Int("events_left", events.Len()+stalled), slog.Int("events_stalled", stalled))
 		}
 		logDrops(log, events.Dropped())
 	}()
@@ -240,7 +268,8 @@ func run(args []string) error {
 		select {
 		case <-drained:
 		case <-time.After(drainTimeout):
-			log.Error("security event flush timed out", slog.Int("events_left", events.Len()))
+			stalled := events.AbandonInFlight()
+			log.Error("security event flush timed out", slog.Int("events_left", events.Len()+stalled), slog.Int("events_stalled", stalled))
 		}
 		logDrops(log, events.Dropped())
 		<-exitAt
@@ -654,4 +683,30 @@ func memorySource(g *extproc.MemoryGate) telemetry.MemorySource {
 		return nil
 	}
 	return g
+}
+
+// stalledWriter never returns, like an event collector that stopped
+// reading; development only (T26).
+type stalledWriter struct{}
+
+func (stalledWriter) Write([]byte) (int, error) { select {} }
+
+// openEventOutput opens the security event output file. Events carry field
+// names, rule IDs, and request IDs, so a regular file is owner-only and a
+// symbolic link is refused rather than followed. Devices such as /dev/full
+// (T26) are used as they are; a FIFO blocks the start until it has a reader.
+func openEventOutput(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("-event-output: %w", err)
+	}
+	st, err := f.Stat()
+	if err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o077 != 0 {
+		err = f.Chmod(0o600)
+	}
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("-event-output: %w", err)
+	}
+	return f, nil
 }

@@ -267,9 +267,12 @@ S5 판정(reports/s5_test_report.md)은 v0.1 출시 보류였습니다. 사람 �
   - 증거: `make test-memory` 3회 통과입니다(256 MiB, 슬롯 4개, 소프트 한도 끔, GOGC=200, 200 KiB 240건). 임계 192 MiB에서 52/36/13건을 거절했고, 엔진 메모리 최고치는 206/213/219 MiB였으며, 같은 엔진 프로세스가 끝까지 살아 있었고, 거절된 요청은 원본에 도달하지 않았습니다.
   - 증거: `make test-integration GW_MESSAGE_TIMEOUT=1s` 통과 123개, 실패 0개, 건너뜀 36개이고 `make test-multinode GW_MESSAGE_TIMEOUT=1s`도 통과입니다. production 엔진은 1 GiB 한도로 게이트를 켰습니다.
   - 증거: invariant-reviewer가 첫 시험 중 엔진이 OOM으로 재기동했는데도 통과한 결함을 찾았습니다. 측정을 cgroup 사용량까지 넓히고, 임계 위 회수를 더하고, 시험이 엔진이 한가해질 때까지 기다린 뒤 같은 프로세스인지 확인하게 고쳤습니다. 그 첫 결과는 버렸습니다. 작은 한도 우선과 GOMEMLIMIT 경고도 반영했습니다(ADR023).
-- [ ] S6-05 T26을 완성합니다.
+- [x] S6-05 T26을 완성합니다.
   - v0.1의 이벤트 수집 경로는 엔진의 로컬 이벤트 출력이고, 외부 수집기 연동은 지원 범위 밖이라고 문서에 적습니다.
   - 실제 엔진으로 출력 장애(쓰기 실패와 멈춤)를 일으킵니다. 그 동안 요청 판정이 계속되고 gatewhale_event_dropped_total이 사유별로 늘며 차단 이벤트가 먼저 보존됨을 통합 시험으로 확인합니다.
+  - 증거: `make test-events` 통과입니다. 출력 쓰기 실패(/dev/full)에서 모든 요청이 기대한 판정(정상 200 전달, 차단 403 미전달)을 받았고 220건이 write_error로 세어졌습니다. 출력 정지(대기열 50)에서는 50건이 대기열에 남고 정상 이벤트 190건이 queue_full_pass, 차단 이벤트 20건을 위해 정상 이벤트 20건이 evicted_pass가 되었으며 queue_full_priority는 0입니다. 메트릭 값이 디버그 상태와 같았고 엔진은 재기동하지 않았습니다.
+  - 증거: `make check` 통과입니다. 멈춘 출력이 가져간 이벤트를 포기 시 output_stalled로 세는지, 출력 파일 소유자 전용과 심볼릭 링크 거부, 정지 플래그의 production 거부와 대기열 값 검증을 시험합니다. `make test-integration GW_MESSAGE_TIMEOUT=1s`는 통과 123개, 실패 0개, 건너뜀 38개입니다.
+  - 증거: 범위는 엔진 이벤트 출력의 실패와 정지입니다. 외부 수집기와 security_events 적재는 v0.1 범위 밖이라고 docs/06에 적었습니다. 멈춘 엔진의 종료 시간 상한은 코드로만 확인했고 통합 시험은 미실행입니다. invariant-reviewer는 위반 없음이었고, 지적 4건(출력이 가져간 이벤트의 미집계 손실, 과장된 문구, 항상 통과하던 메트릭 확인, 출력 파일 권한과 링크)을 반영했습니다.
 - [ ] S6-06 T28을 완성합니다.
   - 검사 뒤 라우트를 바꾸려는 요청을 실제 Envoy로 보냅니다. 대상은 다음과 같습니다.
     - x-envoy-original-path, x-forwarded-host, x-forwarded-prefix 같은 재작성 관련 헤더입니다.

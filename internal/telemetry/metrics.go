@@ -46,7 +46,7 @@ const (
 
 // dropReasons are the event loss reasons, exported at zero before the
 // first loss so the first one counts as an increase.
-var dropReasons = []string{DropQueueFullPass, DropQueueFullPriority, DropEvictedPass, DropEncode, DropBuild, DropWrite}
+var dropReasons = []string{DropQueueFullPass, DropQueueFullPriority, DropEvictedPass, DropEncode, DropBuild, DropWrite, DropOutputStalled}
 
 // Sources are read at scrape time for gauges and counters other parts of
 // the engine own.

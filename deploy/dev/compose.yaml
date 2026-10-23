@@ -52,6 +52,12 @@ services:
       - -body-timeout-base=${GW_MESSAGE_TIMEOUT:-0.200s}
       # 0 uses GOMAXPROCS; make test-memory sets the reference node's 4.
       - -inspect-slots=${GW_ENGINE_SLOTS:-0}
+      # Security event output and queue (T26); make test-events breaks the
+      # output on purpose.
+      - -event-output=${GW_EVENT_OUTPUT:--}
+      - -event-queue-events=${GW_EVENT_QUEUE_EVENTS:-10000}
+      - -event-queue-bytes=${GW_EVENT_QUEUE_BYTES:-33554432}
+      - -event-output-stall=${GW_EVENT_STALL:-false}
     volumes:
       # make test-integration mounts a writable copy (GW_POLICY_DIR) so tests
       # can change a policy and send SIGHUP to reload it (T17).

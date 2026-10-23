@@ -94,6 +94,48 @@ func TestProductionCompilesOnlySupportedParanoiaLevel(t *testing.T) {
 	}
 }
 
+// T26: the stalled-writer fault is development only and the event queue
+// limits must be positive.
+func TestEventOutputFlags(t *testing.T) {
+	base := []string{"-inspector", "coraza-crs", "-proxy-generation", "1",
+		"-node-id", "00000000-0000-4000-8000-0000000000d1", "-policy-dir", filepath.Join("..", "..", "deploy", "dev", "policies"),
+		"-listen", "127.0.0.1:0"}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{append([]string{"-profile", "production", "-event-output-stall"}, base...), "event-output-stall"},
+		{append([]string{"-profile", "development", "-event-queue-events", "0"}, base...), "event-queue"},
+		{append([]string{"-profile", "development", "-event-queue-bytes", "-1"}, base...), "event-queue"},
+	} {
+		if err := run(c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("run(%v) err = %v, want %q", c.args, err, c.want)
+		}
+	}
+}
+
+// The event output file is owner-only and never followed through a
+// symbolic link.
+func TestOpenEventOutput(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "events.jsonl")
+	os.WriteFile(p, nil, 0o644)
+	f, err := openEventOutput(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v, want 0600", st.Mode().Perm())
+	}
+	link := filepath.Join(dir, "link")
+	os.Symlink(p, link)
+	if f, err := openEventOutput(link); err == nil {
+		f.Close()
+		t.Fatal("a symbolic link was followed")
+	}
+}
+
 func TestDebugListenRefusedInProduction(t *testing.T) {
 	err := run([]string{"-profile", "production", "-inspector", "coraza-crs", "-proxy-generation", "1",
 		"-node-id", "00000000-0000-4000-8000-0000000000d1", "-policy-dir", filepath.Join("..", "..", "deploy", "dev", "policies"),

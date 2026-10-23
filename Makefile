@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check perf-reference test-memory
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check perf-reference test-memory test-events
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -21,6 +21,12 @@ GW_ENGINE_MEM_LIMIT ?= 6g
 GW_ENGINE_GOMEMLIMIT ?=
 GW_ENGINE_GOGC ?=
 GW_ENGINE_SLOTS ?= 0
+# Security event output faults for make test-events (T26).
+GW_EVENT_OUTPUT ?= -
+GW_EVENT_QUEUE_EVENTS ?= 10000
+GW_EVENT_QUEUE_BYTES ?= 33554432
+GW_EVENT_STALL ?= false
+GW_EVENT_FAULT ?=
 ENVOY_RENDERED = deploy/dev/.generated/envoy.yaml
 
 help: ## Show available targets
@@ -64,7 +70,7 @@ envoy-render: ## Render the dev Envoy config with GW_MESSAGE_TIMEOUT
 	@echo "envoy-render: message_timeout $(GW_MESSAGE_TIMEOUT)"
 
 dev-up: build-linux envoy-render ## Start the S0 dev stack (Envoy, engine, recording origin)
-	GW_ENVOY_CONFIG=./.generated/envoy.yaml GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) GW_ENGINE_MEM_LIMIT=$(GW_ENGINE_MEM_LIMIT) GW_ENGINE_GOMEMLIMIT=$(GW_ENGINE_GOMEMLIMIT) GW_ENGINE_GOGC=$(GW_ENGINE_GOGC) GW_ENGINE_SLOTS=$(GW_ENGINE_SLOTS) GW_POLICY_DIR=$(or $(GW_POLICY_DIR),./policies) $(COMPOSE) up -d --build --wait
+	GW_ENVOY_CONFIG=./.generated/envoy.yaml GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) GW_ENGINE_MEM_LIMIT=$(GW_ENGINE_MEM_LIMIT) GW_ENGINE_GOMEMLIMIT=$(GW_ENGINE_GOMEMLIMIT) GW_ENGINE_GOGC=$(GW_ENGINE_GOGC) GW_ENGINE_SLOTS=$(GW_ENGINE_SLOTS) GW_EVENT_OUTPUT=$(GW_EVENT_OUTPUT) GW_EVENT_QUEUE_EVENTS=$(GW_EVENT_QUEUE_EVENTS) GW_EVENT_QUEUE_BYTES=$(GW_EVENT_QUEUE_BYTES) GW_EVENT_STALL=$(GW_EVENT_STALL) GW_POLICY_DIR=$(or $(GW_POLICY_DIR),./policies) $(COMPOSE) up -d --build --wait
 
 dev-down: ## Stop the dev stack and remove its containers and networks
 	$(COMPOSE) down --remove-orphans
@@ -89,7 +95,7 @@ integration-suite:
 	@# A writable copy of the dev policies, so tests can change one and reload (T17).
 	@rm -rf tests/integration/out/policies && mkdir -p tests/integration/out && cp -R deploy/dev/policies tests/integration/out/policies
 	@GW_INSPECTOR=$(GW_INSPECTOR) GW_S0_ALLOW_CRASH=$(GW_S0_ALLOW_CRASH) GW_POLICY_DIR=../../tests/integration/out/policies $(MAKE) dev-up
-	@status=0; GW_SUITE=$(SUITE) GW_INSPECTOR=$(GW_INSPECTOR) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) $(GO) test -tags integration,$(GO_TAGS) -count=1 -v $(if $(RUN),-run '$(RUN)') ./tests/integration/... || status=$$?; \
+	@status=0; GW_SUITE=$(SUITE) GW_EVENT_FAULT=$(GW_EVENT_FAULT) GW_INSPECTOR=$(GW_INSPECTOR) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT) $(GO) test -tags integration,$(GO_TAGS) -count=1 -v $(if $(RUN),-run '$(RUN)') ./tests/integration/... || status=$$?; \
 	  mkdir -p tests/integration/out; \
 	  $(COMPOSE) logs --no-color --no-log-prefix envoy > tests/integration/out/$(SUITE)-envoy.log 2>&1; \
 	  $(COMPOSE) logs --no-color --no-log-prefix engine > tests/integration/out/$(SUITE)-engine.log 2>&1; \
@@ -98,6 +104,10 @@ integration-suite:
 
 test-memory: ## Flood a 4-slot engine with a 256 MiB limit, no soft limit, and GOGC=200 and check memory admission (NF03, S6-04)
 	@$(MAKE) --no-print-directory integration-suite SUITE=memory GW_INSPECTOR=coraza-crs GW_S0_ALLOW_CRASH=false GW_ENGINE_MEM_LIMIT=$(or $(MEM),256m) GW_ENGINE_GOMEMLIMIT=$(or $(GOMEM),off) GW_ENGINE_GOGC=$(or $(GOGC),200) GW_ENGINE_SLOTS=4 RUN=TestS6MemoryAdmission
+
+test-events: ## Break the security event output (write errors, then a stalled writer) and check requests continue and losses are counted (T26, S6-05)
+	@$(MAKE) --no-print-directory integration-suite SUITE=events-write GW_INSPECTOR=s0-marker GW_S0_ALLOW_CRASH=false GW_EVENT_OUTPUT=/dev/full GW_EVENT_FAULT=write_error RUN=TestS6EventOutputFailure
+	@$(MAKE) --no-print-directory integration-suite SUITE=events-stall GW_INSPECTOR=s0-marker GW_S0_ALLOW_CRASH=false GW_EVENT_STALL=true GW_EVENT_QUEUE_EVENTS=50 GW_EVENT_FAULT=stall RUN=TestS6EventOutputFailure
 
 FUZZTIME ?= 30s
 

@@ -366,3 +366,34 @@ func TestBundleVersionIDIsUsed(t *testing.T) {
 		t.Fatal("malformed policy_version_id accepted")
 	}
 }
+
+// T26: events a stuck writer has taken are not in the queue; giving up on
+// the writer counts them as output_stalled, so no loss goes uncounted.
+func TestStalledWriterLossIsCounted(t *testing.T) {
+	q := NewQueue(10, 1<<20)
+	for i := 0; i < 3; i++ {
+		q.Enqueue(Event{EventID: "e", ReasonCode: "blocked"})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	go q.Drain(ctx, writerFunc(func(p []byte) (int, error) { <-release; return len(p), nil }))
+	deadline := time.Now().Add(2 * time.Second)
+	for q.InFlight() != 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("in flight %d, queued %d", q.InFlight(), q.Len())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if n := q.AbandonInFlight(); n != 3 || q.Dropped()[DropOutputStalled] != 3 || q.InFlight() != 0 {
+		t.Fatalf("abandoned %d, dropped %v", n, q.Dropped())
+	}
+	if q.AbandonInFlight() != 0 || q.Dropped()[DropOutputStalled] != 3 {
+		t.Fatal("a second call counted again")
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

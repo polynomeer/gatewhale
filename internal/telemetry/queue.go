@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"sync"
+	"sync/atomic"
 )
 
 // Queue limits from docs/06 section 5: per node, whichever is reached first.
@@ -21,6 +22,10 @@ const (
 	DropEncode            = "encode_error"
 	DropBuild             = "build_error"
 	DropWrite             = "write_error"
+	// DropOutputStalled counts events the writer had taken but not written
+	// when the final flush gave up, such as a collector that stopped
+	// reading (T26).
+	DropOutputStalled = "output_stalled"
 )
 
 // Queue is a bounded, never-blocking event queue. Events are encoded before
@@ -39,6 +44,7 @@ type Queue struct {
 	bytes    int
 	dropped  map[string]uint64
 	notify   chan struct{}
+	inFlight atomic.Int64 // taken by Drain, not yet written or failed
 }
 
 // NewQueue returns a queue with the given limits; non-positive values use
@@ -118,6 +124,23 @@ func (q *Queue) Dropped() map[string]uint64 {
 	return out
 }
 
+// InFlight returns the number of events Drain has taken but not yet
+// written or failed.
+func (q *Queue) InFlight() int { return int(q.inFlight.Load()) }
+
+// AbandonInFlight counts the events a stuck writer still holds as lost
+// (output_stalled) and returns how many. Call it once, after giving up on
+// Drain.
+func (q *Queue) AbandonInFlight() int {
+	n := q.inFlight.Swap(0)
+	if n > 0 {
+		q.mu.Lock()
+		q.dropped[DropOutputStalled] += uint64(n)
+		q.mu.Unlock()
+	}
+	return int(n)
+}
+
 // Len returns the number of queued events.
 func (q *Queue) Len() int {
 	q.mu.Lock()
@@ -152,10 +175,12 @@ func (q *Queue) Drain(ctx context.Context, w io.Writer) {
 	for {
 		for {
 			lines := q.take(batch)
+			q.inFlight.Add(int64(len(lines)))
 			for _, line := range lines {
 				if _, err := w.Write(line); err != nil {
 					q.drop(DropWrite)
 				}
+				q.inFlight.Add(-1)
 			}
 			if len(lines) < batch {
 				break
@@ -163,10 +188,13 @@ func (q *Queue) Drain(ctx context.Context, w io.Writer) {
 		}
 		select {
 		case <-ctx.Done():
-			for _, line := range q.take(q.maxEvents) {
+			lines := q.take(q.maxEvents)
+			q.inFlight.Add(int64(len(lines)))
+			for _, line := range lines {
 				if _, err := w.Write(line); err != nil {
 					q.drop(DropWrite)
 				}
+				q.inFlight.Add(-1)
 			}
 			return
 		case <-q.notify:
