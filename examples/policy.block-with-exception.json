@@ -9,12 +9,12 @@
     "inbound_threshold": 5
   },
   "limits": {
-    "body_bytes": 65536,
+    "body_bytes": 2048,
     "json_depth": 32,
     "json_keys": 1000,
     "field_count": 1000,
     "field_name_bytes": 256,
-    "field_value_bytes": 65536,
+    "field_value_bytes": 2048,
     "multipart_parts": 32,
     "multipart_header_bytes": 8192
   },

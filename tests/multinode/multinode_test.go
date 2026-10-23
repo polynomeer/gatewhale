@@ -218,6 +218,9 @@ func (s *stack) seed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The dev policy allows 64 KiB bodies for the integration boundary
+	// tests; the management API accepts only the v0.1 support scope.
+	content = []byte(strings.Replace(string(content), `"body_bytes": 65536`, `"body_bytes": 2048`, 1))
 	ver, err := s.svc.CreateVersion(ctx, tester, "multinode-version-1", pol.ID, control.VersionInput{Content: content, Reason: "the dev root policy"})
 	if err != nil {
 		t.Fatal(err)

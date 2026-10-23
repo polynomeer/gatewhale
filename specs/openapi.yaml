@@ -1498,6 +1498,7 @@ components:
               type: integer
               minimum: 1
               maximum: 262144
+              description: 형식은 262144까지 표현하지만 v0.1 지원 범위는 2048 이하입니다(ADR022). 더 크면 생성 시 422이고 배포 검증의 support_scope 검사가 실패합니다.
             json_depth:
               type: integer
               minimum: 1

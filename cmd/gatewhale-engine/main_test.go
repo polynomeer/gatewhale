@@ -68,7 +68,7 @@ func TestProductionCompilesOnlySupportedParanoiaLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pl2 := policy.EngineConfig{ParanoiaLevel: 2, InboundThreshold: 5, MaxBodyBytes: 64 << 10}
+	pl2 := policy.EngineConfig{ParanoiaLevel: 2, InboundThreshold: 5, MaxBodyBytes: 2048}
 	if _, err := prod(pl2); err == nil || !strings.Contains(err.Error(), "support scope") {
 		t.Fatalf("production PL2 err = %v, want a support scope refusal", err)
 	}
@@ -77,12 +77,20 @@ func TestProductionCompilesOnlySupportedParanoiaLevel(t *testing.T) {
 	if _, err := prod(pl1); err != nil {
 		t.Fatalf("production PL1: %v", err)
 	}
+	big := pl1
+	big.MaxBodyBytes = 64 << 10
+	if _, err := prod(big); err == nil || !strings.Contains(err.Error(), "body_bytes") {
+		t.Fatalf("production 64 KiB body limit err = %v, want a support scope refusal", err)
+	}
 	dev, err := selectInspector("development", "coraza-crs", false, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := dev(pl2); err != nil {
 		t.Fatalf("development PL2: %v", err)
+	}
+	if _, err := dev(big); err != nil {
+		t.Fatalf("development 64 KiB body limit: %v", err)
 	}
 }
 

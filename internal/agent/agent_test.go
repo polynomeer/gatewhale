@@ -643,7 +643,7 @@ func TestApprovedNormalRequestsGateActivation(t *testing.T) {
 }
 
 // ADR022: with the production engine's factory, which refuses paranoia
-// level 2, a signed PL2 bundle is rejected as compile_failed while the
+// level 2 and bodies above 2 KiB, a signed bundle outside the scope is rejected as compile_failed while the
 // active version stays, and a PL2 bundle cached before the scope narrowed
 // is not restored: the node stays unready until a new deployment.
 func TestUnsupportedParanoiaLevelFailsClosed(t *testing.T) {
@@ -655,24 +655,30 @@ func TestUnsupportedParanoiaLevelFailsClosed(t *testing.T) {
 			return factory(e)
 		}
 	}
-	pl2 := policyWith(t, func(d map[string]any) {
-		d["crs"].(map[string]any)["paranoia_level"] = 2
-		d["exceptions"] = []any{}
-	})
+	scope := func(pl, body int) []byte {
+		return policyWith(t, func(d map[string]any) {
+			d["crs"].(map[string]any)["paranoia_level"] = pl
+			d["limits"].(map[string]any)["body_bytes"] = body
+			d["exceptions"] = []any{}
+		})
+	}
+	inside, pl2 := scope(1, 2048), scope(2, 2048)
 
 	t.Run("activation", func(t *testing.T) {
 		h := newHarness(t)
 		a := h.agent(t, scoped)
 		a.Restore()
-		b1, d1 := build(t, h.keys, manifest(ver1), devPolicy(t, "block"))
+		b1, d1 := build(t, h.keys, manifest(ver1), inside)
 		h.deploy(t, a, ver1, b1, d1, 1)
-		b2, d2 := build(t, h.keys, manifest(ver2), pl2)
-		h.ctl.command(nextDelivery(), "prepare", ver2, d2, 10, b2)
-		if err := a.Sync(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if ack := h.ctl.lastAck(t); ack.Phase != "rejected" || *ack.ReasonCode != nodeproto.ReasonCompileFailed {
-			t.Fatalf("PL2 bundle: %+v", ack)
+		for i, out := range [][]byte{pl2, scope(1, 4096)} {
+			b2, d2 := build(t, h.keys, manifest(ver2), out)
+			h.ctl.command(nextDelivery(), "prepare", ver2, d2, int64(10+i), b2)
+			if err := a.Sync(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if ack := h.ctl.lastAck(t); ack.Phase != "rejected" || *ack.ReasonCode != nodeproto.ReasonCompileFailed {
+				t.Fatalf("bundle %d outside the scope: %+v", i, ack)
+			}
 		}
 		if !h.ready || h.activeVersion(t) != ver1 {
 			t.Fatalf("ready %v version %q, want the PL1 version still active", h.ready, h.activeVersion(t))

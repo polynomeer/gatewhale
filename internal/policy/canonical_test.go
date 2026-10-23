@@ -100,7 +100,7 @@ func TestCanonicalHashIsPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "8d2eb6a9bd2b033fab9fd548ec3fe8f26180ffffceb8a7c127f6ab6918eafae1"
+	const want = "af019ffbbae741e2ffa76264d8000458b661691b3d5c6f270ac5a68e9b0a0487"
 	if h != want {
 		t.Fatalf("canonical hash = %s, want %s", h, want)
 	}
