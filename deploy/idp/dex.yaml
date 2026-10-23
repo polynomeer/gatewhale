@@ -1,0 +1,41 @@
+# Local OIDC provider for the S6-08 login test (make test-idp, ADR025).
+# Test-only: in-memory storage, a fixed test user whose password is the
+# public test value gatewhale-test-password, and public clients. Never use
+# this configuration outside the local test stack.
+issuer: https://127.0.0.1:15556/dex
+storage:
+  type: memory
+# The UI and the control plane accept only https issuers; make test-idp
+# generates a throwaway CA and certificate for 127.0.0.1 (tests/idp/cmd/mkcert).
+web:
+  https: 0.0.0.0:5556
+  tlsCert: /etc/dex/tls/dex.crt
+  tlsKey: /etc/dex/tls/dex.key
+  # The UI calls discovery and the token endpoint from its own origin.
+  allowedOrigins: ["http://127.0.0.1:18443"]
+expiry:
+  # Short so the test can observe an expired token.
+  idTokens: "20s"
+oauth2:
+  skipApprovalScreen: true
+  passwordConnector: local
+  grantTypes: ["authorization_code", "password"]
+  responseTypes: ["code"]
+enablePasswordDB: true
+staticPasswords:
+  - email: "operator@gatewhale.test"
+    hash: "$2y$10$R1On5tdVVeJjqbCM1BnLAeLHpjRi8fLd1Ap9iUnPVYDGCl4RjrL8G"
+    username: "operator"
+    userID: "6c1b6f84-2f7a-4f8e-9b8e-5f0d2e3c1a01"
+staticClients:
+  # The management UI's public PKCE client; the control plane's audience.
+  - id: gatewhale-ui
+    name: GateWhale UI
+    public: true
+    redirectURIs: ["http://127.0.0.1:18443/ui/"]
+  # Another application of the same provider: its tokens carry another
+  # audience and must be refused.
+  - id: other-app
+    name: Other application
+    public: true
+    redirectURIs: ["http://127.0.0.1:18443/other/"]

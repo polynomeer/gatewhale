@@ -4,7 +4,7 @@
 
 ## 1 공통 규칙
 
-모든 관리 요청은 Bearer 인증을 사용합니다. 서버는 OIDC의 issuer, audience, 만료, 서명 키를 검증하고 토큰 subject와 사이트 권한을 연결합니다. 역할은 owner, operator, analyst, viewer입니다. owner는 사이트 관리와 권한 설정, operator는 정책 및 배포, analyst는 조회 및 예외 초안 검토, viewer는 조회만 수행합니다. v0.1의 권한 등록은 운영 설정으로 관리하며 공개 사용자 초대 API는 제공하지 않습니다.
+모든 관리 요청은 Bearer 인증을 사용합니다. 서버는 OIDC의 issuer, audience, 만료, 서명 키를 검증하고 토큰 subject와 사이트 권한을 연결합니다. 역할은 owner, operator, analyst, viewer입니다. owner는 사이트 관리와 권한 설정, operator는 정책 및 배포, analyst는 조회 및 예외 초안 검토, viewer는 조회만 수행합니다. v0.1의 권한 등록은 운영 설정으로 관리하며 공개 사용자 초대 API는 제공하지 않습니다. 사설 IdP처럼 시스템 루트에 없는 CA는 제어 서버의 `-oidc-ca-file`로 지정하며, 지정하면 그 CA만 신뢰합니다(ADR025).
 
 외부에 노출하는 ID는 UUID입니다. 시각은 UTC RFC3339 형식이며 화면에서 사용자 시간대로 표시합니다. POST 쓰기에는 Idempotency-Key를 요구합니다. 키 범위는 subject, method, path이며 24시간 유지합니다. 같은 키의 다른 요청 본문은 409이고 같은 키의 같은 요청은 최초 결과를 반환합니다. 실행 중 중복 요청도 별도 작업을 만들지 않습니다.
 

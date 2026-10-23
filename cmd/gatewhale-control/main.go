@@ -49,6 +49,7 @@ func run(args []string) error {
 	issuer := fs.String("oidc-issuer", "", "OIDC issuer URL (required)")
 	audience := fs.String("oidc-audience", "", "expected token audience (required)")
 	jwksURL := fs.String("oidc-jwks-url", "", "JWKS URL; when empty it is discovered from the issuer")
+	oidcCA := fs.String("oidc-ca-file", "", "PEM bundle of CAs to trust for the OIDC issuer instead of the system roots (a private identity provider)")
 	owners := fs.String("install-owners", "", "comma-separated subjects allowed to create sites")
 	signingKey := fs.String("bundle-signing-key", "", "Ed25519 bundle signing key file (owner-only permissions; required)")
 	canaryWindow := fs.Duration("canary-window", control.DefaultRollout.CanaryWindow, "time the canary node runs a new version before the rest activate it")
@@ -132,8 +133,12 @@ func run(args []string) error {
 
 	// Key and discovery fetches are throttled so forged tokens cannot make
 	// the server download keys on every request (ADR016).
+	oidcBase, err := oidcTransport(*oidcCA)
+	if err != nil {
+		return err
+	}
 	ctx = oidc.ClientContext(ctx, &http.Client{Timeout: 10 * time.Second,
-		Transport: &api.KeyFetchLimiter{MinInterval: 10 * time.Second}})
+		Transport: &api.KeyFetchLimiter{MinInterval: 10 * time.Second, Base: oidcBase}})
 	var verifier *oidc.IDTokenVerifier
 	cfg := &oidc.Config{ClientID: *audience, SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256}}
 	if *jwksURL != "" {
@@ -288,4 +293,24 @@ func runOutbox(ctx context.Context, svc *control.Service, log *slog.Logger) {
 			}
 		}
 	}
+}
+
+// oidcTransport returns the transport for OIDC discovery and key fetches:
+// nil (the default, system roots) without caFile, or one that trusts only
+// the CAs in caFile, for a private identity provider (S6-08).
+func oidcTransport(caFile string) (http.RoundTripper, error) {
+	if caFile == "" {
+		return nil, nil
+	}
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("-oidc-ca-file: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, errors.New("-oidc-ca-file: no certificates")
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	return t, nil
 }

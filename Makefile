@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check perf-reference test-memory test-events test-ack-times
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check perf-reference test-memory test-events test-ack-times test-idp
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -108,6 +108,22 @@ test-memory: ## Flood a 4-slot engine with a 256 MiB limit, no soft limit, and G
 test-events: ## Break the security event output (write errors, then a stalled writer) and check requests continue and losses are counted (T26, S6-05)
 	@$(MAKE) --no-print-directory integration-suite SUITE=events-write GW_INSPECTOR=s0-marker GW_S0_ALLOW_CRASH=false GW_EVENT_OUTPUT=/dev/full GW_EVENT_FAULT=write_error RUN=TestS6EventOutputFailure
 	@$(MAKE) --no-print-directory integration-suite SUITE=events-stall GW_INSPECTOR=s0-marker GW_S0_ALLOW_CRASH=false GW_EVENT_STALL=true GW_EVENT_QUEUE_EVENTS=50 GW_EVENT_FAULT=stall RUN=TestS6EventOutputFailure
+
+IDP_COMPOSE = docker compose -f deploy/idp/compose.yaml
+IDP_OUT = tests/idp/out
+
+test-idp: ## Sign in to the API, CLI, and UI flow with a local Dex OIDC provider (S6-08, ADR025; needs ui/dist)
+	@test -f ui/dist/index.html || { echo "build the UI first: make ui-install ui-check" >&2; exit 1; }
+	@GW_IDP_TLS=/nonexistent $(IDP_COMPOSE) down -v >/dev/null 2>&1 || true
+	@rm -rf $(IDP_OUT) && mkdir -p $(IDP_OUT)
+	@$(GO) run ./tests/idp/cmd/mkcert $(IDP_OUT)/tls
+	$(GO) build -tags $(GO_TAGS) -o $(IDP_OUT)/gatewhale-control ./cmd/gatewhale-control
+	$(GO) build -o $(IDP_OUT)/gatewhalectl ./cmd/gatewhalectl
+	@GW_IDP_TLS=$(CURDIR)/$(IDP_OUT)/tls $(IDP_COMPOSE) up -d --wait >/dev/null
+	@status=0; GW_CONTROL_BIN=$(CURDIR)/$(IDP_OUT)/gatewhale-control GW_CTL_BIN=$(CURDIR)/$(IDP_OUT)/gatewhalectl GW_UI_DIR=$(CURDIR)/ui/dist GW_IDP_OUT=$(CURDIR)/$(IDP_OUT) GW_IDP_CA=$(CURDIR)/$(IDP_OUT)/tls/ca.pem \
+	  $(GO) test -tags idp,$(GO_TAGS) -count=1 -v ./tests/idp/ || status=$$?; \
+	  GW_IDP_TLS=$(CURDIR)/$(IDP_OUT)/tls $(IDP_COMPOSE) logs --no-color dex > $(IDP_OUT)/dex.log 2>&1; \
+	  GW_IDP_TLS=$(CURDIR)/$(IDP_OUT)/tls $(IDP_COMPOSE) down -v >/dev/null 2>&1; exit $$status
 
 FUZZTIME ?= 30s
 

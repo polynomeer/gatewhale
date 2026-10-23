@@ -287,7 +287,7 @@ S5 판정(reports/s5_test_report.md)은 v0.1 출시 보류였습니다. 사람 �
   - 분포와 60초 목표 대비 결과를 보고합니다.
   - 증거: `make test-ack-times` 통과입니다(새 버전 배포 20회, 캐시된 버전 롤백 20회, 노드 2개). activate 명령부터 active ACK까지 활성화는 p50 1.41 s, p95 1.94 s, 최대 2.00 s였고, 롤백은 p50 1.34 s, p95 1.95 s, 최대 1.99 s였습니다. 모두 60 s 목표 안이며 보고서는 reports/s6_performance_report.md, 원시 결과는 reports/s6/ack-times.json입니다.
   - 증거: 처음 실행에서 정상 롤백의 카나리가 3.75 ms 대 2.39 ms로 1.2배 지연 기준에 걸려 실패했습니다. 절대 차이 5 ms 조건을 더하고 docs/05를 고쳤습니다. 2.5 ms 차이는 통과하고 큰 차이는 실패하는 시험을 넣었습니다. `make test-postgres` 통과 79개, `make test-multinode GW_MESSAGE_TIMEOUT=1s` 통과, `make check` 통과입니다. 다중 장비와 많은 노드는 미측정입니다.
-- [ ] S6-08 로컬 IdP로 관리 로그인을 실연합니다.
+- [x] S6-08 로컬 IdP로 관리 로그인을 실연합니다.
   - IdP 선택과 고정 이미지 digest를 ADR로 남깁니다. 다운로드는 그때 버전과 크기를 사용자에게 확인받습니다.
   - Compose에 IdP를 추가합니다.
   - 다음을 통합 시험으로 확인합니다.
@@ -295,6 +295,12 @@ S5 판정(reports/s5_test_report.md)은 v0.1 출시 보류였습니다. 사람 �
     - 다른 audience, 만료, 다른 issuer의 토큰은 거부됩니다.
     - UI의 PKCE 흐름(인가 요청, 로그인, 코드 교환, 메모리 토큰)이 동작합니다.
   - 브라우저 화면의 수동 확인은 사람 점검 항목으로 남깁니다.
+  - 증거: 사용자 허용으로 Dex v2.46.0을 digest로 고정했습니다(ADR025). `make test-idp`가 통과했습니다.
+    - 실제 Dex 토큰으로 API에서 사이트와 정책을 만들고, gatewhalectl로 버전을 생성하고 검증했습니다.
+    - 401 거부 경우는 한 가지만 다르게 만들었습니다: 토큰 없음, 다른 audience, 다른 발급자(두 번째 제어 서버), 다른 서명 키, 위조 클레임, 만료(유효 시 200 확인).
+    - UI 인가 코드와 PKCE 흐름을 HTTP 수준에서 확인했습니다: 발견 문서의 발급자 일치와 https, Dex 로그인 양식, code와 state, 검증값 교환, UI 출처에 대한 CORS 허용, 받은 토큰으로 API 호출입니다.
+  - 증거: UI와 제어 서버의 https 발급자 규칙은 완화하지 않았습니다. Dex에 실행마다 만든 임시 CA로 HTTPS를 주고, 제어 서버에 `-oidc-ca-file`(지정 CA만 신뢰, TLS 1.2 이상)을 더했으며 단위 시험이 있습니다. `make check` 통과입니다.
+  - 증거: 실제 브라우저 확인, 다른 IdP 호환, 토큰 갱신과 로그아웃은 미실행입니다. invariant-reviewer는 제품 코드 위반이 없었고, 지적(다른 발급자 경우 미분리, 발견 단계 누락, Dex CORS 미설정, 만료 대조군, 루트의 빌드 산출물)을 반영했습니다.
 - [ ] S6-09 컨테이너 이미지 취약점 검사를 도입합니다.
   - 검사 도구와 버전을 ADR로 고정합니다. 다운로드는 그때 사용자에게 확인받습니다.
   - `make imagescan`이 Envoy와 PostgreSQL 이미지와 GateWhale 이미지를 검사합니다.
