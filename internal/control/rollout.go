@@ -35,6 +35,11 @@ const (
 	canaryMaxErrorRate   = 0.001 // inspection errors per request
 	canaryMinErrorEvents = 5     // absolute errors before the rate stops a canary early
 	canaryLatencyFactor  = 1.2   // canary p95 over the other nodes' p95
+	// canaryLatencySlack is the smallest p95 difference that can fail a
+	// canary: at millisecond latencies a 20 percent gap is bucket noise
+	// (S6-07 failed healthy rollbacks at 3.7 ms against 2.4 ms). It is half
+	// of NF01's 10 ms added-latency target.
+	canaryLatencySlack = 0.005 // seconds
 )
 
 // DefaultRollout are the initial values: two minutes per phase, and the
@@ -401,8 +406,8 @@ const canaryMaxRestarts = 3
 // passes once the window has passed and it judged at least
 // CanaryMinRequests requests with the deployed version, at most 0.1
 // percent of them inspection errors, and its p95 latency is within 20
-// percent of the other nodes' p95 (all versions they run on the route)
-// when they judged as many requests. Too many errors fail it at once; too
+// percent or 5 ms of the other nodes' p95 (all versions they run on the
+// route) when they judged as many requests. Too many errors fail it at once; too
 // little traffic by the observation deadline fails it. Known-good
 // regression requests are not part of this judgement yet (S5-04).
 func (s *Service) judgeCanary(ctx context.Context, tx *storage.Tx, d storage.DeploymentRow, now time.Time) (canaryVerdict, map[string]any, error) {
@@ -486,7 +491,7 @@ func (s *Service) judgeCanary(ctx context.Context, tx *storage.Tx, d storage.Dep
 	if others.Requests >= s.rollout.CanaryMinRequests {
 		baseline := quantile(others.LatencyBuckets, 0.95)
 		detail["baseline_p95_seconds"] = seconds(baseline)
-		if p95 > canaryLatencyFactor*baseline {
+		if p95 > canaryLatencyFactor*baseline && p95-baseline > canaryLatencySlack {
 			detail["result"] = "latency"
 			return canaryFail, detail, nil
 		}

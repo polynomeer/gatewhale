@@ -691,6 +691,17 @@ func TestCanaryTrafficCriteria(t *testing.T) {
 			t.Fatalf("slow canary not failed: %v", r.canaryResult(t))
 		}
 	})
+	t.Run("a small absolute difference is not slower", func(t *testing.T) {
+		r := toCanary(t, RolloutConfig{CanaryMinRequests: 100, CanaryDeadline: time.Hour})
+		r.traffic(t, r.nodes[0], bootA, 0, 0, 3)
+		r.traffic(t, r.nodes[1], bootB, 0, 0, 3)
+		r.advance(t)
+		r.traffic(t, r.nodes[0], bootA, 200, 0, 2) // 2.5 to 5 ms
+		r.traffic(t, r.nodes[1], bootB, 200, 0, 1) // 1 to 2.5 ms
+		if r.advance(t) != 1 || r.state(t).State != "ROLLING_OUT" || r.canaryResult(t)["result"] != "passed" {
+			t.Fatalf("a canary 2.5 ms slower at millisecond latency failed: %s %v", r.state(t).State, r.canaryResult(t))
+		}
+	})
 	t.Run("too little traffic by the deadline", func(t *testing.T) {
 		r := toCanary(t, RolloutConfig{CanaryMinRequests: 100, CanaryDeadline: 50 * time.Millisecond})
 		r.traffic(t, r.nodes[0], bootA, 10, 0, 3)

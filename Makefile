@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check perf-reference test-memory test-events
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check perf-reference test-memory test-events test-ack-times
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -124,13 +124,16 @@ MULTI_COMPOSE = docker compose -f deploy/multinode/compose.yaml
 MULTI_OUT = tests/multinode/out
 MULTI_ENV = GW_PKI_DIR=$(CURDIR)/$(MULTI_OUT)/pki GW_ENVOY_CONFIG=$(CURDIR)/$(ENVOY_RENDERED) GW_MESSAGE_TIMEOUT=$(GW_MESSAGE_TIMEOUT)
 
-test-multinode: build-linux envoy-render ## Run the two-node signed-bundle tests (T19, T20, T29) on a fresh stack (KEEP=1 keeps it up)
+test-ack-times: ## Measure activation and cached-rollback ACK times on the two-node stack (NF04, NF05, S6-07; ACK_RUNS=20 each)
+	@$(MAKE) --no-print-directory test-multinode RUN=TestS6AckTimes GW_ACK_RUNS=$(or $(ACK_RUNS),20) GW_ACK_OUT=$(CURDIR)/$(MULTI_OUT)/ack-times.json MULTI_TIMEOUT=60m
+
+test-multinode: build-linux envoy-render ## Run the two-node signed-bundle tests (T19, T20, T29) on a fresh stack (KEEP=1 keeps it up, RUN=regex filters tests)
 	@$(MULTI_ENV) $(MULTI_COMPOSE) --profile probe --profile tools down -v --remove-orphans >/dev/null 2>&1 || true
 	@rm -rf $(MULTI_OUT) && mkdir -p $(MULTI_OUT)
 	@$(GO) run ./tests/multinode/cmd/mkpki $(MULTI_OUT)/pki
 	@$(MULTI_ENV) $(MULTI_COMPOSE) build
 	@$(MULTI_ENV) $(MULTI_COMPOSE) up -d
-	@status=0; $(MULTI_ENV) $(GO) test -tags multinode,$(GO_TAGS) -count=1 -timeout 15m -v ./tests/multinode/ || status=$$?; \
+	@status=0; $(MULTI_ENV) GW_ACK_RUNS=$(GW_ACK_RUNS) GW_ACK_OUT=$(GW_ACK_OUT) $(GO) test -tags multinode,$(GO_TAGS) -count=1 -timeout $(or $(MULTI_TIMEOUT),15m) -v $(if $(RUN),-run '$(RUN)') ./tests/multinode/ || status=$$?; \
 	  for s in control engine-a engine-b envoy-a envoy-b origin; do $(MULTI_ENV) $(MULTI_COMPOSE) logs --no-color --no-log-prefix $$s > $(MULTI_OUT)/$$s.log 2>&1; done; \
 	  if [ -z "$(KEEP)" ]; then $(MULTI_ENV) $(MULTI_COMPOSE) --profile probe --profile tools down -v --remove-orphans >/dev/null 2>&1; fi; \
 	  exit $$status

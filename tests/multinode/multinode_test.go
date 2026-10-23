@@ -248,6 +248,13 @@ func (s *stack) deploy(t *testing.T, key string, nodes ...string) control.Deploy
 	if err != nil {
 		t.Fatal(err)
 	}
+	return s.await(t, key, d, nodes...)
+}
+
+// await waits for a deployment to succeed, sending benign traffic through
+// its nodes while the canary observes.
+func (s *stack) await(t *testing.T, key string, d control.DeploymentView, nodes ...string) control.DeploymentView {
+	t.Helper()
 	// The canary must judge -canary-min-requests requests with the new
 	// version before the rollout expands (docs/05 section 7), so benign
 	// traffic goes through the target nodes while it runs.
