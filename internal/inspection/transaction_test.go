@@ -914,3 +914,40 @@ func TestExceptionSetPinnedAtRequestStart(t *testing.T) {
 		t.Fatalf("form request got the JSON field exception: %v", got)
 	}
 }
+
+// T28 (ADR024): headers that backends read as the path, host, or method,
+// and path parameters, are refused before inspection in both modes.
+func TestRouteOverridesRefusedInEveryMode(t *testing.T) {
+	withHeader := func(name string) Request {
+		return Request{Headers: append(getReq().Headers, Header{Name: name, Value: []byte("/admin")})}
+	}
+	withPath := func(path string) Request {
+		return Request{Headers: append(getReq().Headers, Header{Name: ":path", Value: []byte(path)})}
+	}
+	var cases []Request
+	for _, n := range RouteOverrideHeaders {
+		cases = append(cases, withHeader(strings.ToUpper(n[:1])+n[1:]))
+	}
+	cases = append(cases, withPath("/detect/..;/admin"), withPath("/a;jsessionid=1"), withPath("/a%3Bb"), withPath("/a%3bb?x=1"))
+	for _, mode := range []Mode{ModeBlock, ModeDetectOnly} {
+		for _, req := range cases {
+			f := &fakeInspector{}
+			tx, _ := newTxMode(f, mode)
+			step, _ := tx.Headers(ctx, req, true)
+			if !step.Respond || step.Verdict.HTTPStatus != 400 || step.Verdict.Reason != ReasonInvalidInput || f.started != 0 {
+				t.Fatalf("%s %+v: step %+v", mode, req.Headers, step)
+			}
+		}
+	}
+	// Positive control: the same request without an override is inspected.
+	f := &fakeInspector{}
+	tx, _ := newTxMode(f, ModeBlock)
+	if step, _ := tx.Headers(ctx, withPath("/detect/a"), true); step.Respond && step.Verdict.Reason == ReasonInvalidInput || f.started == 0 {
+		t.Fatalf("plain request refused or not inspected: %+v", step)
+	}
+	// A semicolon in the query is the form grammar's business, not a path
+	// parameter.
+	if hasPathParameter([]byte("/a?b=c;d")) {
+		t.Fatal("query semicolon treated as a path parameter")
+	}
+}

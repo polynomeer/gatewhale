@@ -214,6 +214,9 @@ type originRecord struct {
 	HandlerCompleted int      `json:"handler_completed"`
 	ProxyRequestIDs  []string `json:"proxy_request_ids"`
 	LastHeaderNames  []string `json:"last_header_names"`
+	LastMethod       string   `json:"last_method"`
+	LastPath         string   `json:"last_path"`
+	LastHost         string   `json:"last_host"`
 }
 
 type originStats struct {

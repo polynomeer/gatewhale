@@ -273,12 +273,15 @@ S5 판정(reports/s5_test_report.md)은 v0.1 출시 보류였습니다. 사람 �
   - 증거: `make test-events` 통과입니다. 출력 쓰기 실패(/dev/full)에서 모든 요청이 기대한 판정(정상 200 전달, 차단 403 미전달)을 받았고 220건이 write_error로 세어졌습니다. 출력 정지(대기열 50)에서는 50건이 대기열에 남고 정상 이벤트 190건이 queue_full_pass, 차단 이벤트 20건을 위해 정상 이벤트 20건이 evicted_pass가 되었으며 queue_full_priority는 0입니다. 메트릭 값이 디버그 상태와 같았고 엔진은 재기동하지 않았습니다.
   - 증거: `make check` 통과입니다. 멈춘 출력이 가져간 이벤트를 포기 시 output_stalled로 세는지, 출력 파일 소유자 전용과 심볼릭 링크 거부, 정지 플래그의 production 거부와 대기열 값 검증을 시험합니다. `make test-integration GW_MESSAGE_TIMEOUT=1s`는 통과 123개, 실패 0개, 건너뜀 38개입니다.
   - 증거: 범위는 엔진 이벤트 출력의 실패와 정지입니다. 외부 수집기와 security_events 적재는 v0.1 범위 밖이라고 docs/06에 적었습니다. 멈춘 엔진의 종료 시간 상한은 코드로만 확인했고 통합 시험은 미실행입니다. invariant-reviewer는 위반 없음이었고, 지적 4건(출력이 가져간 이벤트의 미집계 손실, 과장된 문구, 항상 통과하던 메트릭 확인, 출력 파일 권한과 링크)을 반영했습니다.
-- [ ] S6-06 T28을 완성합니다.
+- [x] S6-06 T28을 완성합니다.
   - 검사 뒤 라우트를 바꾸려는 요청을 실제 Envoy로 보냅니다. 대상은 다음과 같습니다.
     - x-envoy-original-path, x-forwarded-host, x-forwarded-prefix 같은 재작성 관련 헤더입니다.
     - 포트와 대소문자가 다른 :authority와 Host입니다.
     - 점 세그먼트, 중복 슬래시, 퍼센트 인코딩된 슬래시와 세미콜론 같은 경로 정규화 차이입니다.
   - 엔진이 판정한 사이트와 라우트가 원본이 받은 경로와 일치하거나 요청이 거부됨을 확인합니다.
+  - 증거: 탐침에서 X-Original-URL, X-Rewrite-URL, X-Forwarded-Prefix, X-Forwarded-Host, X-Original-Host, X-HTTP-Method-Override가 개발 Envoy를 지나 원본까지 전달됨을 확인했습니다. invariant-reviewer는 Forwarded도 전달됨을 찾았습니다. 그래서 엔진이 재지정 헤더 17개와 경로 매개변수(;, %3B)를 헤더 단계에서 모든 모드로 400 거부합니다(ADR024).
+  - 증거: `make test-integration GW_MESSAGE_TIMEOUT=1s RUN=TestS6T28`가 s0와 s1에서 통과했고, 전체 `make test-integration GW_MESSAGE_TIMEOUT=1s`는 통과 133개, 실패 0개, 건너뜀 38개입니다. 헤더 17개가 두 라우트에서 400과 원본 미도달이었습니다. 경로 매개변수는 거부되거나 Envoy가 정규화했고, 정규화된 경우에도 판정 라우트와 원본 경로가 일치했습니다. 정규화 경로 9가지도 판정 라우트와 원본 경로가 일치했습니다. Host 대소문자와 포트 변형은 같은 사이트와 원본 호스트였고, 끝 점과 미등록 Host는 421이었습니다. `make check` 통과이며 대조군을 포함합니다.
+  - 증거: _method 같은 질의와 본문 재지정, 대소문자를 구분하지 않거나 여러 번 디코딩하는 원본은 범위 밖이라고 ADR024와 docs/04에 적었습니다. CRS 회귀 재분류는 미실행이며 S6-12에서 합니다. invariant-reviewer 지적 5건(Forwarded 누락, 과장된 문구, 원본 해석 전제, 시험의 nil과 421과 호스트 확인, 가용성 영향)을 반영했습니다.
 - [ ] S6-07 NF04와 NF05를 측정합니다.
   - 두 노드 구성에서 활성화 ACK 시간과 이미 캐시된 버전으로 롤백할 때의 ACK 시간을 각각 20회 이상 기록합니다.
   - 분포와 60초 목표 대비 결과를 보고합니다.

@@ -48,6 +48,7 @@ type Record struct {
 	HandlerCompleted  int       `json:"handler_completed"`
 	LastMethod        string    `json:"last_method"`
 	LastPath          string    `json:"last_path"`
+	LastHost          string    `json:"last_host"`
 	TrailerKeysSeen   []string  `json:"trailer_keys_seen,omitempty"`
 	LastCompletedAt   time.Time `json:"last_completed_at"`
 	ObservedProtocols []string  `json:"observed_protocols"`
@@ -215,6 +216,7 @@ func (r *Recorder) headersArrived(id string, req *http.Request) {
 	}
 	rec.LastMethod = req.Method
 	rec.LastPath = req.URL.Path
+	rec.LastHost = req.Host
 	rec.LastHeaderNames = rec.LastHeaderNames[:0]
 	for name := range req.Header {
 		rec.LastHeaderNames = append(rec.LastHeaderNames, strings.ToLower(name))

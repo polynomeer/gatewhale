@@ -1,6 +1,7 @@
 package inspection
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -69,6 +70,21 @@ func (r *Request) Get(name string) ([]byte, bool) {
 		}
 	}
 	return nil, false
+}
+
+// RouteOverrideHeaders are request headers that common backends and
+// frameworks treat as overriding the request path, host, scheme, port, or
+// method (for example IIS and Symfony read X-Original-URL, Spring reads
+// Forwarded, X-Forwarded-Prefix, and X-Forwarded-Host, many frameworks
+// honor X-HTTP-Method-Override). Envoy is the edge in v0.1, so no trusted
+// hop in front of it sets them; Envoy itself sets only X-Forwarded-For and
+// X-Forwarded-Proto, which are not listed (ADR024, T28).
+var RouteOverrideHeaders = []string{
+	"x-original-url", "x-rewrite-url", "x-original-uri",
+	"x-forwarded-prefix", "x-forwarded-path", "x-forwarded-uri",
+	"forwarded", "x-forwarded-host", "x-forwarded-server", "x-original-host", "x-host",
+	"x-forwarded-port", "x-forwarded-scheme", "x-forwarded-ssl",
+	"x-http-method-override", "x-http-method", "x-method-override",
 }
 
 // Outcome is an inspector's finding for one phase.
@@ -277,6 +293,22 @@ func (t *Transaction) Headers(ctx context.Context, req Request, endOfStream bool
 	// separate message; a declared Trailer header is rejected up front so
 	// no inspector or mode can let trailer content reach the origin.
 	if _, declared := t.req.Get("trailer"); declared {
+		return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
+	}
+
+	// T28 (ADR024): headers that some backends read as the real path, host,
+	// or method would let the origin act on another route or method than
+	// the one this policy was selected and checked for. They are refused in
+	// every mode rather than forwarded or silently removed.
+	for _, name := range RouteOverrideHeaders {
+		if _, present := t.req.Get(name); present {
+			return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
+		}
+	}
+	// Path parameters (";") survive Envoy's dot-segment normalization, so
+	// "/detect/..;/admin" routes under /detect while servlet containers
+	// read ".." and serve "/admin" (ADR024, T28).
+	if p, _ := t.req.Get(":path"); hasPathParameter(p) {
 		return t.reject(ReasonInvalidInput, CoverageIncomplete), nil
 	}
 
@@ -578,4 +610,14 @@ func identityEncoding(r Request) bool {
 		}
 	}
 	return true
+}
+
+// hasPathParameter reports a ";" or its percent encoding in the path part
+// of a request target.
+func hasPathParameter(target []byte) bool {
+	path := target
+	if i := bytes.IndexByte(target, '?'); i >= 0 {
+		path = target[:i]
+	}
+	return bytes.IndexByte(path, ';') >= 0 || bytes.Contains(bytes.ToLower(path), []byte("%3b"))
 }
