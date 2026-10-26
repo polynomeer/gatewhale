@@ -4,7 +4,7 @@ GO ?= go
 GO_TAGS ?= no_fs_access
 GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
-.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check perf-reference test-memory test-events test-ack-times test-idp
+.PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check trivy-tool imagescan perf-reference test-memory test-events test-ack-times test-idp
 
 ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
 COMPOSE = docker compose -f deploy/dev/compose.yaml
@@ -127,7 +127,7 @@ test-idp: ## Sign in to the API, CLI, and UI flow with a local Dex OIDC provider
 
 FUZZTIME ?= 30s
 
-POSTGRES_IMAGE = postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+POSTGRES_IMAGE = postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
 
 test-postgres: ## Run storage tests against a disposable PostgreSQL from the pinned image
 	@docker rm -f gatewhale-test-pg >/dev/null 2>&1 || true
@@ -234,6 +234,26 @@ sbom: ## Write the CycloneDX SBOM and third-party notices to dist/release (run u
 	@mkdir -p $(RELEASE_OUT)
 	$(GO) run ./tools/release/cmd/sbom $(SBOM_FLAGS) -sbom $(RELEASE_OUT)/sbom.cdx.json -notices $(RELEASE_OUT)/THIRD_PARTY_NOTICES
 	@echo "sbom: $(RELEASE_OUT)/sbom.cdx.json and $(RELEASE_OUT)/THIRD_PARTY_NOTICES"
+
+TRIVY_VERSION = 0.76.1
+TRIVY = bin/tools/trivy --cache-dir $(CURDIR)/dist/trivy-cache
+# Images a release ships or pins: the data-plane proxy, the management
+# database, and GateWhale's own images (ADR026).
+SCAN_IMAGES = $(ENVOY_IMAGE) $(POSTGRES_IMAGE) gatewhale/engine:dev gatewhale/control:dev
+
+trivy-tool: ## Install the pinned Trivy image scanner (ADR026) into bin/tools
+	@./tools/release/install-trivy.sh
+
+imagescan: build-linux ## Scan the release images; fail on fixable HIGH or CRITICAL findings not accepted in deploy/imagescan/trivyignore.yaml (S6-09)
+	@bin/tools/trivy --version 2>/dev/null | grep -q "Version: $(TRIVY_VERSION)" || { echo "bin/tools/trivy is missing or not $(TRIVY_VERSION); run make trivy-tool" >&2; exit 1; }
+	@docker compose -f deploy/dev/compose.yaml build engine >/dev/null
+	@docker build -q -f deploy/multinode/Dockerfile.control -t gatewhale/control:dev . >/dev/null
+	@mkdir -p $(RELEASE_OUT)/imagescan
+	@status=0; for img in $(SCAN_IMAGES); do \
+	  n=$$(echo $$img | cut -d@ -f1 | tr '/:' '__'); \
+	  $(TRIVY) image --quiet --scanners vuln --format json --output $(RELEASE_OUT)/imagescan/$$n.json $$img || status=1; \
+	  $(TRIVY) image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile deploy/imagescan/trivyignore.yaml --exit-code 1 $$img > $(RELEASE_OUT)/imagescan/$$n.txt 2>&1 || { status=1; echo "imagescan: $$img has fixable HIGH or CRITICAL findings (see $(RELEASE_OUT)/imagescan/$$n.txt)"; }; \
+	done; echo "imagescan: exit $$status, reports in $(RELEASE_OUT)/imagescan"; exit $$status
 
 notices-check: ## Fail if the committed THIRD_PARTY_NOTICES differs from the dependencies (run ui-install first)
 	@mkdir -p $(RELEASE_OUT)

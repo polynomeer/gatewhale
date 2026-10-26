@@ -27,7 +27,7 @@ services:
   # agents' cache volumes. Only the control plane holds the signing key; a
   # node holds the CA, the trust store, and its own certificate and key.
   init:
-    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    image: postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
     entrypoint: ["sh", "-ec"]
     command:
       - |
@@ -50,7 +50,7 @@ services:
     network_mode: none
 
   postgres:
-    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    image: postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
     environment:
       POSTGRES_HOST_AUTH_METHOD: trust
     # Published on loopback so the test can seed sites and nodes.
@@ -203,7 +203,7 @@ services:
 
   # Empties node B's agent cache for the T20 step.
   wipe-cache-b:
-    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    image: postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
     profiles: [tools]
     entrypoint: ["sh", "-ec", "rm -rf /cache/* /cache/.[!.]*; echo entries=$$(ls -A /cache | wc -l)"]
     volumes:
