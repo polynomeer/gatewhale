@@ -35,3 +35,10 @@ func TestMatchesGoModule(t *testing.T) {
 		t.Fatalf("go.mod does not require %s %s", path, version)
 	}
 }
+
+func TestVersionString(t *testing.T) {
+	got := String("gatewhale-engine")
+	if !strings.HasPrefix(got, "gatewhale-engine "+Version+" (") || !strings.Contains(got, EngineVersion) || !strings.Contains(got, CRSCommit[:12]) {
+		t.Fatalf("String = %q", got)
+	}
+}

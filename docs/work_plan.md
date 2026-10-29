@@ -320,12 +320,13 @@ S5 판정(reports/s5_test_report.md)은 v0.1 출시 보류였습니다. 사람 �
     - 실패: 공격 403이 25187/25200이었습니다. 13건은 첫 2분의 과부하 503(실패 차단, 원본 미도달)입니다.
     - 재측정 여부는 S6-12의 출시 판정에서 정합니다. 보고서는 reports/s6_performance_report.md, 원시 결과는 reports/s6/soak입니다.
   - 증거: 다른 프로젝트 컨테이너 13개를 사용자 지시로 멈췄습니다. 시범 실행에서 시험 장치 결함 4건(메트릭 라벨 grep, 유휴 기준, 고루틴 기준 시점, JSON에 들어간 따옴표)과 시작 시 준비 요청의 실패 중단을 찾아 고쳤습니다. `make check` 통과이며 판정 도구와 loadgen 구간 집계의 단위 시험을 포함합니다.
-- [ ] S6-11 v0.1.0 릴리스 문서를 준비합니다.
+- [x] S6-11 v0.1.0 릴리스 문서를 준비합니다.
   - 릴리스 노트에 지원 범위, 알려진 제한, 측정값과 측정 환경을 적습니다.
   - 버전 문자열을 정합니다.
   - docs/release_checklist.md를 복사해 reports/release_v0.1.0_checklist.md를 채웁니다.
   - README의 문서 상태를 갱신합니다.
   - 태그와 GitHub 릴리스 게시는 사용자가 합니다.
+  - 증거: 릴리스 노트 docs/releases/v0.1.0.md(지원 범위, 공개 용량과 측정 조건, 호환성에 영향을 주는 변경, 고정 구성 요소, 알려진 제한)와 채운 점검표 reports/release_v0.1.0_checklist.md를 썼습니다. README의 문서 상태를 갱신했습니다. 버전 문자열은 buildinfo.Version 0.1.0이고, 엔진과 제어 서버의 `-version`과 gatewhalectl의 `--version`이 출력합니다(단위 시험 있음). 이미지는 모두 digest로 고정되어 null 값이 없고, 시험 compose의 공개 포트는 루프백뿐임을 확인했습니다. `make check` 통과입니다. 태그와 GitHub 릴리스 게시는 사용자가 합니다.
 - [ ] S6-12 전체 필수 시험을 200 ms 기본 메시지 예산으로 다시 실행하고 S6 보고서와 출시 판정을 작성합니다.
   - 200 ms에서 안정적이지 않으면 B-01처럼 기록하고, 사용한 값과 이유를 판정에 반영합니다.
   - 통과하면 deploy/versions.lock.yaml의 status를 s6_verified로 바꿉니다.

@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/polynomeer/gatewhale/internal/api"
+	"github.com/polynomeer/gatewhale/internal/buildinfo"
 	"github.com/polynomeer/gatewhale/internal/bundle"
 	"github.com/polynomeer/gatewhale/internal/control"
 	"github.com/polynomeer/gatewhale/internal/inspection"
@@ -63,8 +64,13 @@ func run(args []string) error {
 	nodeCert := fs.String("node-tls-cert", "", "node API server certificate file")
 	nodeKey := fs.String("node-tls-key", "", "node API server private key file")
 	nodeCA := fs.String("node-client-ca", "", "PEM bundle of CAs that issue node client certificates")
+	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *showVersion {
+		fmt.Println(buildinfo.String("gatewhale-control"))
+		return nil
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if *issuer == "" || *audience == "" {

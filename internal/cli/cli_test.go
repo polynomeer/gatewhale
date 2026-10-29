@@ -41,6 +41,9 @@ func TestPolicyValidateIsLocal(t *testing.T) {
 	if code, _, _ := run(t, nil, "policy", "validate"); code != ExitInput {
 		t.Fatalf("missing --file: %d", code)
 	}
+	if code, out, _ := run(t, nil, "--version"); code != ExitOK || !strings.HasPrefix(out, "gatewhalectl 0.1.0 ") {
+		t.Fatalf("--version: %d %q", code, out)
+	}
 	if code, _, _ := run(t, nil, "launch", "rockets"); code != ExitInput {
 		t.Fatalf("unknown command: %d", code)
 	}

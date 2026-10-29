@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/polynomeer/gatewhale/internal/buildinfo"
 	"github.com/polynomeer/gatewhale/internal/policy"
 )
 
@@ -81,7 +82,7 @@ func Run(ctx context.Context, args []string, env Env, stdout, stderr io.Writer) 
 	return ExitInput
 }
 
-const usage = `usage: gatewhalectl [--output text|json] <command>
+const usage = `usage: gatewhalectl [--output text|json] [--version] <command>
   policy validate --file FILE
   version create --policy ID --file FILE --reason TEXT
   validation run --version ID --reason TEXT [--wait] [--timeout DURATION]
@@ -96,8 +97,13 @@ func (c *cli) run(args []string) error {
 	global := flag.NewFlagSet("gatewhalectl", flag.ContinueOnError)
 	global.SetOutput(io.Discard)
 	output := global.String("output", "text", "text or json")
+	showVersion := global.Bool("version", false, "")
 	if err := global.Parse(args); err != nil || (*output != "text" && *output != "json") {
 		return fail(ExitInput, "%s", usage)
+	}
+	if *showVersion {
+		fmt.Fprintln(c.out, buildinfo.String("gatewhalectl"))
+		return nil
 	}
 	c.json = *output == "json"
 	rest := global.Args()

@@ -31,6 +31,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/polynomeer/gatewhale/internal/agent"
+	"github.com/polynomeer/gatewhale/internal/buildinfo"
 	"github.com/polynomeer/gatewhale/internal/bundle"
 	"github.com/polynomeer/gatewhale/internal/inspection"
 	"github.com/polynomeer/gatewhale/internal/inspection/corazaadapter"
@@ -101,8 +102,13 @@ func run(args []string) error {
 	memLimit := fs.Uint64("memory-limit", 0, "node memory limit in bytes; 0 reads the cgroup v2 memory.max")
 	memAdmission := fs.Float64("memory-admission-share", 0.75, "share of the memory limit at which new inspections are refused")
 	memSoft := fs.Float64("memory-soft-share", 0.70, "share of the memory limit set as the Go runtime soft limit unless GOMEMLIMIT is set")
+	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *showVersion {
+		fmt.Println(buildinfo.String("gatewhale-engine"))
+		return nil
 	}
 
 	var level slog.Level
