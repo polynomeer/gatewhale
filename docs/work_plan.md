@@ -327,9 +327,15 @@ S5 판정(reports/s5_test_report.md)은 v0.1 출시 보류였습니다. 사람 �
   - README의 문서 상태를 갱신합니다.
   - 태그와 GitHub 릴리스 게시는 사용자가 합니다.
   - 증거: 릴리스 노트 docs/releases/v0.1.0.md(지원 범위, 공개 용량과 측정 조건, 호환성에 영향을 주는 변경, 고정 구성 요소, 알려진 제한)와 채운 점검표 reports/release_v0.1.0_checklist.md를 썼습니다. README의 문서 상태를 갱신했습니다. 버전 문자열은 buildinfo.Version 0.1.0이고, 엔진과 제어 서버의 `-version`과 gatewhalectl의 `--version`이 출력합니다(단위 시험 있음). 이미지는 모두 digest로 고정되어 null 값이 없고, 시험 compose의 공개 포트는 루프백뿐임을 확인했습니다. `make check` 통과입니다. 태그와 GitHub 릴리스 게시는 사용자가 합니다.
-- [ ] S6-12 전체 필수 시험을 200 ms 기본 메시지 예산으로 다시 실행하고 S6 보고서와 출시 판정을 작성합니다.
+- [x] S6-12 전체 필수 시험을 200 ms 기본 메시지 예산으로 다시 실행하고 S6 보고서와 출시 판정을 작성합니다.
   - 200 ms에서 안정적이지 않으면 B-01처럼 기록하고, 사용한 값과 이유를 판정에 반영합니다.
   - 통과하면 deploy/versions.lock.yaml의 status를 s6_verified로 바꿉니다.
+  - 증거: reports/s6_test_report.md입니다. 기본 200 ms 예산으로 다음을 실행해 모두 통과했습니다.
+    - check, notices-check, sbom, vulncheck, ui-check
+    - test-postgres(79), test-differential, test-integration(133 통과, 실패 0, 재시도 0), test-multinode, test-idp, test-events, test-memory
+    - test-crs(통과 3393, 원본 전달 26, 새 전달 없음)
+  - 증거: imagescan이 go-jose CVE-2026-116587을 찾아 v4.1.6으로 올렸고(별도 커밋), 관련 묶음을 다시 실행해 통과했습니다. 필수 시험 32개 전부 통과, 지원 범위 안 NF01부터 NF08 충족입니다.
+  - 증거: 판정은 v0.1.0 조건부 출시 가능입니다. 사람이 정할 것은 지속 부하 공격 403 기준 실패의 수용 여부, 브라우저 수동 점검, 비공개 제보 설정, 0 B 공개 용량입니다. versions.lock status는 s4_verified로 둡니다.
 
 ## 11 차단 기록
 

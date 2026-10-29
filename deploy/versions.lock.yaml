@@ -7,7 +7,9 @@
 # x/net for reachable vulnerabilities and re-ran the S4 exit suites against
 # these versions; validated_at is that run. S6-09 raised the toolchain to
 # go1.26.10 and the PostgreSQL image to a rebuilt 17.11 after the image
-# scan (ADR026). null means not selected yet.
+# scan (ADR026). S6-12 re-ran every suite against these versions at the
+# default 200 ms message budget (reports/s6_test_report.md); status stays
+# s4_verified because one S6 soak criterion failed. null means not selected yet.
 schema_version: 1
 status: s4_verified
 go_toolchain: go1.26.10
@@ -22,5 +24,5 @@ crs_commit: b9818c3718bc75b99403aed6c4b23773004c5412
 crs_tree_sha256: f30036d8e23493abde7b49488502388921cec8a2aca538e1ddeb0b8df6b8ebd5
 go_ftw_version: github.com/coreruleset/go-ftw/v2@v2.6.0
 postgres_image_digest: docker.io/library/postgres@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
-validated_at: 2026-10-16T01:54:02Z
+validated_at: 2026-10-29T12:10:00Z
 validation_report_sha256: 3c776768741ece417f6d7cc6cb9fa3fd92dfc8ce8e87f37894c574bf1569edd8
