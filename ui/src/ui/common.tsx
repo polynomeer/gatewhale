@@ -69,13 +69,35 @@ export function Time({ value }: { value: string | null }) {
 // ModeBadge states the mode in text, never by colour alone.
 export function ModeBadge({ mode }: { mode: string | null }) {
   const label = mode === "block" ? "차단 모드" : mode === "detect_only" ? "탐지 전용" : "모드 없음";
-  return <span className={`mode mode-${mode ?? "none"}`}>{label}</span>;
+  const known = mode === "block" || mode === "detect_only";
+  return (
+    <span className={`badge mode-${known ? mode : "none"}`}>
+      {mode === "block" ? <span aria-hidden="true">⊘</span> : null}
+      {label}
+    </span>
+  );
 }
 
-export function Link({ to, children }: { to: string; children: ReactNode }) {
+export type Tone = "ok" | "wait" | "fail" | "stale" | "neutral";
+
+const glyphs: Record<Tone, string> = { ok: "●", wait: "◐", fail: "✕", stale: "○", neutral: "" };
+
+// Badge states a status with a glyph and text; the tone only adds colour.
+export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
+  return (
+    <span className={`badge badge-${tone}`}>
+      {glyphs[tone] ? <span aria-hidden="true">{glyphs[tone]}</span> : null}
+      {children}
+    </span>
+  );
+}
+
+export function Link({ to, children, className, current }: { to: string; children: ReactNode; className?: string; current?: boolean }) {
   return (
     <a
       href={to}
+      className={className}
+      aria-current={current ? "page" : undefined}
       onClick={(e) => {
         e.preventDefault();
         navigate(to);

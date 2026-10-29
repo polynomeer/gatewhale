@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { authorizeURL, browserDeps, completeLogin, discover, type Endpoints, type UIConfig } from "./auth/pkce";
 import { getToken, onTokenChange, setToken } from "./auth/session";
-import { parseRoute, usePath } from "./router";
+import { parseRoute, usePath, type Route } from "./router";
 import { AuditScreen } from "./screens/Audit";
 import { DeploymentScreen, DeploymentsScreen } from "./screens/Deployments";
 import { EventsScreen } from "./screens/Events";
@@ -9,6 +9,7 @@ import { NodesScreen } from "./screens/Nodes";
 import { OverviewScreen } from "./screens/Overview";
 import { PoliciesScreen, PolicyScreen, VersionScreen } from "./screens/Policies";
 import { SiteScreen, SitesScreen } from "./screens/Sites";
+import { Icon, Logo, type IconName } from "./ui/brand";
 import { Link } from "./ui/common";
 
 // Screen renders the route; every screen reads the same /v1 API the CLI
@@ -48,6 +49,7 @@ type Load = { kind: "loading" } | { kind: "ready"; cfg: UIConfig; ep: Endpoints 
 const redirectURI = () => `${window.location.origin}/ui/`;
 
 export function App() {
+  const route = parseRoute(usePath().split("?")[0] ?? "");
   const token = useSyncExternalStore(onTokenChange, getToken);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
 
@@ -78,16 +80,58 @@ export function App() {
     if (load.ep.end_session_endpoint) window.location.assign(load.ep.end_session_endpoint);
   };
   return (
-    <div>
-      <header>
-        <h1>GateWhale</h1>
-        {token ? <button onClick={signOut}>로그아웃</button> : <button onClick={signIn}>로그인</button>}
-      </header>
-      <nav aria-label="화면">
-        <Link to="/ui/">개요</Link> · <Link to="/ui/sites">사이트</Link> · <Link to="/ui/nodes">노드</Link>
-        <p>정책, 탐지 이벤트, 배포, 감사 기록은 사이트 화면에서 엽니다.</p>
-      </nav>
-      <main>{token ? <Screen /> : <p>로그인이 필요합니다.</p>}</main>
+    <div className="shell">
+      <Rail route={route} />
+      <div className="main">
+        <header className="topbar">
+          <h1>GateWhale 관리</h1>
+          {token ? <button onClick={signOut}>로그아웃</button> : <button onClick={signIn}>로그인</button>}
+        </header>
+        <main className="content">{token ? <Screen /> : <p>로그인이 필요합니다.</p>}</main>
+      </div>
     </div>
+  );
+}
+
+type NavItem = { to: string; label: string; icon: IconName; screens: Route["screen"][] };
+
+// Rail lists the global screens, and the site screens once a route names
+// a site; the server still checks every role on every call.
+function Rail({ route }: { route: Route }) {
+  const global: NavItem[] = [
+    { to: "/ui/", label: "개요", icon: "overview", screens: ["overview"] },
+    { to: "/ui/sites", label: "사이트", icon: "sites", screens: ["sites", "site"] },
+    { to: "/ui/nodes", label: "노드", icon: "nodes", screens: ["nodes"] },
+  ];
+  const siteId = "siteId" in route ? route.siteId : null;
+  const site: NavItem[] = siteId
+    ? [
+        { to: `/ui/sites/${siteId}/policies`, label: "정책", icon: "policies", screens: ["policies"] },
+        { to: `/ui/sites/${siteId}/events`, label: "이벤트", icon: "events", screens: ["events"] },
+        { to: `/ui/sites/${siteId}/deployments`, label: "배포", icon: "deployments", screens: ["deployments"] },
+        { to: `/ui/sites/${siteId}/audit`, label: "감사", icon: "audit", screens: ["audit"] },
+      ]
+    : [];
+  const item = (n: NavItem) => (
+    <Link key={n.to} to={n.to} current={n.screens.includes(route.screen)}>
+      <Icon name={n.icon} />
+      {n.label}
+    </Link>
+  );
+  return (
+    <nav aria-label="화면" className="rail">
+      <div className="rail-brand">
+        <Logo size={44} label="GateWhale" />
+      </div>
+      <div className="rail-links">{global.map(item)}</div>
+      {siteId ? (
+        <>
+          <p className="rail-group">이 사이트</p>
+          <div className="rail-links">{site.map(item)}</div>
+        </>
+      ) : (
+        <p className="rail-hint">정책, 탐지 이벤트, 배포, 감사 기록은 사이트 화면에서 엽니다.</p>
+      )}
+    </nav>
   );
 }

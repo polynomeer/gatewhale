@@ -5,9 +5,11 @@ import { App } from "../App";
 import { getToken, setToken } from "../auth/session";
 import { parseRoute } from "../router";
 import { diffPolicy } from "../ui/diff";
-import { DeploymentScreen, DeploymentsScreen, rollbackCandidate } from "./Deployments";
-import { EventsScreen, ExceptionDraft, targetOf } from "./Events";
+import { DeploymentScreen, DeploymentsScreen, rollbackCandidate, Steps } from "./Deployments";
+import { decisionLabel, EventsScreen, ExceptionDraft, targetOf } from "./Events";
 import { NodesScreen } from "./Nodes";
+import { OverviewScreen } from "./Overview";
+import { VersionStrip } from "./Policies";
 import { SiteScreen } from "./Sites";
 
 const siteA = "00000000-0000-4000-8000-00000000000a";
@@ -269,5 +271,74 @@ describe("helpers", () => {
     expect(parseRoute(`/ui/sites/${siteA}/events`)).toEqual({ screen: "events", siteId: siteA });
     expect(parseRoute("/ui/sites/not-a-uuid")).toEqual({ screen: "unknown" });
     expect(parseRoute(`/ui/sites/${siteA}/../x`)).toEqual({ screen: "unknown" });
+  });
+});
+
+describe("design (S7-01)", () => {
+  it("marks passed deployment steps and claims none for a failed deployment", () => {
+    const { unmount } = render(<Steps state="CANARY" />);
+    const items = screen.getAllByRole("listitem").map((li) => li.textContent ?? "");
+    expect(items[0]).toContain("✓ 지남");
+    expect(items[2]).toContain("◐ 진행 중");
+    expect(items[2]).toContain("카나리");
+    expect(items[4]).toContain("대기");
+    unmount();
+    render(<Steps state="FAILED" />);
+    expect(screen.queryByRole("list", { name: "배포 단계" })).toBeNull();
+    expect(document.body.textContent).toContain("어느 단계에서 멈췄는지는 API가 알려주지 않습니다");
+  });
+
+  it("names a detect-only would-block request as allowed", () => {
+    render(<>{decisionLabel({ decision: "allow", would_block: true })}</>);
+    expect(document.body.textContent).toBe("허용(탐지 전용: 차단 대상)");
+  });
+
+  it("counts the site's nodes that run each version, stale nodes apart", async () => {
+    setToken("tok");
+    const mk = (id: string, no: number): PolicyVersion => ({ id, site_id: siteA, policy_id: "p", version_no: no, content: { site_id: siteA, route_id: route, mode: "block" },
+      content_hash: "a".repeat(64), created_at: "2026-10-15T00:00:00Z", created_by: "otto" });
+    const running = (id: string, version: string): NodeStatus => ({ id, name: id, proxy_generation: 1, last_seen_at: "2026-10-15T00:00:00Z", ready: true,
+      assigned_site_ids: [siteA], active_versions: [{ policy_id: "p", version_id: version, content_hash: "a".repeat(64) }] });
+    const quiet = { ...running("e3e3e3e3-0000-4000-8000-0000000000e3", v2), last_seen_at: "2026-10-14T23:50:00Z" };
+    serve((url) => (url === `/v1/nodes?site_id=${siteA}&limit=200` ? json({ items: [running(n1, v2), running(n2, v2), quiet], next_cursor: null }) : undefined));
+    render(<VersionStrip versions={[mk(v2, 2), mk(v1, 1)]} current={v1} now={Date.parse("2026-10-15T00:00:10Z")} />);
+    const items = await waitFor(() => {
+      const li = screen.getAllByRole("listitem").map((x) => x.textContent ?? "");
+      expect(li[1]).toContain("● 노드 2");
+      return li;
+    });
+    expect(items[1]).toContain("○ 응답 없음 1(마지막 보고)");
+    expect(items[0]).toContain("v1");
+    expect(items[0]).toContain("실행 노드 없음");
+    expect(items[0]).toContain("이 버전");
+  });
+
+  it("shows versions without counts when the caller has no operator role on the site", async () => {
+    setToken("tok");
+    const v: PolicyVersion = { id: v1, site_id: siteA, policy_id: "p", version_no: 1, content: { site_id: siteA, route_id: route, mode: "block" },
+      content_hash: "a".repeat(64), created_at: "2026-10-15T00:00:00Z", created_by: "otto" };
+    // The server checks the operator role only when site_id is given.
+    serve((url) => (url === `/v1/nodes?site_id=${siteA}&limit=200` ? json({ title: "Forbidden", code: "forbidden" }, 403) : undefined));
+    render(<VersionStrip versions={[v]} />);
+    expect(await screen.findByText(/버전별 실행 노드 수를 보여주지 않습니다/)).toBeDefined();
+    expect(screen.getByRole("listitem").textContent).toBe("v1");
+  });
+
+  it("shows a stale node tile and an empty event stream honestly on the overview", async () => {
+    setToken("tok");
+    const site = { id: siteA, name: "a", hostname: "a.example", proxy_generation: 1, routes: [], created_at: "2026-10-15T00:00:00Z" };
+    const node: NodeStatus = { id: n1, name: "quiet", proxy_generation: 1, last_seen_at: "2026-10-15T00:50:00Z", ready: true, assigned_site_ids: [siteA], active_versions: [] };
+    serve((url) => {
+      if (url === "/v1/sites?limit=200") return json({ items: [site], next_cursor: null });
+      if (url === "/v1/nodes?limit=200") return json({ items: [node], next_cursor: null });
+      if (url.startsWith(`/v1/security-events?site_id=${siteA}`)) return json({ items: [], next_cursor: null });
+      return undefined;
+    });
+    render(<OverviewScreen now={Date.parse("2026-10-15T01:00:00Z")} />);
+    const tile = (await screen.findByText("quiet")).closest("li")!;
+    expect(tile.className).toContain("tile-stale");
+    expect(tile.textContent).toContain("응답 없음(마지막 보고: 준비)");
+    expect((await screen.findByText(/조회된 이벤트가 없습니다/)).textContent).toContain("공격이 없었다는 뜻은 아닙니다");
+    expect(document.body.textContent).toContain("메트릭");
   });
 });
