@@ -1,17 +1,19 @@
 # GateWhale dependency lock. Format: specs/versions.lock.example.yaml.
 # status records the highest stage whose exit tests passed against these exact
 # versions. s4_verified covers Envoy, Go, the ext_proc API, Coraza, CRS, and
-# PostgreSQL (validation_report_sha256 is reports/s4_test_report.md). go-ftw
+# PostgreSQL. go-ftw
 # is the CRS regression runner (ADR020). govulncheck is the release
 # vulnerability scanner (ADR021). S5-06b raised the Go toolchain, grpc, and
 # x/net for reachable vulnerabilities and re-ran the S4 exit suites against
 # these versions; validated_at is that run. S6-09 raised the toolchain to
 # go1.26.10 and the PostgreSQL image to a rebuilt 17.11 after the image
 # scan (ADR026). S6-12 re-ran every suite against these versions at the
-# default 200 ms message budget (reports/s6_test_report.md); status stays
-# s4_verified because one S6 soak criterion failed. null means not selected yet.
+# default 200 ms message budget; validated_at is that run. S6-14 re-ran the
+# one-hour soak and every criterion passed, so status is s6_verified and
+# validation_report_sha256 is reports/s6_test_report.md. null means not
+# selected yet.
 schema_version: 1
-status: s4_verified
+status: s6_verified
 go_toolchain: go1.26.10
 envoy_version: v1.39.4
 envoy_build_commit: 72315c132d462e5126e492ab2a71057565dbc87a
@@ -25,4 +27,4 @@ crs_tree_sha256: f30036d8e23493abde7b49488502388921cec8a2aca538e1ddeb0b8df6b8ebd
 go_ftw_version: github.com/coreruleset/go-ftw/v2@v2.6.0
 postgres_image_digest: docker.io/library/postgres@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
 validated_at: 2026-10-29T12:10:00Z
-validation_report_sha256: 3c776768741ece417f6d7cc6cb9fa3fd92dfc8ce8e87f37894c574bf1569edd8
+validation_report_sha256: cbdc275fb77674351c14a18f6de5026ed54c5024185349b2a4851b460aacb26e
