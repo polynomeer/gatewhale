@@ -27,4 +27,4 @@ crs_tree_sha256: f30036d8e23493abde7b49488502388921cec8a2aca538e1ddeb0b8df6b8ebd
 go_ftw_version: github.com/coreruleset/go-ftw/v2@v2.6.0
 postgres_image_digest: docker.io/library/postgres@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
 validated_at: 2026-10-29T12:10:00Z
-validation_report_sha256: cbdc275fb77674351c14a18f6de5026ed54c5024185349b2a4851b460aacb26e
+validation_report_sha256: 58eb55b1b7c90a2e6716165e30b372019db0f834456a0d8c492b10021feb9326
