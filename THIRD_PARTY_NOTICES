@@ -13,7 +13,7 @@ Components
 - github.com/coreos/go-oidc/v3 v3.21.0 (Apache-2.0)
 - github.com/envoyproxy/go-control-plane/envoy v1.39.0 (Apache-2.0)
 - github.com/envoyproxy/protoc-gen-validate v1.3.3 (Apache-2.0)
-- github.com/go-jose/go-jose/v4 v4.1.4 (Apache-2.0)
+- github.com/go-jose/go-jose/v4 v4.1.6 (Apache-2.0)
 - github.com/goccy/go-json v0.10.5 (MIT)
 - github.com/goccy/go-yaml v1.19.2 (MIT)
 - github.com/gotnospirit/makeplural v0.0.0-20180622080156-a5f48d94d976 (BSD-2-Clause)
@@ -922,7 +922,7 @@ Applies to:
 ----------------------------------------------------------------
 Applies to:
   github.com/envoyproxy/protoc-gen-validate v1.3.3 (LICENSE)
-  github.com/go-jose/go-jose/v4 v4.1.4 (LICENSE)
+  github.com/go-jose/go-jose/v4 v4.1.6 (LICENSE)
   google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa (LICENSE)
   google.golang.org/grpc v1.83.2 (LICENSE)
 ----------------------------------------------------------------
