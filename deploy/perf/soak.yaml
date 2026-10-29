@@ -1,0 +1,18 @@
+# Overlay for the sustained-load run of S6-10 (make test-soak), on top of
+# deploy/dev/compose.yaml, deploy/perf/compose.yaml, and
+# deploy/perf/reference.yaml: the reference node's limits plus the engine's
+# debug and metrics listeners, so the run can sample streams, policy leases,
+# goroutines, and memory while it loads the node.
+services:
+  engine:
+    command:
+      - -listen=10.231.72.10:9000
+      - -profile=development
+      - -inspector=coraza-crs
+      - -proxy-generation=1
+      - -node-id=00000000-0000-4000-8000-0000000000d1
+      - -policy-dir=/etc/gatewhale/policies
+      - -log-level=warn
+      - -body-timeout-base=${GW_MESSAGE_TIMEOUT:-0.200s}
+      - -debug-listen=0.0.0.0:9902
+      - -metrics-listen=0.0.0.0:9903

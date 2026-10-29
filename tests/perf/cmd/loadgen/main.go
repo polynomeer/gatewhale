@@ -53,6 +53,31 @@ type result struct {
 	// LoadgenCPUSeconds is this process's CPU time in the window.
 	LoadgenCPUSeconds float64                  `json:"loadgen_cpu_seconds"`
 	Containers        map[string]*containerUse `json:"containers"`
+	// AttackStatuses counts the attack requests of -attack-every, kept out
+	// of every other figure (S6-10).
+	AttackStatuses map[string]int `json:"attack_statuses,omitempty"`
+	// Series has one entry per -series interval of the window (S6-10).
+	Series []interval `json:"series,omitempty"`
+}
+
+// interval summarizes the normal requests scheduled in one series slot.
+type interval struct {
+	StartSeconds float64        `json:"start_seconds"`
+	Completed    int            `json:"completed"`
+	Errors       int            `json:"errors"`
+	P50ms        float64        `json:"p50_ms"`
+	P95ms        float64        `json:"p95_ms"`
+	P99ms        float64        `json:"p99_ms"`
+	Attacks      map[string]int `json:"attack_statuses,omitempty"`
+}
+
+// sample is one completed request of the window, for the series.
+type sample struct {
+	at     time.Duration // scheduled time after the window began
+	ms     float64
+	ok     bool
+	attack bool
+	status string
 }
 
 type containerUse struct {
@@ -148,6 +173,9 @@ func main() {
 	label := flag.String("label", "", "label recorded with the result")
 	containers := flag.String("containers", "", "comma-separated container names whose CPU and memory to measure")
 	socket := flag.String("docker-socket", "/var/run/docker.sock", "Docker Engine API socket")
+	attackEvery := flag.Int("attack-every", 0, "send every Nth request as an attack the policy must block (0: none)")
+	attackID := flag.String("attack-test-id", "soak-attack", "X-Gatewhale-Test-Id of attack requests, so the origin can prove none arrived")
+	seriesEvery := flag.Duration("series", 0, "also report the window in slots of this length (0: off)")
 	flag.Parse()
 	docker := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -166,6 +194,10 @@ func main() {
 	var firstSend, lastSend time.Time
 	res := result{Label: *label, TargetRPS: *rps, BodyBytes: *size, WarmupSeconds: warmup.Seconds(), MeasureSeconds: measure.Seconds(),
 		Statuses: map[string]int{}, Start: start.UTC(), Containers: map[string]*containerUse{}}
+	if *attackEvery > 0 {
+		res.AttackStatuses = map[string]int{}
+	}
+	var samples []sample
 	var names []string
 	if *containers != "" {
 		names = strings.Split(*containers, ",")
@@ -217,12 +249,13 @@ func main() {
 			time.Sleep(d)
 		}
 		measured := !at.Before(measureFrom)
+		attack := *attackEvery > 0 && i%*attackEvery == *attackEvery-1
 		if measured && !windowStarted {
 			beginWindow()
 		}
 		now := time.Now()
 		lag := now.Sub(at)
-		if measured {
+		if measured && !attack {
 			mu.Lock()
 			res.Sent++
 			if lag > interval {
@@ -236,12 +269,17 @@ func main() {
 			mu.Unlock()
 		}
 		wg.Add(1)
-		go func(at time.Time, measured bool) {
+		go func(at time.Time, measured, attack bool) {
 			defer wg.Done()
 			var req *http.Request
-			if payload == nil {
+			switch {
+			case attack:
+				// A classic SQL injection in the query: PL1 blocks it.
+				req, _ = http.NewRequest(http.MethodGet, *url+"/search?q=1%27%20OR%20%271%27%3D%271", nil)
+				req.Header.Set("X-Gatewhale-Test-Id", *attackID)
+			case payload == nil:
 				req, _ = http.NewRequest(http.MethodGet, *url+"/search?q=whale+watching", nil)
-			} else {
+			default:
 				req, _ = http.NewRequest(http.MethodPost, *url+"/api/perf", bytes.NewReader(payload))
 				req.Header.Set("Content-Type", "application/json")
 			}
@@ -260,6 +298,13 @@ func main() {
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			if *seriesEvery > 0 {
+				samples = append(samples, sample{at: at.Sub(measureFrom), ms: ms, ok: status == "200", attack: attack, status: status})
+			}
+			if attack {
+				res.AttackStatuses[status]++
+				return
+			}
 			res.Statuses[status]++
 			res.Completed++
 			latAll = append(latAll, ms)
@@ -268,7 +313,7 @@ func main() {
 				return
 			}
 			lat = append(lat, ms)
-		}(at, measured)
+		}(at, measured, attack)
 	}
 	// The window ends at its scheduled end: container CPU is read now, so
 	// requests still finishing afterwards are not counted twice in a row.
@@ -300,9 +345,47 @@ func main() {
 	if len(lat) > 0 {
 		res.MaxMs = lat[len(lat)-1]
 	}
+	if *seriesEvery > 0 {
+		res.Series = series(samples, *seriesEvery, *measure)
+	}
 	out, _ := json.Marshal(res)
 	fmt.Println(string(out))
 	if res.Completed == 0 {
 		os.Exit(1)
 	}
+}
+
+// series groups the window's samples into slots of length every by their
+// scheduled time; percentiles are of successful normal requests.
+func series(samples []sample, every, window time.Duration) []interval {
+	n := int((window + every - 1) / every)
+	out := make([]interval, n)
+	lat := make([][]float64, n)
+	for i := range out {
+		out[i].StartSeconds = (time.Duration(i) * every).Seconds()
+	}
+	for _, s := range samples {
+		i := int(s.at / every)
+		if i < 0 || i >= n {
+			continue
+		}
+		if s.attack {
+			if out[i].Attacks == nil {
+				out[i].Attacks = map[string]int{}
+			}
+			out[i].Attacks[s.status]++
+			continue
+		}
+		out[i].Completed++
+		if !s.ok {
+			out[i].Errors++
+			continue
+		}
+		lat[i] = append(lat[i], s.ms)
+	}
+	for i := range out {
+		sort.Float64s(lat[i])
+		out[i].P50ms, out[i].P95ms, out[i].P99ms = percentile(lat[i], 0.50), percentile(lat[i], 0.95), percentile(lat[i], 0.99)
+	}
+	return out
 }

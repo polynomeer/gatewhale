@@ -362,6 +362,8 @@ type debugState struct {
 	EventsDropped      map[string]uint64 `json:"events_dropped"`
 	SlotsInUse         int               `json:"slots_in_use"`
 	SlotsRefused       int64             `json:"slots_refused"`
+	// Goroutines lets a sustained-load run see leaks (S6-10).
+	Goroutines int `json:"goroutines"`
 }
 
 func serveDebug(addr string, server *extproc.Server, slots *extproc.Slots, policies *policy.Store, events *telemetry.Queue, log *slog.Logger) {
@@ -373,7 +375,7 @@ func serveDebug(addr string, server *extproc.Server, slots *extproc.Slots, polic
 			StreamsStarted: server.StreamsStarted(), ActiveStreams: server.ActiveStreams(),
 			PolicyRefsActive: active, PolicyRefsDraining: draining,
 			EventsQueued: events.Len(), EventsDropped: events.Dropped(),
-			SlotsInUse: slots.InUse(), SlotsRefused: slots.Refused(),
+			SlotsInUse: slots.InUse(), SlotsRefused: slots.Refused(), Goroutines: runtime.NumGoroutine(),
 		})
 	})
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
