@@ -132,3 +132,24 @@ export interface AuditEvent {
   occurred_at: string;
   detail: Record<string, unknown>;
 }
+
+export interface TrafficCounts {
+  requests: number;
+  blocked: number;
+  would_block: number;
+  refused: number;
+  incomplete: number;
+  engine_errors: number;
+}
+
+// TrafficSummary is GET /v1/sites/{site_id}/traffic (ADR027). series holds
+// only buckets with records; a missing bucket is not a proven zero.
+export interface TrafficSummary {
+  site_id: string;
+  from: string;
+  to: string;
+  bucket: "minute" | "hour";
+  last_recorded_at: string | null;
+  totals: TrafficCounts;
+  series: (TrafficCounts & { start: string })[];
+}

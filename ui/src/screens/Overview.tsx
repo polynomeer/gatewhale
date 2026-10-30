@@ -4,6 +4,7 @@ import { useApi } from "../api/useApi";
 import { Badge, Link, LoadView, short, Time } from "../ui/common";
 import { decisionLabel } from "./Events";
 import { nodeHealth, useTicking } from "./Nodes";
+import { TrafficPanels } from "./Traffic";
 
 export function OverviewScreen({ now: fixedNow }: { now?: number }) {
   const [sites] = useApi<Page<Site>>("/v1/sites?limit=200");
@@ -29,10 +30,7 @@ export function OverviewScreen({ now: fixedNow }: { now?: number }) {
           </label>
         ) : null}
       </div>
-      <p className="note">
-        요청, 차단, 오류, 검사 미완료 수는 엔진 메트릭(gatewhale_requests_total, gatewhale_inspection_incomplete_total 등)에서 확인합니다. 이 화면은 아직 메트릭
-        저장소에 연결되지 않아 그 수를 보여주지 않습니다.
-      </p>
+      {siteId ? <TrafficPanels key={siteId} siteId={siteId} now={fixedNow} /> : null}
       <div className="row">
         <section className="panel wide" aria-labelledby="ov-nodes">
           <div className="panel-head">

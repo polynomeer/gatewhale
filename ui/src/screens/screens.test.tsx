@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Deployment, MatchedRule, NodeStatus, PolicyVersion } from "../api/types";
+import type { Deployment, MatchedRule, NodeStatus, PolicyVersion, TrafficSummary } from "../api/types";
 import { App } from "../App";
 import { getToken, setToken } from "../auth/session";
 import { parseRoute } from "../router";
@@ -10,6 +10,7 @@ import { decisionLabel, EventsScreen, ExceptionDraft, targetOf } from "./Events"
 import { NodesScreen } from "./Nodes";
 import { OverviewScreen } from "./Overview";
 import { VersionStrip } from "./Policies";
+import { TrafficPanels } from "./Traffic";
 import { SiteScreen } from "./Sites";
 
 const siteA = "00000000-0000-4000-8000-00000000000a";
@@ -332,6 +333,9 @@ describe("design (S7-01)", () => {
       if (url === "/v1/sites?limit=200") return json({ items: [site], next_cursor: null });
       if (url === "/v1/nodes?limit=200") return json({ items: [node], next_cursor: null });
       if (url.startsWith(`/v1/security-events?site_id=${siteA}`)) return json({ items: [], next_cursor: null });
+      if (url.startsWith(`/v1/sites/${siteA}/traffic?`))
+        return json({ site_id: siteA, from: "2026-10-14T01:00:00Z", to: "2026-10-15T01:00:00Z", bucket: "hour", last_recorded_at: null,
+          totals: { requests: 0, blocked: 0, would_block: 0, refused: 0, incomplete: 0, engine_errors: 0 }, series: [] });
       return undefined;
     });
     render(<OverviewScreen now={Date.parse("2026-10-15T01:00:00Z")} />);
@@ -339,6 +343,43 @@ describe("design (S7-01)", () => {
     expect(tile.className).toContain("tile-stale");
     expect(tile.textContent).toContain("응답 없음(마지막 보고: 준비)");
     expect((await screen.findByText(/조회된 이벤트가 없습니다/)).textContent).toContain("공격이 없었다는 뜻은 아닙니다");
-    expect(document.body.textContent).toContain("메트릭");
+    // No history is not zero requests.
+    expect((await screen.findByText(/트래픽 기록이 아직 없습니다/)).textContent).toContain("0건이라는 뜻은 아닙니다");
+  });
+
+  it("shows the site's outcome totals, hour bars, and ratio from the traffic summary", async () => {
+    setToken("tok");
+    const from = "2026-10-14T01:00:00Z";
+    const counts = (requests: number, blocked: number) => ({ requests, blocked, would_block: 2, refused: 1, incomplete: 3, engine_errors: 0 });
+    const summary: TrafficSummary = { site_id: siteA, from, to: "2026-10-15T01:00:00Z", bucket: "hour", last_recorded_at: "2026-10-15T00:59:00Z",
+      totals: counts(1200, 34), series: [{ start: from, ...counts(1000, 30) }, { start: "2026-10-14T05:00:00Z", ...counts(200, 4) }] };
+    const f = serve((url) => (url.startsWith(`/v1/sites/${siteA}/traffic?`) && url.includes("bucket=hour") ? json(summary) : undefined));
+    // Opened at 00:30: 24 whole hours ending at 01:00.
+    render(<TrafficPanels siteId={siteA} now={Date.parse("2026-10-15T00:30:00Z")} />);
+    const tiles = await screen.findByRole("region", { name: "최근 24시간 요청 결과" });
+    expect(tiles.textContent).toContain("1,200");
+    expect(tiles.textContent).toContain("차단34");
+    const chart = screen.getByRole("img");
+    expect(chart.getAttribute("aria-label")).toContain("24구간");
+    // Two recorded hours draw bars; the 22 others are marked missing.
+    expect(chart.querySelectorAll("rect.bar-missing")).toHaveLength(22);
+    expect(chart.querySelectorAll("rect.bar-block")).toHaveLength(2);
+    expect(document.body.textContent).toContain("허용·취소 1,163");
+    const asked = new URL(String(f.mock.calls[0]![0]), "http://x").searchParams;
+    expect(asked.get("from")).toBe("2026-10-14T01:00:00.000Z");
+    expect(asked.get("to")).toBe("2026-10-15T01:00:00.000Z");
+  });
+
+  it("does not show zeros for a period without records", async () => {
+    setToken("tok");
+    serve((url) =>
+      url.startsWith(`/v1/sites/${siteA}/traffic?`)
+        ? json({ site_id: siteA, from: "2026-10-14T01:00:00Z", to: "2026-10-15T01:00:00Z", bucket: "hour", last_recorded_at: "2026-10-12T00:00:00Z",
+            totals: { requests: 0, blocked: 0, would_block: 0, refused: 0, incomplete: 0, engine_errors: 0 }, series: [] })
+        : undefined,
+    );
+    render(<TrafficPanels siteId={siteA} now={Date.parse("2026-10-15T00:30:00Z")} />);
+    expect((await screen.findByText(/최근 24시간에는 트래픽 기록이 없습니다/)).textContent).toContain("0건이라는 뜻은 아닙니다");
+    expect(screen.queryByRole("region", { name: "최근 24시간 요청 결과" })).toBeNull();
   });
 });
