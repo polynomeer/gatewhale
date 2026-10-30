@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"sync"
 	"sync/atomic"
+
+	"github.com/polynomeer/gatewhale/internal/nodeproto"
 )
 
 // Queue limits from docs/06 section 5: per node, whichever is reached first.
@@ -122,6 +125,18 @@ func (q *Queue) Dropped() map[string]uint64 {
 		out[k] = v
 	}
 	return out
+}
+
+// Output is the queue state a heartbeat carries (ADR028). Queued counts
+// the events waiting and those the writer has taken but not written.
+func (q *Queue) Output() *nodeproto.EventOutput {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	d := make(map[string]int64, len(q.dropped))
+	for k, v := range q.dropped {
+		d[k] = int64(min(v, math.MaxInt64))
+	}
+	return &nodeproto.EventOutput{Queued: int64(len(q.priority)+len(q.pass)) + q.inFlight.Load(), Dropped: d}
 }
 
 // InFlight returns the number of events Drain has taken but not yet

@@ -57,7 +57,7 @@ inspection=complete는 정책이 요구하는 모든 요청 검사 단계가 완
 
 검사 이벤트 큐는 노드당 10000건 또는 32 MiB 중 먼저 도달하는 상한을 사용합니다. 정상 허용 이벤트를 먼저 샘플링하고 차단 및 오류 이벤트는 우선 보존하지만 무손실을 보장하지는 않습니다. 손실은 reason별 카운터로 기록합니다. 큐가 차서 요청 검사까지 정지하는 구조를 만들지 않습니다.
 
-v0.1의 이벤트 수집 경로는 엔진의 로컬 출력입니다. 엔진은 보안 이벤트를 표준 출력이나 `-event-output` 파일에 JSON 줄로 쓰고, 그 표준 출력이나 파일을 읽는 쪽이 수집기 역할을 합니다. 표준 출력이면 보통 컨테이너 로그 수집기입니다. security_events 테이블로 적재하는 외부 수집기 연동은 v0.1 지원 범위 밖입니다. 출력 쓰기가 실패하면 write_error로, 출력이 멈춰 큐가 차면 queue_full_pass, evicted_pass, queue_full_priority로 셉니다. 멈춘 출력이 이미 가져간 이벤트는 엔진이 종료 시 출력을 포기할 때 output_stalled로 셉니다. 출력 파일은 소유자 전용으로 열고 심볼릭 링크는 따르지 않으며, FIFO는 읽는 쪽이 생길 때까지 기동을 막습니다. 메트릭은 gatewhale_event_dropped_total이고 경보는 GatewhaleEventLoss입니다. 큐 크기는 `-event-queue-events`와 `-event-queue-bytes`로 조정합니다(S6-05, T26).
+v0.1의 이벤트 수집 경로는 엔진의 로컬 출력입니다. 엔진은 보안 이벤트를 표준 출력이나 `-event-output` 파일에 JSON 줄로 쓰고, 그 표준 출력이나 파일을 읽는 쪽이 수집기 역할을 합니다. 표준 출력이면 보통 컨테이너 로그 수집기입니다. security_events 테이블로 적재하는 외부 수집기 연동은 v0.1 지원 범위 밖입니다. 출력 쓰기가 실패하면 write_error로, 출력이 멈춰 큐가 차면 queue_full_pass, evicted_pass, queue_full_priority로 셉니다. 멈춘 출력이 이미 가져간 이벤트는 엔진이 종료 시 출력을 포기할 때 output_stalled로 셉니다. 출력 파일은 소유자 전용으로 열고 심볼릭 링크는 따르지 않으며, FIFO는 읽는 쪽이 생길 때까지 기동을 막습니다. 메트릭은 gatewhale_event_dropped_total이고 경보는 GatewhaleEventLoss입니다. 같은 사유별 계수와 큐 대기 수는 heartbeat events로 제어 서버에 보고되며, 제어 서버는 노드별 마지막 보고 한 벌만 node_event_output에 둡니다(ADR028). 큐 크기는 `-event-queue-events`와 `-event-queue-bytes`로 조정합니다(S6-05, T26).
 
 정책 생성과 배포 같은 관리 변경은 감사 기록을 같은 DB 트랜잭션에 저장할 수 없으면 실패시킵니다. 비동기 보안 이벤트 손실 허용과 관리 감사의 원자성 요구를 혼동하지 않습니다. DB 관리자가 기록을 고칠 수 없다는 수준의 변조 방지는 별도 외부 보관 장치가 있어야 주장할 수 있습니다.
 

@@ -407,6 +407,74 @@ func TestHeartbeatTraffic(t *testing.T) {
 	}
 }
 
+// A heartbeat's event queue report replaces the node's previous one, a
+// heartbeat without it clears it, and only known loss reasons with a boot
+// ID are accepted (ADR028).
+func TestHeartbeatEvents(t *testing.T) {
+	e := setup(t)
+	a := e.ca.issue(t, "node-a", false)
+	c := e.client(&a)
+	url := e.url + "/internal/v1/nodes/" + nodeA + "/heartbeat"
+	good := Heartbeat{Ready: true, ProxyGeneration: 1, ActiveVersions: []ActiveVersion{}, BootID: "00000000-0000-4000-8000-0000000b0072",
+		Events: &nodeproto.EventOutput{Queued: 4, Dropped: map[string]int64{"queue_full_pass": 7, "write_error": 2}}}
+	if code, _ := do(t, c, "POST", url, good); code != 204 {
+		t.Fatalf("heartbeat with events: %d", code)
+	}
+	read := func() (string, int64, string, bool) {
+		var boot, dropped string
+		var queued int64
+		err := e.pool.QueryRow(ctx, "SELECT boot_id::text, queued, dropped::text FROM node_event_output WHERE node_id=$1", nodeA).Scan(&boot, &queued, &dropped)
+		return boot, queued, dropped, err == nil
+	}
+	if boot, queued, dropped, ok := read(); !ok || boot != good.BootID || queued != 4 || dropped != `{"write_error": 2, "queue_full_pass": 7}` {
+		t.Fatalf("stored %v %s %d %s", ok, boot, queued, dropped)
+	}
+	empty := good
+	empty.Events = &nodeproto.EventOutput{Queued: 0}
+	if code, _ := do(t, c, "POST", url, empty); code != 204 {
+		t.Fatalf("heartbeat with no losses: %d", code)
+	}
+	if _, queued, dropped, ok := read(); !ok || queued != 0 || dropped != "{}" {
+		t.Fatalf("replaced with %v %d %s", ok, queued, dropped)
+	}
+	none := good
+	none.Events = nil
+	if code, _ := do(t, c, "POST", url, none); code != 204 {
+		t.Fatalf("heartbeat without events: %d", code)
+	}
+	if _, _, _, ok := read(); ok {
+		t.Fatal("a heartbeat without events kept the previous report")
+	}
+	// A reason this server does not know keeps the heartbeat and drops the
+	// report, so it reads as not reported.
+	for _, reason := range []string{"sampled", ""} {
+		if code, _ := do(t, c, "POST", url, good); code != 204 {
+			t.Fatalf("heartbeat with events: %d", code)
+		}
+		unknown := good
+		unknown.Events = &nodeproto.EventOutput{Queued: 1, Dropped: map[string]int64{"write_error": 1, reason: 1}}
+		if code, _ := do(t, c, "POST", url, unknown); code != 204 {
+			t.Fatalf("heartbeat with reason %q: %d", reason, code)
+		}
+		if _, _, _, ok := read(); ok {
+			t.Fatalf("a report with reason %q was kept", reason)
+		}
+	}
+	bad := map[string]func(h *Heartbeat){
+		"no boot id":      func(h *Heartbeat) { h.BootID = "" },
+		"negative loss":   func(h *Heartbeat) { h.Events.Dropped = map[string]int64{"write_error": -1} },
+		"negative queued": func(h *Heartbeat) { h.Events.Queued = -1 },
+	}
+	for name, mutate := range bad {
+		h := good
+		h.Events = &nodeproto.EventOutput{Queued: 4, Dropped: map[string]int64{"write_error": 2}}
+		mutate(&h)
+		if code, _ := do(t, c, "POST", url, h); code != 400 {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+}
+
 // Each heartbeat adds the difference from the node's previous counters to
 // the current minute of its site's history; a restart adds the new boot's
 // counters, and a route of a site the node is not assigned to stays out

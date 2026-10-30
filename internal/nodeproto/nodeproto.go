@@ -56,7 +56,22 @@ type Heartbeat struct {
 	// from zero when it changes.
 	BootID  string         `json:"boot_id,omitempty"`
 	Traffic []RouteTraffic `json:"traffic,omitempty"`
+	// Events is the engine's security event queue; it needs BootID
+	// (ADR028).
+	Events *EventOutput `json:"events,omitempty"`
 }
+
+// EventOutput is the engine's security event queue state: the events
+// waiting for the output now and the events lost since the engine
+// started, by reason (ADR028).
+type EventOutput struct {
+	Queued  int64            `json:"queued"`
+	Dropped map[string]int64 `json:"dropped"`
+}
+
+// EventDropReasons are the loss reasons a heartbeat may report; they match
+// the engine's event queue.
+var EventDropReasons = []string{"queue_full_pass", "queue_full_priority", "evicted_pass", "encode_error", "build_error", "write_error", "output_stalled"}
 
 // RouteTraffic is the cumulative inspection counters of one route and
 // policy version since the engine started, for the canary traffic criteria

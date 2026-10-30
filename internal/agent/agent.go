@@ -60,6 +60,9 @@ type Config struct {
 	BeginSwitch func() func(result string)
 	// Traffic, when set, supplies the per-route counters heartbeats carry.
 	Traffic func() (bootID string, routes []nodeproto.RouteTraffic)
+	// Events, when set with Traffic, supplies the security event queue
+	// state heartbeats carry (ADR028).
+	Events func() *nodeproto.EventOutput
 }
 
 // Agent applies delivery commands to one node.
@@ -540,6 +543,9 @@ func (a *Agent) Heartbeat(ctx context.Context) error {
 	hb := *a.status.Load()
 	if a.cfg.Traffic != nil {
 		hb.BootID, hb.Traffic = a.cfg.Traffic()
+		if a.cfg.Events != nil {
+			hb.Events = a.cfg.Events()
+		}
 	}
 	code, err := a.postJSON(ctx, nodeproto.NodesPath+a.cfg.NodeID+"/heartbeat", hb)
 	if err != nil {

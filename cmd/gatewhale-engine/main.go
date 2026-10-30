@@ -169,6 +169,11 @@ func run(args []string) error {
 	policies := &policy.Store{}
 	metrics := telemetry.NewMetrics(*nodeID)
 	traffic := telemetry.NewTraffic()
+	// Security events go to stdout (or -event-output) as JSON lines,
+	// separate from the diagnostic log on stderr. The queue never blocks
+	// inspection; a failing or stalled output only loses events, counted
+	// by reason (T26).
+	events := telemetry.NewQueue(*eventQueueEvents, *eventQueueBytes)
 	var nodeAgent *agent.Agent
 	// The proxy health-checks this service and stops sending requests when
 	// it reports NOT_SERVING (readiness, docs/04 section 6).
@@ -206,6 +211,7 @@ func run(args []string) error {
 			}
 			return traffic.Snapshot(active)
 		}
+		cfg.Events = events.Output
 		cfg.SetReady(false)
 		nodeAgent = agent.New(cfg)
 		if err := nodeAgent.Restore(); err != nil {
@@ -219,11 +225,6 @@ func run(args []string) error {
 	}
 	srv := grpc.NewServer(grpc.MaxRecvMsgSize(maxRecvMsgSize))
 	healthpb.RegisterHealthServer(srv, health)
-	// Security events go to stdout (or -event-output) as JSON lines,
-	// separate from the diagnostic log on stderr. The queue never blocks
-	// inspection; a failing or stalled output only loses events, counted
-	// by reason (T26).
-	events := telemetry.NewQueue(*eventQueueEvents, *eventQueueBytes)
 	var out io.Writer = os.Stdout
 	if *eventOutput != "-" {
 		f, err := openEventOutput(*eventOutput)

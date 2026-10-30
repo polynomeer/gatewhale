@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -288,6 +289,30 @@ func trafficOf(h Heartbeat) ([]storage.RouteCounters, bool) {
 	return out, true
 }
 
+// eventsOf checks a heartbeat's event queue state: it needs a boot ID and
+// counts of zero or more. A loss reason this server does not know keeps
+// the heartbeat but drops the report, which then reads as not reported
+// rather than as fewer losses (ADR028).
+func eventsOf(h Heartbeat) (*storage.EventOutput, bool) {
+	if h.Events == nil {
+		return nil, true
+	}
+	if h.BootID == "" || h.Events.Queued < 0 {
+		return nil, false
+	}
+	known := true
+	for reason, n := range h.Events.Dropped {
+		if n < 0 {
+			return nil, false
+		}
+		known = known && slices.Contains(nodeproto.EventDropReasons, reason)
+	}
+	if !known {
+		return nil, true
+	}
+	return &storage.EventOutput{BootID: h.BootID, Queued: h.Events.Queued, Dropped: h.Events.Dropped}, true
+}
+
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	raw, ok := s.body(w, r)
 	if !ok {
@@ -305,12 +330,24 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	routes, ok := trafficOf(h)
-	if !ok {
+	events, eventsOK := eventsOf(h)
+	if !ok || !eventsOK {
 		http.Error(w, "invalid heartbeat", http.StatusBadRequest)
 		return
 	}
+	if h.Events != nil && events == nil {
+		s.log.Warn("event queue report with an unknown loss reason not recorded", slog.String("node_id", nodeOf(r)))
+	}
 	err := s.store.InTx(r.Context(), func(tx *storage.Tx) error {
 		if err := tx.RecordHeartbeat(r.Context(), nodeOf(r), h.Ready, h.ProxyGeneration, len(h.ActiveVersions)); err != nil {
+			return err
+		}
+		// The last report replaces the previous one; a heartbeat without it
+		// clears it, so an older engine is shown as not reporting. A failed
+		// write never costs the heartbeat its readiness (ADR028).
+		if err := tx.RecordEventOutput(r.Context(), nodeOf(r), events); errors.Is(err, storage.ErrEventOutput) {
+			s.log.Warn("event queue report not recorded", slog.String("node_id", nodeOf(r)), slog.String("error", err.Error()))
+		} else if err != nil {
 			return err
 		}
 		if h.BootID == "" {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/polynomeer/gatewhale/internal/inspection"
+	"github.com/polynomeer/gatewhale/internal/nodeproto"
 )
 
 const (
@@ -160,6 +162,27 @@ func TestQueueKeepsPriorityEventsWhenFull(t *testing.T) {
 	d := q.Dropped()
 	if d[DropQueueFullPass] != 1 || d[DropEvictedPass] != 3 || d[DropQueueFullPriority] != 1 || q.Len() != 3 {
 		t.Fatalf("dropped = %v len = %d", d, q.Len())
+	}
+}
+
+// The heartbeat carries the queue's loss counters and length, and every
+// reason the queue counts is one the control plane accepts (ADR028).
+func TestQueueOutput(t *testing.T) {
+	q := NewQueue(1, 0)
+	q.Enqueue(eventWith(inspection.ReasonInvalidInput))
+	q.Enqueue(eventWith(inspection.ReasonInvalidInput))
+	q.Count(DropBuild)
+	out := q.Output()
+	if out.Queued != 1 || out.Dropped[DropQueueFullPriority] != 1 || out.Dropped[DropBuild] != 1 || len(out.Dropped) != 2 {
+		t.Fatalf("output = %+v", out)
+	}
+	for _, reason := range []string{DropQueueFullPass, DropQueueFullPriority, DropEvictedPass, DropEncode, DropBuild, DropWrite, DropOutputStalled} {
+		if !slices.Contains(nodeproto.EventDropReasons, reason) {
+			t.Errorf("%s is not a heartbeat loss reason", reason)
+		}
+	}
+	if len(nodeproto.EventDropReasons) != 7 {
+		t.Errorf("heartbeat loss reasons = %v", nodeproto.EventDropReasons)
 	}
 }
 
