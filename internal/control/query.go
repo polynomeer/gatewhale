@@ -246,3 +246,99 @@ func (s *Service) ListAuditEvents(ctx context.Context, q ListQuery) (AuditPage, 
 	}
 	return page, nil
 }
+
+// Traffic history bounds of ADR027.
+const (
+	TrafficRetention    = 8 * 24 * time.Hour
+	MaxTrafficMinutes   = 6 * time.Hour
+	MaxTrafficHours     = 7 * 24 * time.Hour
+	TrafficPruneEvery   = 10 * time.Minute
+	trafficBucketMinute = "minute"
+	trafficBucketHour   = "hour"
+)
+
+// TrafficSeries is one bucket of a site traffic summary.
+type TrafficSeries struct {
+	Start time.Time `json:"start"`
+	storage.Outcomes
+}
+
+// TrafficSummary is a site's request outcomes over a period (ADR027).
+// Series holds only buckets with recorded traffic; a missing bucket is no
+// record, not a proven zero.
+type TrafficSummary struct {
+	SiteID         string           `json:"site_id"`
+	From           time.Time        `json:"from"`
+	To             time.Time        `json:"to"`
+	Bucket         string           `json:"bucket"`
+	LastRecordedAt *time.Time       `json:"last_recorded_at"`
+	Totals         storage.Outcomes `json:"totals"`
+	Series         []TrafficSeries  `json:"series"`
+}
+
+// SiteTraffic returns a site's traffic summary in minute buckets (at most
+// six hours) or hour buckets (at most seven days) within the retention.
+func (s *Service) SiteTraffic(ctx context.Context, siteID string, from, to time.Time, bucket string) (TrafficSummary, error) {
+	out := TrafficSummary{SiteID: siteID, From: from.UTC(), To: to.UTC(), Bucket: bucket, Series: []TrafficSeries{}}
+	if !uuidPattern.MatchString(siteID) {
+		return out, ErrNotFound
+	}
+	limit := MaxTrafficHours
+	switch bucket {
+	case trafficBucketHour:
+	case trafficBucketMinute:
+		limit = MaxTrafficMinutes
+	default:
+		return out, &ValidationError{Problems: []string{"bucket must be minute or hour"}}
+	}
+	switch {
+	case !from.Before(to):
+		return out, &ValidationError{Problems: []string{"from must be before to"}}
+	case to.Sub(from) > limit:
+		return out, &ValidationError{Problems: []string{"the period is too long for the bucket"}}
+	case from.Before(s.now().Add(-TrafficRetention)):
+		return out, &ValidationError{Problems: []string{"from is outside the retention period"}}
+	}
+	// Whole UTC buckets: from rounds down and to up, so no bucket in the
+	// series is partial; the response echoes the aligned period.
+	unit := time.Hour
+	if bucket == trafficBucketMinute {
+		unit = time.Minute
+	}
+	from = from.UTC().Truncate(unit)
+	if t := to.UTC().Truncate(unit); t.Before(to) {
+		to = t.Add(unit)
+	} else {
+		to = t
+	}
+	out.From, out.To = from, to
+	var rows []storage.TrafficBucket
+	err := s.store.InTx(ctx, func(tx *storage.Tx) error {
+		var err error
+		rows, out.LastRecordedAt, err = tx.SiteTraffic(ctx, siteID, from, to, bucket)
+		return err
+	})
+	if err != nil {
+		return out, err
+	}
+	for _, r := range rows {
+		out.Series = append(out.Series, TrafficSeries{Start: r.Start.UTC(), Outcomes: r.Outcomes})
+		out.Totals = out.Totals.SaturatingAdd(r.Outcomes)
+	}
+	if out.LastRecordedAt != nil {
+		t := out.LastRecordedAt.UTC()
+		out.LastRecordedAt = &t
+	}
+	return out, nil
+}
+
+// PruneTraffic deletes traffic history older than the retention.
+func (s *Service) PruneTraffic(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.store.InTx(ctx, func(tx *storage.Tx) error {
+		var err error
+		n, err = tx.PruneTraffic(ctx, s.now().Add(-TrafficRetention))
+		return err
+	})
+	return n, err
+}

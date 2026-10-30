@@ -76,6 +76,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sites", s.listSites)
 	mux.HandleFunc("POST /v1/sites", s.createSite)
 	mux.HandleFunc("GET /v1/sites/{site_id}/policies", s.listPolicies)
+	mux.HandleFunc("GET /v1/sites/{site_id}/traffic", s.siteTraffic)
 	mux.HandleFunc("GET /v1/policies/{policy_id}", s.getPolicy)
 	mux.HandleFunc("GET /v1/policies/{policy_id}/versions", s.listVersions)
 	mux.HandleFunc("GET /v1/policy-versions/{version_id}", s.getVersion)
@@ -362,6 +363,40 @@ func (s *Server) listPolicies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, p)
+}
+
+// siteTraffic returns the site's request outcomes from heartbeat counters
+// (ADR027); the bucket defaults to hour.
+func (s *Server) siteTraffic(w http.ResponseWriter, r *http.Request) {
+	siteID := r.PathValue("site_id")
+	v := r.URL.Query()
+	from, err := time.Parse(time.RFC3339, v.Get("from"))
+	if err != nil {
+		s.problem(w, r, http.StatusBadRequest, "malformed_query", "from must be an RFC 3339 time", "")
+		return
+	}
+	to, err := time.Parse(time.RFC3339, v.Get("to"))
+	if err != nil {
+		s.problem(w, r, http.StatusBadRequest, "malformed_query", "to must be an RFC 3339 time", "")
+		return
+	}
+	bucket := v.Get("bucket")
+	if bucket == "" {
+		bucket = "hour"
+	}
+	if bucket != "hour" && bucket != "minute" {
+		s.problem(w, r, http.StatusBadRequest, "malformed_query", "bucket must be minute or hour", "")
+		return
+	}
+	if !s.allowed(w, r, siteID, control.RoleViewer) {
+		return
+	}
+	sum, err := s.svc.SiteTraffic(r.Context(), siteID, from, to, bucket)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sum)
 }
 
 func (s *Server) getPolicy(w http.ResponseWriter, r *http.Request) {

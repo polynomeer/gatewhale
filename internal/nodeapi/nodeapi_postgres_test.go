@@ -406,3 +406,80 @@ func TestHeartbeatTraffic(t *testing.T) {
 		}
 	}
 }
+
+// Each heartbeat adds the difference from the node's previous counters to
+// the current minute of its site's history; a restart adds the new boot's
+// counters, and a route of a site the node is not assigned to stays out
+// (ADR027).
+func TestHeartbeatTrafficHistory(t *testing.T) {
+	e := setup(t)
+	a := e.ca.issue(t, "node-a", false)
+	c := e.client(&a)
+	const otherSite = "00000000-0000-4000-8000-00000000000b"
+	const otherRoute = "00000000-0000-4000-8000-0000000000b1"
+	if _, err := e.pool.Exec(ctx, `INSERT INTO sites (id,name,hostname,proxy_generation,topology) VALUES ($1,'o','b.example',1,'{}')`, otherSite); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `INSERT INTO routes (id,site_id,path_type,path_value,origin_ref) VALUES ($1,$2,'segment_prefix','/','o')`, otherRoute, otherSite); err != nil {
+		t.Fatal(err)
+	}
+	beat := func(boot string, requests, blocked int64) {
+		t.Helper()
+		buckets := make([]int64, len(nodeproto.LatencyBounds)+1)
+		buckets[0] = requests
+		h := Heartbeat{Ready: true, ProxyGeneration: 1, ActiveVersions: []ActiveVersion{}, BootID: boot, Traffic: []nodeproto.RouteTraffic{
+			{RouteID: route, VersionID: ver, Requests: requests, LatencyBuckets: buckets, Blocked: blocked, Incomplete: blocked},
+			{RouteID: otherRoute, VersionID: ver, Requests: requests, LatencyBuckets: buckets},
+		}}
+		if code, body := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/heartbeat", h); code != 204 {
+			t.Fatalf("heartbeat: %d %s", code, body)
+		}
+	}
+	sum := func(siteID string) (requests, blocked, incomplete int64) {
+		t.Helper()
+		e.pool.QueryRow(ctx, `SELECT coalesce(sum(requests),0), coalesce(sum(blocked),0), coalesce(sum(incomplete),0) FROM traffic_minutes WHERE site_id=$1`,
+			siteID).Scan(&requests, &blocked, &incomplete)
+		return
+	}
+	const bootA, bootB = "00000000-0000-4000-8000-0000000b00a1", "00000000-0000-4000-8000-0000000b00b1"
+	beat(bootA, 10, 3) // the first report counts in full
+	if r, b, i := sum(site); r != 10 || b != 3 || i != 3 {
+		t.Fatalf("first report: %d %d %d", r, b, i)
+	}
+	beat(bootA, 15, 4) // the same boot adds the difference
+	if r, b, _ := sum(site); r != 15 || b != 4 {
+		t.Fatalf("difference: %d %d", r, b)
+	}
+	beat(bootA, 15, 4) // nothing new adds nothing
+	beat(bootB, 2, 0)  // a restart adds the new boot's counters
+	if r, b, _ := sum(site); r != 17 || b != 4 {
+		t.Fatalf("after restart: %d %d", r, b)
+	}
+	if r, _, _ := sum(otherSite); r != 0 {
+		t.Fatalf("a node changed the history of a site it is not assigned to: %d", r)
+	}
+	var minutes int
+	e.pool.QueryRow(ctx, `SELECT count(*) FROM traffic_minutes WHERE minute <> date_trunc('minute', minute)`).Scan(&minutes)
+	if minutes != 0 {
+		t.Fatalf("%d history rows are not minute aligned", minutes)
+	}
+
+	// An outcome that grew faster than the requests within one boot adds
+	// the reported counters, which are valid, instead of failing.
+	beat(bootB, 2, 2)
+	if r, b, _ := sum(site); r != 19 || b != 6 {
+		t.Fatalf("skewed difference: %d %d", r, b)
+	}
+	// Counters near the bigint limit from a restarting node never fail a
+	// heartbeat: the minute keeps its earlier value and readiness is kept.
+	const huge = math.MaxInt64 - 1
+	beat("00000000-0000-4000-8000-0000000b00c1", huge, 0)
+	e.pool.Exec(ctx, `UPDATE nodes SET ready=false, last_seen_at=NULL WHERE id=$1`, nodeA)
+	beat("00000000-0000-4000-8000-0000000b00d1", huge, 0)
+	var ready bool
+	var seen *time.Time
+	e.pool.QueryRow(ctx, `SELECT ready, last_seen_at FROM nodes WHERE id=$1`, nodeA).Scan(&ready, &seen)
+	if !ready || seen == nil {
+		t.Fatal("a history overflow cost the heartbeat its readiness")
+	}
+}

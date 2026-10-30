@@ -30,6 +30,7 @@
 | GET /v1/deployments/{deployment_id} | viewer 이상입니다 | 단계와 노드별 ACK입니다 |
 | POST /v1/deployments/{deployment_id}/rollback | operator 이상입니다 | 명시한 이전 버전으로 새 배포를 만듭니다 |
 | GET /v1/security-events | viewer 이상입니다 | 사이트 및 기간별 보안 이벤트입니다 |
+| GET /v1/sites/{site_id}/traffic | 해당 사이트 viewer 이상입니다 | heartbeat 계수로 만든 요청, 차단, 탐지 전용 차단 대상, 거부, 검사 미완료, 엔진 오류 수의 합계와 분 또는 시간 구간 계열입니다(ADR027) |
 | GET /v1/nodes | 설치 owner 또는 배정 사이트 operator입니다 | 권한 범위의 노드 상태입니다 |
 | GET /v1/audit-events | 해당 사이트 operator 이상입니다 | 관리 감사 기록입니다 |
 

@@ -317,8 +317,14 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		// The counters replace the node's previous ones, so versions it no
-		// longer runs disappear.
-		return tx.RecordTraffic(r.Context(), nodeOf(r), h.BootID, routes)
+		// longer runs disappear. A failed history minute never costs the
+		// heartbeat its readiness (ADR027).
+		err := tx.RecordTraffic(r.Context(), nodeOf(r), h.BootID, routes)
+		if errors.Is(err, storage.ErrTrafficHistory) {
+			s.log.Warn("traffic history not recorded", slog.String("node_id", nodeOf(r)), slog.String("error", err.Error()))
+			return nil
+		}
+		return err
 	})
 	if err != nil {
 		s.fail(w, err)

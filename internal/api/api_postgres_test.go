@@ -451,3 +451,74 @@ func TestReadEndpointsForTheUI(t *testing.T) {
 	assertProblem(t, other, 404, "not_found")
 	assertProblem(t, none, 404, "not_found")
 }
+
+// The site traffic summary is a viewer read of the site's minute history:
+// totals and buckets of recorded rows only, bounded periods, and nothing
+// of a site the caller cannot see (ADR027).
+func TestSiteTraffic(t *testing.T) {
+	e := setup(t)
+	root, mallory := e.token(t, "root", nil), e.token(t, "mallory", nil)
+	r := e.do(t, "POST", "/v1/sites", root, idem("s"), site("a.example"))
+	siteA := r.body["id"].(string)
+	routeA := r.body["routes"].([]any)[0].(map[string]any)["id"].(string)
+	e.pool.Exec(ctx, `INSERT INTO site_memberships (site_id,subject,role) VALUES ($1,'vera','viewer')`, siteA)
+	now := time.Now().UTC().Truncate(time.Hour)
+	for _, row := range []struct {
+		at                         time.Time
+		requests, blocked, refused int64
+	}{{now.Add(-2*time.Hour + time.Minute), 100, 4, 1}, {now.Add(-2*time.Hour + 5*time.Minute), 50, 1, 0}, {now.Add(-time.Hour), 20, 0, 2}} {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO traffic_minutes (site_id,route_id,minute,requests,blocked,would_block,refused,incomplete,engine_errors)
+			VALUES ($1,$2,$3,$4,$5,0,$6,$6,0)`, siteA, routeA, row.at, row.requests, row.blocked, row.refused); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := func(from, to time.Time, extra string) string {
+		return "/v1/sites/" + siteA + "/traffic?from=" + from.Format(time.RFC3339) + "&to=" + to.Format(time.RFC3339) + extra
+	}
+	vera := e.token(t, "vera", nil)
+	r = e.do(t, "GET", q(now.Add(-3*time.Hour), now, ""), vera, "", nil)
+	if r.status != 200 || r.body["bucket"] != "hour" || r.body["last_recorded_at"] == nil {
+		t.Fatalf("summary: %d %s", r.status, r.rawBody)
+	}
+	totals := r.body["totals"].(map[string]any)
+	series := r.body["series"].([]any)
+	if totals["requests"] != float64(170) || totals["blocked"] != float64(5) || totals["refused"] != float64(3) || len(series) != 2 {
+		t.Fatalf("totals %v series %v", totals, series)
+	}
+	if first := series[0].(map[string]any); first["start"] != now.Add(-2*time.Hour).Format(time.RFC3339) || first["requests"] != float64(150) {
+		t.Fatalf("first hour: %v", first)
+	}
+	if r := e.do(t, "GET", q(now.Add(-3*time.Hour), now, "&bucket=minute"), vera, "", nil); r.status != 200 || len(r.body["series"].([]any)) != 3 {
+		t.Fatalf("minutes: %d %s", r.status, r.rawBody)
+	}
+	// The period is aligned to whole buckets and echoed.
+	r = e.do(t, "GET", q(now.Add(-2*time.Hour+30*time.Minute), now.Add(-90*time.Minute+time.Second), ""), vera, "", nil)
+	if r.status != 200 || r.body["from"] != now.Add(-2*time.Hour).Format(time.RFC3339) || r.body["to"] != now.Add(-time.Hour).Format(time.RFC3339) ||
+		r.body["totals"].(map[string]any)["requests"] != float64(150) {
+		t.Fatalf("aligned period: %d %s", r.status, r.rawBody)
+	}
+	assertProblem(t, e.do(t, "GET", q(now.Add(-7*time.Hour), now, "&bucket=minute"), vera, "", nil), 422, "validation_failed")
+	assertProblem(t, e.do(t, "GET", q(now.Add(-9*24*time.Hour), now.Add(-8*24*time.Hour), ""), vera, "", nil), 422, "validation_failed")
+	assertProblem(t, e.do(t, "GET", q(now, now.Add(-time.Hour), ""), vera, "", nil), 422, "validation_failed")
+	assertProblem(t, e.do(t, "GET", q(now.Add(-time.Hour), now, "&bucket=day"), vera, "", nil), 400, "malformed_query")
+	assertProblem(t, e.do(t, "GET", q(now.Add(-time.Hour), now, ""), mallory, "", nil), 404, "not_found")
+	// History past the retention is pruned; recent rows stay.
+	if _, err := e.pool.Exec(ctx, `INSERT INTO traffic_minutes (site_id,route_id,minute,requests,blocked,would_block,refused,incomplete,engine_errors)
+		VALUES ($1,$2,$3,9,0,0,0,0,0)`, siteA, routeA, now.Add(-9*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := control.NewService(storage.NewStore(e.pool)).PruneTraffic(ctx); err != nil || n != 1 {
+		t.Fatalf("prune: %d %v", n, err)
+	}
+	var kept int
+	e.pool.QueryRow(ctx, `SELECT count(*) FROM traffic_minutes WHERE site_id=$1`, siteA).Scan(&kept)
+	if kept != 3 {
+		t.Fatalf("%d rows kept", kept)
+	}
+	// A site without history says so instead of showing zeros as data.
+	r = e.do(t, "POST", "/v1/sites", root, idem("s2"), site("b.example"))
+	r = e.do(t, "GET", "/v1/sites/"+r.body["id"].(string)+"/traffic?from="+now.Add(-time.Hour).Format(time.RFC3339)+"&to="+now.Format(time.RFC3339), root, "", nil)
+	if r.status != 200 || r.body["last_recorded_at"] != nil || len(r.body["series"].([]any)) != 0 {
+		t.Fatalf("empty site: %d %s", r.status, r.rawBody)
+	}
+}

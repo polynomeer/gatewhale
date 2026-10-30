@@ -112,8 +112,12 @@ func seed(t *testing.T, c *pgx.Conn) {
 
 func TestMigrateFreshThenIdempotent(t *testing.T) {
 	c := freshDB(t)
+	all, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
 	done, err := Migrate(ctx, c)
-	if err != nil || len(done) != 6 || done[0] != 1 || done[5] != 6 {
+	if err != nil || len(done) != len(all) || done[0] != 1 || done[len(done)-1] != len(all) {
 		t.Fatalf("first run applied %v, %v", done, err)
 	}
 	done, err = Migrate(ctx, c)

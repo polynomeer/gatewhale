@@ -194,6 +194,7 @@ func run(args []string) error {
 	}
 	go runOutbox(ctx, svc, log)
 	go runRollouts(ctx, svc, log)
+	go runTrafficPrune(ctx, svc, log)
 	handler := api.NewServer(svc, api.OIDC{Verifier: verifier}, strings.Split(*owners, ","), log).Handler()
 	if *uiDir != "" {
 		// The UI shares the API's origin, so it needs no CORS and its token
@@ -266,6 +267,23 @@ func loopback(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// runTrafficPrune deletes traffic history past its retention at start and
+// every ten minutes (ADR027).
+func runTrafficPrune(ctx context.Context, svc *control.Service, log *slog.Logger) {
+	t := time.NewTicker(control.TrafficPruneEvery)
+	defer t.Stop()
+	for {
+		if _, err := svc.PruneTraffic(ctx); err != nil && ctx.Err() == nil {
+			log.Error("traffic history prune failed; will retry", slog.String("error", err.Error()))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // runOutbox processes outbox messages until ctx ends, polling once a
