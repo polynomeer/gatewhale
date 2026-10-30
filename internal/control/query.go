@@ -8,9 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/polynomeer/gatewhale/internal/nodeproto"
 	"github.com/polynomeer/gatewhale/internal/storage"
 	"github.com/polynomeer/gatewhale/internal/telemetry"
 )
@@ -330,6 +333,103 @@ func (s *Service) SiteTraffic(ctx context.Context, siteID string, from, to time.
 		out.LastRecordedAt = &t
 	}
 	return out, nil
+}
+
+// EventLoss sums the last event queue reports of a site's nodes. Each
+// node counts from its own engine start, and a node serving several sites
+// reports one queue for all of them. Queued and DroppedTotal are null when
+// no node reports, which is no report rather than zero losses.
+type EventLoss struct {
+	NodesAssigned  int              `json:"nodes_assigned"`
+	NodesReporting int              `json:"nodes_reporting"`
+	OldestReportAt *time.Time       `json:"oldest_report_at"`
+	Queued         *int64           `json:"queued"`
+	DroppedTotal   *int64           `json:"dropped_total"`
+	Dropped        map[string]int64 `json:"dropped"`
+}
+
+// EventCollection is a site's event collection status (ADR028). The lag
+// is the receive time of the most recently received event minus its
+// occurrence time, which is the node's clock, so it includes clock skew
+// and may be negative.
+type EventCollection struct {
+	SiteID         string     `json:"site_id"`
+	CheckedAt      time.Time  `json:"checked_at"`
+	LastReceivedAt *time.Time `json:"last_received_at"`
+	LastOccurredAt *time.Time `json:"last_occurred_at"`
+	LagSeconds     *float64   `json:"lag_seconds"`
+	EventLoss      EventLoss  `json:"event_loss"`
+}
+
+// SiteEventCollection returns a site's event collection status.
+func (s *Service) SiteEventCollection(ctx context.Context, siteID string) (EventCollection, error) {
+	out := EventCollection{SiteID: siteID, EventLoss: EventLoss{Dropped: map[string]int64{}}}
+	if !uuidPattern.MatchString(siteID) {
+		return out, ErrNotFound
+	}
+	var c storage.EventCollection
+	err := s.store.InTx(ctx, func(tx *storage.Tx) error {
+		var err error
+		c, err = tx.EventCollection(ctx, siteID)
+		return err
+	})
+	if err != nil {
+		return out, err
+	}
+	utc := func(t *time.Time) *time.Time {
+		if t == nil {
+			return nil
+		}
+		u := t.UTC()
+		return &u
+	}
+	out.CheckedAt = c.CheckedAt.UTC()
+	out.LastReceivedAt, out.LastOccurredAt = utc(c.LastReceivedAt), utc(c.LastOccurredAt)
+	if c.LastReceivedAt != nil && c.LastOccurredAt != nil {
+		lag := c.LastReceivedAt.Sub(*c.LastOccurredAt).Seconds()
+		out.LagSeconds = &lag
+	}
+	l := &out.EventLoss
+	l.NodesAssigned = c.NodesAssigned
+	var queued, total int64
+	for _, r := range c.Reports {
+		// A stored reason outside the protocol makes the report unreadable,
+		// not smaller; ingest already refuses to store one.
+		if !knownLosses(r.Dropped) {
+			continue
+		}
+		l.NodesReporting++
+		if l.OldestReportAt == nil || r.ReportedAt.Before(*l.OldestReportAt) {
+			l.OldestReportAt = utc(&r.ReportedAt)
+		}
+		queued = saturatingAdd(queued, r.Queued)
+		for reason, n := range r.Dropped {
+			l.Dropped[reason] = saturatingAdd(l.Dropped[reason], n)
+			total = saturatingAdd(total, n)
+		}
+	}
+	if l.NodesReporting > 0 {
+		l.Queued, l.DroppedTotal = &queued, &total
+	}
+	return out, nil
+}
+
+func knownLosses(d map[string]int64) bool {
+	for reason, n := range d {
+		if n < 0 || !slices.Contains(nodeproto.EventDropReasons, reason) {
+			return false
+		}
+	}
+	return true
+}
+
+// saturatingAdd adds two non-negative counts, stopping at the int64
+// maximum.
+func saturatingAdd(a, b int64) int64 {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 // PruneTraffic deletes traffic history older than the retention.

@@ -463,6 +463,55 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TrafficSummary'
+  /v1/sites/{site_id}/event-collection:
+    get:
+      operationId: getSiteEventCollection
+      summary: 사이트의 보안 이벤트 수집 상태를 조회합니다.
+      description: 마지막 수신 시각과 수집 지연은 security_events의 received_at에서 읽고, 이벤트 손실은 사이트에 배정된 노드의 마지막 heartbeat events를 합한 값입니다(ADR028). 적재된 이벤트가 없으면 수신 시각과 지연은 null이고, 보고한 노드가 없으면 queued와 dropped_total은 null입니다. 노드 이름과 ID는 담지 않습니다. 사이트 viewer 이상이 읽습니다.
+      parameters:
+      - name: site_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '401':
+          description: 인증 실패입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 사이트를 볼 수 있지만 역할이 이 동작을 허용하지 않습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 대상이 없거나 접근 권한이 없습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 요청 제한입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 필수 서비스 불능입니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '200':
+          description: 조회에 성공했습니다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventCollection'
   /v1/policies/{policy_id}:
     get:
       operationId: getPolicy
@@ -2571,6 +2620,93 @@ components:
             format: date-time
         required:
         - start
+    EventCollection:
+      type: object
+      additionalProperties: false
+      properties:
+        site_id:
+          type: string
+          format: uuid
+        checked_at:
+          description: 이 상태를 읽은 DB 시각입니다. received_at과 보고 시각과 같은 시계입니다.
+          type: string
+          format: date-time
+        last_received_at:
+          description: 이 사이트에서 가장 최근에 적재된 이벤트의 received_at이며 없으면 null입니다.
+          type:
+          - string
+          - 'null'
+          format: date-time
+        last_occurred_at:
+          description: 그 이벤트의 occurred_at(노드 시계)이며 없으면 null입니다.
+          type:
+          - string
+          - 'null'
+          format: date-time
+        lag_seconds:
+          description: last_received_at에서 last_occurred_at을 뺀 초입니다. 노드 시계 차이가 섞이며 음수일 수 있습니다.
+          type:
+          - number
+          - 'null'
+        event_loss:
+          $ref: '#/components/schemas/EventLoss'
+      required:
+      - site_id
+      - checked_at
+      - last_received_at
+      - last_occurred_at
+      - lag_seconds
+      - event_loss
+    EventLoss:
+      description: 배정 노드의 마지막 이벤트 큐 보고 합계입니다. 노드마다 엔진 기동 이후 누적값이며 기동 시점이 다릅니다. 이벤트 큐는 노드 하나에 하나이므로 여러 사이트를 맡은 노드의 수에는 다른 사이트의 이벤트도 들어 있습니다.
+      type: object
+      additionalProperties: false
+      properties:
+        nodes_assigned:
+          type: integer
+          minimum: 0
+        nodes_reporting:
+          type: integer
+          minimum: 0
+        oldest_report_at:
+          description: 보고한 노드 중 가장 오래된 보고 시각이며 보고가 없으면 null입니다.
+          type:
+          - string
+          - 'null'
+          format: date-time
+        queued:
+          description: 큐에서 기다리거나 출력이 가져갔지만 아직 쓰지 못한 이벤트 수의 합이며 보고가 없으면 null입니다.
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+        dropped_total:
+          description: 사유별 손실 수의 합이며 보고가 없으면 null입니다.
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+        dropped:
+          type: object
+          propertyNames:
+            enum:
+            - queue_full_pass
+            - queue_full_priority
+            - evicted_pass
+            - encode_error
+            - build_error
+            - write_error
+            - output_stalled
+          additionalProperties:
+            type: integer
+            minimum: 0
+      required:
+      - nodes_assigned
+      - nodes_reporting
+      - oldest_report_at
+      - queued
+      - dropped_total
+      - dropped
     TrafficSummary:
       type: object
       additionalProperties: false

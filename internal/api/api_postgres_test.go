@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -521,4 +522,88 @@ func TestSiteTraffic(t *testing.T) {
 	if r.status != 200 || r.body["last_recorded_at"] != nil || len(r.body["series"].([]any)) != 0 {
 		t.Fatalf("empty site: %d %s", r.status, r.rawBody)
 	}
+}
+
+// A viewer sees the site's last received event, the collection lag, and
+// the summed loss reports of its nodes, without node identities; with no
+// events or reports the fields are null rather than zero (ADR028).
+func TestSiteEventCollection(t *testing.T) {
+	e := setup(t)
+	root, mallory := e.token(t, "root", nil), e.token(t, "mallory", nil)
+	siteA := e.do(t, "POST", "/v1/sites", root, idem("s"), site("a.example")).body["id"].(string)
+	siteB := e.do(t, "POST", "/v1/sites", root, idem("s2"), site("b.example")).body["id"].(string)
+	e.pool.Exec(ctx, `INSERT INTO site_memberships (site_id,subject,role) VALUES ($1,'vera','viewer')`, siteA)
+	vera := e.token(t, "vera", nil)
+	path := "/v1/sites/" + siteA + "/event-collection"
+
+	r := e.do(t, "GET", path, vera, "", nil)
+	loss, _ := r.body["event_loss"].(map[string]any)
+	if r.status != 200 || r.body["last_received_at"] != nil || r.body["lag_seconds"] != nil || loss["nodes_assigned"] != float64(0) ||
+		loss["queued"] != nil || loss["dropped_total"] != nil || loss["oldest_report_at"] != nil {
+		t.Fatalf("empty site: %d %s", r.status, r.rawBody)
+	}
+
+	const n1, n2, n3, n4 = "00000000-0000-4000-8000-0000000000f1", "00000000-0000-4000-8000-0000000000f2", "00000000-0000-4000-8000-0000000000f3", "00000000-0000-4000-8000-0000000000f4"
+	for _, n := range []string{n1, n2, n3, n4} {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO nodes (id,name,certificate_subject,proxy_generation) VALUES ($1,$2,$2,1)`, n, "node-"+n[len(n)-2:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// n1 and n2 report, n3 is assigned but silent, n4 serves only site B,
+	// and n2 also serves site B: its one queue counts in both sites.
+	if _, err := e.pool.Exec(ctx, `INSERT INTO node_sites (node_id,site_id) VALUES ($1,$4),($2,$4),($3,$4),($5,$6),($2,$6)`, n1, n2, n3, siteA, n4, siteB); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		node, dropped string
+		queued        int64
+		age           string
+	}{{n1, `{"queue_full_pass": 5, "write_error": 1}`, 3, "1 minute"}, {n2, `{"queue_full_pass": 9223372036854775807}`, 2, "5 seconds"}, {n4, `{"write_error": 100}`, 50, "0 seconds"}} {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO node_event_output (node_id,boot_id,queued,dropped,reported_at) VALUES ($1,gen_random_uuid(),$2,$3::jsonb,now()-$4::interval)`,
+			row.node, row.queued, row.dropped, row.age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	occurred := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	for i, rec := range []time.Duration{10 * time.Second, 3 * time.Second} {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO security_events (event_id,occurred_at,received_at,site_id,request_id,decision,inspection,payload) VALUES (gen_random_uuid(),$1,$2,$3,'r','block','complete','{}')`,
+			occurred.Add(time.Duration(i)*time.Minute), occurred.Add(time.Duration(i)*time.Minute+rec), siteA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.pool.Exec(ctx, `INSERT INTO security_events (event_id,occurred_at,received_at,site_id,request_id,decision,inspection,payload) VALUES (gen_random_uuid(),now(),now(),$1,'r','block','complete','{}')`, siteB); err != nil {
+		t.Fatal(err)
+	}
+
+	r = e.do(t, "GET", path, vera, "", nil)
+	loss, _ = r.body["event_loss"].(map[string]any)
+	if r.status != 200 || r.body["last_received_at"] != occurred.Add(time.Minute+3*time.Second).Format(time.RFC3339) ||
+		r.body["last_occurred_at"] != occurred.Add(time.Minute).Format(time.RFC3339) || r.body["lag_seconds"] != float64(3) {
+		t.Fatalf("collection: %d %s", r.status, r.rawBody)
+	}
+	dropped, _ := loss["dropped"].(map[string]any)
+	if loss["nodes_assigned"] != float64(3) || loss["nodes_reporting"] != float64(2) || loss["queued"] != float64(5) ||
+		dropped["queue_full_pass"] != float64(math.MaxInt64) || dropped["write_error"] != float64(1) || len(dropped) != 2 ||
+		loss["dropped_total"] != float64(math.MaxInt64) || loss["oldest_report_at"] == nil {
+		t.Fatalf("loss: %s", r.rawBody)
+	}
+	if strings.Contains(r.rawBody, n1) || strings.Contains(r.rawBody, n2) {
+		t.Fatalf("node identities exposed: %s", r.rawBody)
+	}
+	if r.body["checked_at"] == nil || r.body["checked_at"].(string) < r.body["last_received_at"].(string) {
+		t.Fatalf("checked at: %s", r.rawBody)
+	}
+	r = e.do(t, "GET", "/v1/sites/"+siteB+"/event-collection", root, "", nil)
+	if loss := r.body["event_loss"].(map[string]any); loss["nodes_assigned"] != float64(2) || loss["queued"] != float64(52) {
+		t.Fatalf("site B: %s", r.rawBody)
+	}
+	// A stored report with a reason outside the protocol reads as no
+	// report, not as fewer losses.
+	e.pool.Exec(ctx, `UPDATE node_event_output SET dropped='{"sampled": 1}' WHERE node_id=$1`, n1)
+	r = e.do(t, "GET", path, vera, "", nil)
+	if loss := r.body["event_loss"].(map[string]any); loss["nodes_reporting"] != float64(1) || loss["queued"] != float64(2) {
+		t.Fatalf("unknown stored reason: %s", r.rawBody)
+	}
+	assertProblem(t, e.do(t, "GET", path, mallory, "", nil), 404, "not_found")
+	assertProblem(t, e.do(t, "GET", "/v1/sites/not-a-uuid/event-collection", root, "", nil), 404, "not_found")
 }

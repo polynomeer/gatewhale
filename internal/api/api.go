@@ -77,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sites", s.createSite)
 	mux.HandleFunc("GET /v1/sites/{site_id}/policies", s.listPolicies)
 	mux.HandleFunc("GET /v1/sites/{site_id}/traffic", s.siteTraffic)
+	mux.HandleFunc("GET /v1/sites/{site_id}/event-collection", s.siteEventCollection)
 	mux.HandleFunc("GET /v1/policies/{policy_id}", s.getPolicy)
 	mux.HandleFunc("GET /v1/policies/{policy_id}/versions", s.listVersions)
 	mux.HandleFunc("GET /v1/policy-versions/{version_id}", s.getVersion)
@@ -397,6 +398,19 @@ func (s *Server) siteTraffic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sum)
+}
+
+func (s *Server) siteEventCollection(w http.ResponseWriter, r *http.Request) {
+	siteID := r.PathValue("site_id")
+	if !s.allowed(w, r, siteID, control.RoleViewer) {
+		return
+	}
+	c, err := s.svc.SiteEventCollection(r.Context(), siteID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
 }
 
 func (s *Server) getPolicy(w http.ResponseWriter, r *http.Request) {
