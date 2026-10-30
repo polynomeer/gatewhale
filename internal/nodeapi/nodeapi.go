@@ -245,7 +245,8 @@ type ActiveVersion = nodeproto.ActiveVersion
 
 // trafficOf checks a heartbeat's traffic counters: a boot ID with them,
 // one entry per route, every latency bucket present, and counts that add
-// up, so a node cannot report more errors or slow requests than requests.
+// up, so a node cannot report more errors, slow requests, or outcomes than
+// requests. The outcome counters do not overlap (ADR027).
 func trafficOf(h Heartbeat) ([]storage.RouteCounters, bool) {
 	if len(h.Traffic) == 0 {
 		return nil, h.BootID == "" || uuidPattern.MatchString(h.BootID)
@@ -263,7 +264,11 @@ func trafficOf(h Heartbeat) ([]storage.RouteCounters, bool) {
 	for _, t := range h.Traffic {
 		key := [2]string{t.RouteID, t.VersionID}
 		if !uuidPattern.MatchString(t.RouteID) || !uuidPattern.MatchString(t.VersionID) || seen[key] || t.Requests < 0 || t.EngineErrors < 0 ||
-			t.EngineErrors > t.Requests || len(t.LatencyBuckets) != len(nodeproto.LatencyBounds)+1 {
+			t.EngineErrors > t.Requests || len(t.LatencyBuckets) != len(nodeproto.LatencyBounds)+1 ||
+			t.Blocked < 0 || t.WouldBlock < 0 || t.Refused < 0 || t.Incomplete < 0 ||
+			// Subtract in steps so no step can overflow.
+			t.WouldBlock > t.Requests || t.Refused > t.Requests-t.WouldBlock ||
+			t.Blocked > t.Requests-t.WouldBlock-t.Refused || t.Incomplete > t.Requests {
 			return nil, false
 		}
 		seen[key] = true
@@ -277,7 +282,8 @@ func trafficOf(h Heartbeat) ([]storage.RouteCounters, bool) {
 		if sum != t.Requests {
 			return nil, false
 		}
-		out = append(out, storage.RouteCounters{RouteID: t.RouteID, VersionID: t.VersionID, Requests: t.Requests, EngineErrors: t.EngineErrors, LatencyBuckets: t.LatencyBuckets})
+		out = append(out, storage.RouteCounters{RouteID: t.RouteID, VersionID: t.VersionID, Requests: t.Requests, EngineErrors: t.EngineErrors, LatencyBuckets: t.LatencyBuckets,
+			Blocked: t.Blocked, WouldBlock: t.WouldBlock, Refused: t.Refused, Incomplete: t.Incomplete})
 	}
 	return out, true
 }

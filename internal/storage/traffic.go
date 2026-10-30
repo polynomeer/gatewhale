@@ -24,6 +24,8 @@ type RouteCounters struct {
 	Requests           int64
 	EngineErrors       int64
 	LatencyBuckets     []int64
+	// Outcome counters of ADR027.
+	Blocked, WouldBlock, Refused, Incomplete int64
 }
 
 // VersionSample is a node's counters for one policy version of a route.
@@ -39,9 +41,9 @@ func (t *Tx) RecordTraffic(ctx context.Context, nodeID, bootID string, routes []
 		return mapErr(err)
 	}
 	for _, r := range routes {
-		if _, err := t.tx.Exec(ctx, `INSERT INTO node_traffic (node_id,route_id,version_id,boot_id,requests,engine_errors,latency_buckets)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			nodeID, r.RouteID, r.VersionID, bootID, r.Requests, r.EngineErrors, r.LatencyBuckets); err != nil {
+		if _, err := t.tx.Exec(ctx, `INSERT INTO node_traffic (node_id,route_id,version_id,boot_id,requests,engine_errors,latency_buckets,blocked,would_block,refused,incomplete)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+			nodeID, r.RouteID, r.VersionID, bootID, r.Requests, r.EngineErrors, r.LatencyBuckets, r.Blocked, r.WouldBlock, r.Refused, r.Incomplete); err != nil {
 			return mapErr(err)
 		}
 	}

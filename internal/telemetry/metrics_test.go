@@ -114,12 +114,30 @@ func sample(out, series string) float64 {
 // the request count, with errors from the same classes as the metrics.
 func TestTrafficCounters(t *testing.T) {
 	tr := NewTraffic()
-	ok := inspection.Verdict{Decision: inspection.DecisionAllow, Inspection: inspection.CoverageComplete, Reason: inspection.ReasonPassed}
-	bad := inspection.Verdict{Decision: inspection.DecisionError, Inspection: inspection.CoverageIncomplete, Reason: inspection.ReasonTimeout}
+	ok := inspection.Verdict{Decision: inspection.DecisionAllow, Inspection: inspection.CoverageComplete, Reason: inspection.ReasonPassed, Mode: inspection.ModeBlock}
+	bad := inspection.Verdict{Decision: inspection.DecisionError, Inspection: inspection.CoverageIncomplete, Reason: inspection.ReasonTimeout, HTTPStatus: 504}
+	blocked := inspection.Verdict{Decision: inspection.DecisionBlock, Inspection: inspection.CoverageComplete, Reason: inspection.ReasonSignatureMatch,
+		Mode: inspection.ModeBlock, WouldBlock: true, HTTPStatus: 403}
+	detected := inspection.Verdict{Decision: inspection.DecisionAllow, Inspection: inspection.CoverageComplete, Reason: inspection.ReasonSignatureMatch,
+		Mode: inspection.ModeDetectOnly, WouldBlock: true}
+	// Detect-only still refuses input over its limits (INV07): a block
+	// without would_block.
+	limit := inspection.Verdict{Decision: inspection.DecisionBlock, Inspection: inspection.CoverageIncomplete, Reason: inspection.ReasonBodyTooLarge,
+		Mode: inspection.ModeDetectOnly, HTTPStatus: 413}
+	cancelled := inspection.Verdict{Decision: inspection.DecisionCancelled, Inspection: inspection.CoverageIncomplete, Reason: inspection.ReasonClientCancelled}
+	for _, v := range []inspection.Verdict{ok, bad, blocked, detected, limit, cancelled} {
+		if err := v.Validate(); err != nil {
+			t.Fatalf("test verdict %+v: %v", v, err)
+		}
+	}
 	const ver = "00000000-0000-4000-8000-0000000000a3"
 	tr.Observe(mRoute, ver, ok, 3*time.Millisecond)
 	tr.Observe(mRoute, ver, ok, 20*time.Second)
 	tr.Observe(mRoute, ver, bad, 300*time.Millisecond)
+	tr.Observe(mRoute, ver, blocked, time.Millisecond)
+	tr.Observe(mRoute, ver, detected, time.Millisecond)
+	tr.Observe(mRoute, ver, limit, time.Millisecond)
+	tr.Observe(mRoute, ver, cancelled, time.Millisecond)
 	tr.Observe(mRoute, "", ok, time.Millisecond) // a local development policy
 	tr.Observe(mRoute, "00000000-0000-4000-8000-0000000000b3", ok, time.Millisecond)
 	active := map[[2]string]bool{{mRoute, ver}: true}
@@ -132,7 +150,12 @@ func TestTrafficCounters(t *testing.T) {
 	for _, b := range r.LatencyBuckets {
 		sum += b
 	}
-	if r.Requests != 3 || r.EngineErrors != 1 || sum != 3 || r.LatencyBuckets[2] != 1 || r.LatencyBuckets[len(r.LatencyBuckets)-1] != 1 {
+	if r.Requests != 7 || r.EngineErrors != 1 || sum != 7 || r.LatencyBuckets[2] != 1 || r.LatencyBuckets[len(r.LatencyBuckets)-1] != 1 {
+		t.Fatalf("counters %+v", r)
+	}
+	// Outcomes do not overlap: a blocked request with would_block set is
+	// counted once, as blocked.
+	if r.Blocked != 2 || r.WouldBlock != 1 || r.Refused != 1 || r.Incomplete != 3 {
 		t.Fatalf("counters %+v", r)
 	}
 	if _, again := tr.Snapshot(active); len(again) != 1 {

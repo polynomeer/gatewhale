@@ -67,6 +67,15 @@ type RouteTraffic struct {
 	VersionID    string `json:"version_id"`
 	Requests     int64  `json:"requests"`
 	EngineErrors int64  `json:"engine_errors"`
+	// Blocked, WouldBlock, and Refused split the requests by outcome and
+	// never overlap: decision block, a detect-only allow that matched an
+	// attack signature, and decision error (fail-closed refusals).
+	// Incomplete counts requests whose inspection did not complete. They
+	// are optional in a heartbeat and read as zero when absent (ADR027).
+	Blocked    int64 `json:"blocked,omitempty"`
+	WouldBlock int64 `json:"would_block,omitempty"`
+	Refused    int64 `json:"refused,omitempty"`
+	Incomplete int64 `json:"incomplete,omitempty"`
 	// LatencyBuckets counts requests per LatencyBounds bucket, plus a last
 	// bucket for anything slower; it is not cumulative.
 	LatencyBuckets []int64 `json:"latency_buckets"`

@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -358,14 +359,16 @@ func TestHeartbeatTraffic(t *testing.T) {
 	buckets := make([]int64, len(nodeproto.LatencyBounds)+1)
 	buckets[2] = 10
 	good := Heartbeat{Ready: true, ProxyGeneration: 1, ActiveVersions: []ActiveVersion{}, BootID: "00000000-0000-4000-8000-0000000b0071",
-		Traffic: []nodeproto.RouteTraffic{{RouteID: route, VersionID: ver, Requests: 10, EngineErrors: 1, LatencyBuckets: buckets}}}
+		Traffic: []nodeproto.RouteTraffic{{RouteID: route, VersionID: ver, Requests: 10, EngineErrors: 1, LatencyBuckets: buckets,
+			Blocked: 3, WouldBlock: 2, Refused: 1, Incomplete: 4}}}
 	if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/heartbeat", good); code != 204 {
 		t.Fatalf("heartbeat with traffic: %d", code)
 	}
-	var requests, errs int64
-	e.pool.QueryRow(ctx, "SELECT requests, engine_errors FROM node_traffic WHERE node_id=$1 AND route_id=$2", nodeA, route).Scan(&requests, &errs)
-	if requests != 10 || errs != 1 {
-		t.Fatalf("stored %d %d", requests, errs)
+	var requests, errs, blocked, wouldBlock, refused, incomplete int64
+	e.pool.QueryRow(ctx, "SELECT requests, engine_errors, blocked, would_block, refused, incomplete FROM node_traffic WHERE node_id=$1 AND route_id=$2",
+		nodeA, route).Scan(&requests, &errs, &blocked, &wouldBlock, &refused, &incomplete)
+	if requests != 10 || errs != 1 || blocked != 3 || wouldBlock != 2 || refused != 1 || incomplete != 4 {
+		t.Fatalf("stored %d %d %d %d %d %d", requests, errs, blocked, wouldBlock, refused, incomplete)
 	}
 	bad := map[string]func(h *Heartbeat){
 		"buckets do not add up": func(h *Heartbeat) { h.Traffic[0].Requests = 11 },
@@ -375,6 +378,12 @@ func TestHeartbeatTraffic(t *testing.T) {
 		"bad route":             func(h *Heartbeat) { h.Traffic[0].RouteID = "x" },
 		"no version":            func(h *Heartbeat) { h.Traffic[0].VersionID = "" },
 		"repeated route":        func(h *Heartbeat) { h.Traffic = append(h.Traffic, h.Traffic[0]) },
+		"outcomes exceed":       func(h *Heartbeat) { h.Traffic[0].Blocked = 8 },
+		"negative outcome":      func(h *Heartbeat) { h.Traffic[0].Refused = -1 },
+		"more incomplete":       func(h *Heartbeat) { h.Traffic[0].Incomplete = 11 },
+		"outcome overflow": func(h *Heartbeat) {
+			h.Traffic[0].Blocked, h.Traffic[0].WouldBlock, h.Traffic[0].Refused = 0, math.MaxInt64, math.MaxInt64
+		},
 	}
 	// Too many entries keep the heartbeat and drop the counters.
 	many := good

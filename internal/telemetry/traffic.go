@@ -52,6 +52,17 @@ func (t *Traffic) Observe(routeID, versionID string, v inspection.Verdict, took 
 	if engineErrorReasons[v.Reason] {
 		r.EngineErrors++
 	}
+	switch {
+	case v.Decision == inspection.DecisionBlock:
+		r.Blocked++
+	case v.Decision == inspection.DecisionError:
+		r.Refused++
+	case v.Decision == inspection.DecisionAllow && v.WouldBlock:
+		r.WouldBlock++
+	}
+	if v.Inspection != inspection.CoverageComplete {
+		r.Incomplete++
+	}
 	i := sort.SearchFloat64s(nodeproto.LatencyBounds, took.Seconds())
 	r.LatencyBuckets[i]++
 }
