@@ -153,3 +153,21 @@ export interface TrafficSummary {
   totals: TrafficCounts;
   series: (TrafficCounts & { start: string })[];
 }
+
+// EventCollection is GET /v1/sites/{site_id}/event-collection (ADR028).
+// Null means nothing received or reported, never zero.
+export interface EventCollection {
+  site_id: string;
+  checked_at: string;
+  last_received_at: string | null;
+  last_occurred_at: string | null;
+  lag_seconds: number | null;
+  event_loss: {
+    nodes_assigned: number;
+    nodes_reporting: number;
+    oldest_report_at: string | null;
+    queued: number | null;
+    dropped_total: number | null;
+    dropped: Record<string, number>;
+  };
+}

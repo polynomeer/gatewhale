@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Deployment, MatchedRule, NodeStatus, PolicyVersion, TrafficSummary } from "../api/types";
+import type { Deployment, EventCollection, MatchedRule, NodeStatus, PolicyVersion, TrafficSummary } from "../api/types";
 import { App } from "../App";
 import { getToken, setToken } from "../auth/session";
 import { parseRoute } from "../router";
 import { diffPolicy } from "../ui/diff";
+import { CollectionStatus, lagText } from "./Collection";
 import { DeploymentScreen, DeploymentsScreen, rollbackCandidate, Steps } from "./Deployments";
 import { decisionLabel, EventsScreen, ExceptionDraft, targetOf } from "./Events";
 import { NodesScreen } from "./Nodes";
@@ -189,8 +190,9 @@ describe("more section 5 scenarios", () => {
         <DeploymentsScreen siteId={siteB} />
       </>,
     );
+    // The events list, its collection status, and the deployments.
     const alerts = await screen.findAllByRole("alert");
-    expect(alerts).toHaveLength(2);
+    expect(alerts).toHaveLength(3);
     for (const a of alerts) expect(a.textContent).toContain("대상이 없거나 조회 권한이 없습니다");
     expect(screen.queryAllByRole("row")).toHaveLength(0);
   });
@@ -381,5 +383,119 @@ describe("design (S7-01)", () => {
     render(<TrafficPanels siteId={siteA} now={Date.parse("2026-10-15T00:30:00Z")} />);
     expect((await screen.findByText(/최근 24시간에는 트래픽 기록이 없습니다/)).textContent).toContain("0건이라는 뜻은 아닙니다");
     expect(screen.queryByRole("region", { name: "최근 24시간 요청 결과" })).toBeNull();
+  });
+});
+
+describe("event collection (S7-03c)", () => {
+  const status = (over: Partial<EventCollection> = {}, loss: Partial<EventCollection["event_loss"]> = {}): EventCollection => ({
+    site_id: siteA, checked_at: "2026-10-15T00:30:00Z", last_received_at: null, last_occurred_at: null, lag_seconds: null,
+    ...over,
+    event_loss: { nodes_assigned: 2, nodes_reporting: 0, oldest_report_at: null, queued: null, dropped_total: null, dropped: {}, ...loss },
+  });
+  const now = Date.parse("2026-10-15T00:30:00Z");
+
+  it("says nothing was received or reported instead of showing zeros", async () => {
+    setToken("tok");
+    serve((url) => (url === `/v1/sites/${siteA}/event-collection` ? json(status()) : undefined));
+    render(<CollectionStatus siteId={siteA} now={now} />);
+    const panel = await screen.findByRole("region", { name: "이벤트 수집 상태" });
+    expect(panel.textContent).toContain("수신 기록 없음");
+    expect(panel.textContent).toContain("보고 없음");
+    expect(panel.textContent).toContain("수집기가 없으면");
+    expect(panel.textContent).toContain("손실을 보고한 노드가 없습니다");
+    expect(panel.textContent).not.toMatch(/손실 0건/);
+  });
+
+  it("shows losses by reason, the lag, and a stale report", async () => {
+    setToken("tok");
+    serve((url) =>
+      url === `/v1/sites/${siteA}/event-collection`
+        ? json(status({ last_received_at: "2026-10-15T00:29:50Z", last_occurred_at: "2026-10-15T00:29:47Z", lag_seconds: 3.2 },
+            { nodes_reporting: 2, oldest_report_at: "2026-10-15T00:28:00Z", queued: 12, dropped_total: 1205, dropped: { queue_full_pass: 1200, write_error: 5, build_error: 0 } }))
+        : undefined,
+    );
+    render(<CollectionStatus siteId={siteA} now={now} />);
+    const panel = await screen.findByRole("region", { name: "이벤트 수집 상태" });
+    expect(panel.textContent).toContain("1,205건 손실");
+    expect(panel.textContent).toContain("3초");
+    expect(panel.textContent).toContain("12건");
+    expect(panel.textContent).toContain("오래된 보고 포함");
+    const reasons = screen.getByRole("list", { name: "손실 사유" });
+    expect(reasons.querySelectorAll("li")).toHaveLength(2);
+    expect(reasons.textContent).toContain("출력 쓰기 오류");
+    expect(panel.textContent).not.toContain("수집기가 없으면");
+  });
+
+  it("names zero reported losses only when every node reported", async () => {
+    setToken("tok");
+    serve((url) =>
+      url === `/v1/sites/${siteA}/event-collection`
+        ? json(status({}, { nodes_reporting: 2, oldest_report_at: "2026-10-15T00:29:58Z", queued: 0, dropped_total: 0 }))
+        : undefined,
+    );
+    render(<CollectionStatus siteId={siteA} now={now} />);
+    const panel = await screen.findByRole("region", { name: "이벤트 수집 상태" });
+    expect(panel.textContent).toContain("보고된 손실 0건");
+    expect(panel.textContent).not.toContain("보고하지 않은 노드");
+    expect(panel.textContent).not.toContain("오래된 보고 포함");
+  });
+
+  it("does not call zero losses healthy while a node is unreported or stale", async () => {
+    setToken("tok");
+    for (const loss of [
+      { nodes_reporting: 1, oldest_report_at: "2026-10-15T00:29:58Z", queued: 0, dropped_total: 0 },
+      { nodes_reporting: 2, oldest_report_at: "2026-10-15T00:20:00Z", queued: 0, dropped_total: 0 },
+    ]) {
+      serve((url) => (url === `/v1/sites/${siteA}/event-collection` ? json(status({}, loss)) : undefined));
+      render(<CollectionStatus siteId={siteA} now={now} />);
+      const panel = await screen.findByRole("region", { name: "이벤트 수집 상태" });
+      expect(panel.textContent).toContain("보고된 노드 기준 0건");
+      expect(panel.querySelector(".badge-ok")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("says when no node is assigned and how long ago the last event came", async () => {
+    setToken("tok");
+    serve((url) =>
+      url === `/v1/sites/${siteA}/event-collection`
+        ? json(status({ last_received_at: "2026-10-15T00:25:00Z", last_occurred_at: "2026-10-15T00:24:59Z", lag_seconds: -0.4 }, { nodes_assigned: 0 }))
+        : undefined,
+    );
+    render(<CollectionStatus siteId={siteA} now={now} />);
+    const panel = await screen.findByRole("region", { name: "이벤트 수집 상태" });
+    expect(panel.textContent).toContain("5분 전");
+    expect(panel.textContent).toContain("1초 미만");
+    expect(panel.textContent).toContain("배정된 노드가 없습니다");
+  });
+
+  it("shows the collection status on the overview", async () => {
+    setToken("tok");
+    serve((url) =>
+      url.startsWith("/v1/sites?")
+        ? json({ items: [{ id: siteA, name: "a", hostname: "a.example", created_at: "2026-10-01T00:00:00Z", routes: [] }], next_cursor: null })
+        : url === `/v1/sites/${siteA}/event-collection`
+          ? json(status())
+          : undefined,
+    );
+    render(<OverviewScreen now={now} />);
+    expect((await screen.findByText("수신 기록 없음")).closest("section")?.getAttribute("aria-labelledby")).toBe("collection-head");
+  });
+
+  it("shows the collection status under an empty event list", async () => {
+    setToken("tok");
+    serve((url) =>
+      url.startsWith("/v1/security-events?") ? json({ items: [], next_cursor: null }) : url === `/v1/sites/${siteA}/event-collection` ? json(status()) : undefined,
+    );
+    render(<EventsScreen siteId={siteA} now={now} />);
+    expect((await screen.findByText(/이 기간에 조회된 이벤트가 없습니다/)).textContent).toContain("이벤트 수집 상태");
+    expect((await screen.findByRole("region", { name: "이벤트 수집 상태" })).textContent).toContain("수신 기록 없음");
+  });
+
+  it("reads negative lag as clock skew", () => {
+    expect(lagText(-4.4)).toBe("노드 시계가 4초 앞섬(시계 차이)");
+    expect(lagText(0.2)).toBe("1초 미만");
+    expect(lagText(-0.3)).toBe("1초 미만");
+    expect(lagText(75)).toBe("75초");
   });
 });

@@ -3,6 +3,7 @@ import { api, APIError, newIdempotencyKey, send, type Problem } from "../api/cli
 import type { Exception, MatchedRule, Page, Policy, PolicyVersion, SecurityEvent } from "../api/types";
 import { useApi } from "../api/useApi";
 import { Badge, Link, LoadView, ModeBadge, ProblemMessage, short, Time } from "../ui/common";
+import { CollectionStatus } from "./Collection";
 
 const hour = 3600_000;
 
@@ -22,7 +23,7 @@ export function decisionLabel(e: Pick<SecurityEvent, "decision" | "would_block">
   return <Badge tone="neutral">{e.decision}</Badge>;
 }
 
-export function EventsScreen({ siteId }: { siteId: string }) {
+export function EventsScreen({ siteId, now }: { siteId: string; now?: number }) {
   const [to] = useState(() => new Date());
   const from = new Date(to.getTime() - 24 * hour);
   const [decision, setDecision] = useState("");
@@ -51,8 +52,7 @@ export function EventsScreen({ siteId }: { siteId: string }) {
             page.items.length === 0 ? (
               // No events is not proof of no attacks (docs/08 section 3).
               <p className="empty">
-                이 기간에 조회된 이벤트가 없습니다. 공격이 없었다는 뜻은 아닙니다. 수집 지연, 엔진 요청 수(gatewhale_requests_total), 이벤트 손실(gatewhale_event_dropped_total)을
-                함께 확인하세요.
+                이 기간에 조회된 이벤트가 없습니다. 공격이 없었다는 뜻은 아닙니다. 아래 이벤트 수집 상태와 개요의 요청 수를 함께 확인하세요.
               </p>
             ) : (
               <div className="table-wrap">
@@ -100,6 +100,7 @@ export function EventsScreen({ siteId }: { siteId: string }) {
         </LoadView>
       </section>
       {selected ? <EventDetail key={selected.event_id} event={selected} siteId={siteId} /> : null}
+      <CollectionStatus siteId={siteId} now={now} />
     </section>
   );
 }

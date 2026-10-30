@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { NodeStatus, Page, SecurityEvent, Site } from "../api/types";
 import { useApi } from "../api/useApi";
 import { Badge, Link, LoadView, short, Time } from "../ui/common";
+import { CollectionStatus } from "./Collection";
 import { decisionLabel } from "./Events";
 import { nodeHealth, useTicking } from "./Nodes";
 import { TrafficPanels } from "./Traffic";
@@ -90,6 +91,7 @@ export function OverviewScreen({ now: fixedNow }: { now?: number }) {
         </section>
       </div>
       {siteId ? <RecentEvents key={siteId} siteId={siteId} /> : null}
+      {siteId ? <CollectionStatus key={`c-${siteId}`} siteId={siteId} now={fixedNow} /> : null}
     </section>
   );
 }
@@ -109,7 +111,7 @@ function RecentEvents({ siteId }: { siteId: string }) {
       <LoadView load={load}>
         {(page) =>
           page.items.length === 0 ? (
-            <p>조회된 이벤트가 없습니다. 공격이 없었다는 뜻은 아닙니다.</p>
+            <p>조회된 이벤트가 없습니다. 공격이 없었다는 뜻은 아닙니다. 아래 이벤트 수집 상태를 함께 확인하세요.</p>
           ) : (
             <ol className="stream">
               {page.items.map((e) => (
