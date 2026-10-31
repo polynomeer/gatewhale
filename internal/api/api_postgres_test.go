@@ -427,10 +427,70 @@ func TestReadEndpointsForTheUI(t *testing.T) {
 	if len(n["assigned_site_ids"].([]any)) != 2 || len(n["active_versions"].([]any)) != 1 {
 		t.Fatalf("root's node view: %s", r.rawBody)
 	}
+	if n["report"] != nil || len(n["deliveries"].([]any)) != 0 || n["active_versions"].([]any)[0].(map[string]any)["bundle_digest"] != nil {
+		t.Fatalf("node without a report or deployment: %s", r.rawBody)
+	}
+	// The node's last report and its place in the latest deployment of
+	// site A's policy: an older deployment it activated, a newer one it
+	// refused.
+	digest := strings.Repeat("ab", 32)
+	var hash string
+	if err := e.pool.QueryRow(ctx, `SELECT content_hash FROM policy_versions WHERE id=$1`, versionA).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE node_policy_state SET bundle_digest=$2 WHERE node_id=$1`, []any{node, digest}},
+		{`INSERT INTO node_reports (node_id,active_jobs,queue_depth,rss_bytes,versions) VALUES ($1,2,1,52428800,$2::jsonb)`,
+			// The second entry claims a version that is not site A's policy's.
+			[]any{node, `[{"policy_id":"` + policyA + `","version_id":"` + versionA + `","bundle_digest":"` + digest + `"},` +
+				`{"policy_id":"` + policyA + `","version_id":"00000000-0000-4000-8000-0000000000c8","bundle_digest":"` + digest + `"}]`}},
+		{`INSERT INTO validations (id,version_id,content_hash,status) VALUES ('00000000-0000-4000-8000-0000000000c9',$1,$2,'passed')`, []any{versionA, hash}},
+		{`INSERT INTO deployments (id,site_id,policy_id,version_id,content_hash,validation_id,kind,state,created_by,reason,created_at)
+			VALUES ('00000000-0000-4000-8000-0000000000d8',$1,$2,$3,$4,'00000000-0000-4000-8000-0000000000c9','rollout','SUCCEEDED','t','older',now()-interval '1 hour'),
+			       ('00000000-0000-4000-8000-0000000000d9',$1,$2,$3,$4,'00000000-0000-4000-8000-0000000000c9','rollout','PREPARING','t','newer',now())`,
+			[]any{sites[0], policyA, versionA, hash}},
+		{`INSERT INTO deployment_nodes (deployment_id,node_id,policy_id,site_id,desired_version_id,active_version_id,phase,reason_code)
+			VALUES ('00000000-0000-4000-8000-0000000000d8',$1,$2,$3,$4,$4,'active',NULL),
+			       ('00000000-0000-4000-8000-0000000000d9',$1,$2,$3,$4,NULL,'rejected','compile_failed')`, []any{node, policyA, sites[0], versionA}},
+	} {
+		if _, err := e.pool.Exec(ctx, q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r = e.do(t, "GET", "/v1/nodes", root, "", nil)
+	n = r.body["items"].([]any)[0].(map[string]any)
+	report, _ := n["report"].(map[string]any)
+	resources, _ := report["resources"].(map[string]any)
+	deliveries, _ := n["deliveries"].([]any)
+	if resources["active_jobs"] != float64(2) || resources["queue_depth"] != float64(1) || resources["memory_bytes"] != float64(52428800) ||
+		len(report["versions"].([]any)) != 1 || n["active_versions"].([]any)[0].(map[string]any)["bundle_digest"] != digest || len(deliveries) != 1 {
+		t.Fatalf("root's node report: %s", r.rawBody)
+	}
+	if d := deliveries[0].(map[string]any); d["deployment_id"] != "00000000-0000-4000-8000-0000000000d9" || d["phase"] != "rejected" ||
+		d["reason_code"] != "compile_failed" || d["active_version_id"] != nil || d["desired_version_id"] != versionA || d["deployment_state"] != "PREPARING" {
+		t.Fatalf("latest delivery: %v", d)
+	}
 	r = e.do(t, "GET", "/v1/nodes", mallory, "", nil)
 	n = r.body["items"].([]any)[0].(map[string]any)
 	if ids := n["assigned_site_ids"].([]any); len(ids) != 1 || ids[0] != sites[1] || len(n["active_versions"].([]any)) != 0 {
 		t.Fatalf("mallory sees another site's assignment or policy: %s", r.rawBody)
+	}
+	// mallory sees the node's resources but not site A's version or
+	// deployment.
+	if report, _ := n["report"].(map[string]any); report["resources"] == nil || len(report["versions"].([]any)) != 0 || len(n["deliveries"].([]any)) != 0 ||
+		strings.Contains(r.rawBody, policyA) || strings.Contains(r.rawBody, versionA) {
+		t.Fatalf("mallory sees site A's running version or deployment: %s", r.rawBody)
+	}
+	// A report without measured resources says so.
+	if _, err := e.pool.Exec(ctx, `UPDATE node_reports SET active_jobs=NULL, queue_depth=NULL, rss_bytes=NULL WHERE node_id=$1`, node); err != nil {
+		t.Fatal(err)
+	}
+	r = e.do(t, "GET", "/v1/nodes", root, "", nil)
+	if report := r.body["items"].([]any)[0].(map[string]any)["report"].(map[string]any); report["resources"] != nil {
+		t.Fatalf("unmeasured resources: %s", r.rawBody)
 	}
 	// Node status needs an operator role (docs/07 section 2): a viewer of
 	// site A sees no nodes and is refused site A's nodes.
@@ -440,8 +500,8 @@ func TestReadEndpointsForTheUI(t *testing.T) {
 	}
 	assertProblem(t, e.do(t, "GET", "/v1/nodes?site_id="+sites[0], vera, "", nil), 403, "forbidden")
 
-	// Deployments of a site.
-	if r := e.do(t, "GET", "/v1/deployments?site_id="+sites[0], root, "", nil); r.status != 200 || len(r.body["items"].([]any)) != 0 {
+	// Deployments of a site: the two made for the node view above.
+	if r := e.do(t, "GET", "/v1/deployments?site_id="+sites[0], root, "", nil); r.status != 200 || len(r.body["items"].([]any)) != 2 {
 		t.Fatalf("deployments: %d %s", r.status, r.rawBody)
 	}
 	assertProblem(t, e.do(t, "GET", "/v1/deployments", root, "", nil), 404, "not_found")

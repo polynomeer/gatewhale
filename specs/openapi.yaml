@@ -2470,10 +2470,29 @@ components:
               content_hash:
                 type: string
                 pattern: ^[a-f0-9]{64}$
+              bundle_digest:
+                description: 활성 ACK의 번들 digest이며 기록이 없으면 null입니다.
+                type:
+                - string
+                - 'null'
+                pattern: ^[a-f0-9]{64}$
             required:
             - policy_id
             - version_id
             - content_hash
+            - bundle_digest
+          minItems: 0
+          maxItems: 1000
+        report:
+          description: 노드의 마지막 heartbeat 보고이며 보고가 없으면 null입니다. 노드가 보낸 값이며 표시 전용이고 배포와 준비 판단에 쓰지 않습니다. versions는 볼 수 있는 사이트의 정책에 속한 버전만 담습니다.
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/NodeReport'
+        deliveries:
+          description: 볼 수 있는 사이트의 정책마다 이 노드를 대상으로 한 가장 최근 배포에서의 목표 버전, 단계, 거부 사유입니다. 이 노드를 대상에서 뺀 더 최근 배포가 있으면 그 배포는 보이지 않습니다.
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeDelivery'
           minItems: 0
           maxItems: 1000
       required:
@@ -2484,6 +2503,118 @@ components:
       - ready
       - assigned_site_ids
       - active_versions
+      - report
+      - deliveries
+    NodeReport:
+      type: object
+      additionalProperties: false
+      properties:
+        reported_at:
+          description: 제어 서버가 보고를 받은 시각입니다.
+          type: string
+          format: date-time
+        resources:
+          description: 실행 중인 검사 수, 슬롯을 기다리는 검사 수, 엔진 메모리 상한이 재는 메모리입니다. 노드 전체 값이므로 여러 사이트를 맡은 노드에서는 다른 사이트의 처리도 들어 있습니다. 엔진이 측정하지 않았으면 null입니다.
+          oneOf:
+          - type: 'null'
+          - type: object
+            additionalProperties: false
+            properties:
+              active_jobs:
+                type: integer
+                minimum: 0
+              queue_depth:
+                type: integer
+                minimum: 0
+              memory_bytes:
+                type: integer
+                minimum: 1
+            required:
+            - active_jobs
+            - queue_depth
+            - memory_bytes
+        versions:
+          description: 엔진이 실행 중이라고 보고한 정책 버전입니다.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              policy_id:
+                type: string
+                format: uuid
+              version_id:
+                type: string
+                format: uuid
+              bundle_digest:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+            required:
+            - policy_id
+            - version_id
+            - bundle_digest
+          minItems: 0
+          maxItems: 1000
+      required:
+      - reported_at
+      - resources
+      - versions
+    NodeDelivery:
+      type: object
+      additionalProperties: false
+      properties:
+        policy_id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        deployment_id:
+          type: string
+          format: uuid
+        deployment_state:
+          type: string
+          enum:
+          - CREATED
+          - PREPARING
+          - CANARY
+          - ROLLING_OUT
+          - SUCCEEDED
+          - FAILED
+          - CANCELLED
+        desired_version_id:
+          type: string
+          format: uuid
+        active_version_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        phase:
+          type: string
+          enum:
+          - pending
+          - prepared
+          - active
+          - rejected
+        reason_code:
+          description: 거부 ACK의 사유(invalid_signature, compile_failed, self_test_failed, incompatible_generation, deadline_exceeded)이며 없으면 null입니다.
+          type:
+          - string
+          - 'null'
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - policy_id
+      - site_id
+      - deployment_id
+      - deployment_state
+      - desired_version_id
+      - active_version_id
+      - phase
+      - reason_code
+      - updated_at
     AuditEvent:
       type: object
       additionalProperties: false

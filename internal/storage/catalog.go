@@ -2,7 +2,10 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Keyset is a newest-first page position: rows strictly before
@@ -144,11 +147,34 @@ type NodeRow struct {
 	CreatedAt       time.Time
 	SiteIDs         []string
 	Active          []ActivePolicy
+	// Report is the node's last heartbeat report, nil before the first
+	// one; its versions are limited to the listed sites.
+	Report *NodeReportRow
+	// Deliveries are the node's place in the latest deployment of each
+	// policy of the listed sites.
+	Deliveries []NodeDelivery
 }
 
-// ActivePolicy is what a node reported running for one policy.
+// ActivePolicy is a policy version the node acknowledged as active.
 type ActivePolicy struct {
 	PolicyID, VersionID, ContentHash string
+	BundleDigest                     *string
+}
+
+// NodeReportRow is a stored node report with its receive time.
+type NodeReportRow struct {
+	Resources  *Resources
+	Versions   []ReportedVersion
+	ReportedAt time.Time
+}
+
+// NodeDelivery is a node's row in the latest deployment of one policy.
+type NodeDelivery struct {
+	PolicyID, SiteID, DeploymentID, DeploymentState string
+	DesiredVersionID                                string
+	ActiveVersionID, ReasonCode                     *string
+	Phase                                           string
+	UpdatedAt                                       time.Time
 }
 
 // NodesFor returns the nodes assigned to sites where the subject is an
@@ -184,7 +210,7 @@ func (t *Tx) NodesFor(ctx context.Context, subject, siteID string, all bool, k K
 		return nil, mapErr(err)
 	}
 	for i := range out {
-		prows, err := t.tx.Query(ctx, `SELECT s.policy_id, s.active_version_id, v.content_hash FROM node_policy_state s
+		prows, err := t.tx.Query(ctx, `SELECT s.policy_id, s.active_version_id, v.content_hash, s.bundle_digest FROM node_policy_state s
 			JOIN policy_versions v ON v.id = s.active_version_id
 			WHERE s.node_id = $1 AND s.site_id = ANY($2::uuid[]) ORDER BY s.policy_id`, out[i].ID, out[i].SiteIDs)
 		if err != nil {
@@ -192,7 +218,7 @@ func (t *Tx) NodesFor(ctx context.Context, subject, siteID string, all bool, k K
 		}
 		for prows.Next() {
 			var a ActivePolicy
-			if err := prows.Scan(&a.PolicyID, &a.VersionID, &a.ContentHash); err != nil {
+			if err := prows.Scan(&a.PolicyID, &a.VersionID, &a.ContentHash, &a.BundleDigest); err != nil {
 				prows.Close()
 				return nil, mapErr(err)
 			}
@@ -202,8 +228,87 @@ func (t *Tx) NodesFor(ctx context.Context, subject, siteID string, all bool, k K
 		if err := prows.Err(); err != nil {
 			return nil, mapErr(err)
 		}
+		if out[i].Report, err = t.nodeReport(ctx, out[i].ID, out[i].SiteIDs); err != nil {
+			return nil, err
+		}
+		if out[i].Deliveries, err = t.nodeDeliveries(ctx, out[i].ID, out[i].SiteIDs); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
+}
+
+// nodeReport reads a node's last report, keeping only versions that belong
+// to their policy on one of the given sites, so a version of a site the
+// caller cannot see never shows, even under a visible policy ID.
+func (t *Tx) nodeReport(ctx context.Context, nodeID string, siteIDs []string) (*NodeReportRow, error) {
+	var r NodeReportRow
+	var jobs, queue, memory *int64
+	var versions []ReportedVersion
+	err := t.tx.QueryRow(ctx, `SELECT active_jobs, queue_depth, rss_bytes, versions, reported_at FROM node_reports WHERE node_id=$1`, nodeID).
+		Scan(&jobs, &queue, &memory, &versions, &r.ReportedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if jobs != nil && queue != nil && memory != nil {
+		r.Resources = &Resources{ActiveJobs: *jobs, QueueDepth: *queue, MemoryBytes: *memory}
+	}
+	r.Versions = []ReportedVersion{}
+	if len(versions) > 0 {
+		ids := make([]string, len(versions))
+		for i, v := range versions {
+			ids[i] = v.VersionID
+		}
+		rows, err := t.tx.Query(ctx, `SELECT policy_id::text, id::text FROM policy_versions WHERE id = ANY($1::uuid[]) AND site_id = ANY($2::uuid[])`, ids, siteIDs)
+		if err != nil {
+			return nil, mapErr(err)
+		}
+		visible := map[[2]string]bool{}
+		for rows.Next() {
+			var k [2]string
+			if err := rows.Scan(&k[0], &k[1]); err != nil {
+				rows.Close()
+				return nil, mapErr(err)
+			}
+			visible[k] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, mapErr(err)
+		}
+		for _, v := range versions {
+			if visible[[2]string{v.PolicyID, v.VersionID}] {
+				r.Versions = append(r.Versions, v)
+			}
+		}
+	}
+	return &r, nil
+}
+
+// nodeDeliveries returns the node's row in the latest deployment of each
+// policy of the given sites that ever targeted it.
+func (t *Tx) nodeDeliveries(ctx context.Context, nodeID string, siteIDs []string) ([]NodeDelivery, error) {
+	rows, err := t.tx.Query(ctx, `SELECT DISTINCT ON (dn.policy_id) dn.policy_id, dn.site_id, d.id, d.state, dn.desired_version_id,
+			dn.active_version_id, dn.reason_code, dn.phase, dn.updated_at
+		FROM deployment_nodes dn JOIN deployments d ON d.id = dn.deployment_id
+		WHERE dn.node_id = $1 AND dn.site_id = ANY($2::uuid[])
+		ORDER BY dn.policy_id, d.created_at DESC, d.id DESC`, nodeID, siteIDs)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	out := []NodeDelivery{}
+	for rows.Next() {
+		var d NodeDelivery
+		if err := rows.Scan(&d.PolicyID, &d.SiteID, &d.DeploymentID, &d.DeploymentState, &d.DesiredVersionID, &d.ActiveVersionID, &d.ReasonCode, &d.Phase, &d.UpdatedAt); err != nil {
+			return nil, mapErr(err)
+		}
+		out = append(out, d)
+	}
+	return out, mapErr(rows.Err())
 }
 
 // Deployments returns a site's deployments, optionally of one policy,

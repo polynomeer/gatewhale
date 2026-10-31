@@ -201,13 +201,48 @@ type NodeStatus struct {
 	Ready           bool             `json:"ready"`
 	AssignedSiteIDs []string         `json:"assigned_site_ids"`
 	ActiveVersions  []ActiveSnapshot `json:"active_versions"`
+	// Report is the node's last heartbeat report, null before the first
+	// one. It is for display only.
+	Report     *NodeReportView    `json:"report"`
+	Deliveries []NodeDeliveryView `json:"deliveries"`
 }
 
-// ActiveSnapshot is one policy version a node reported running.
+// ActiveSnapshot is one policy version a node acknowledged as active.
 type ActiveSnapshot struct {
-	PolicyID    string `json:"policy_id"`
-	VersionID   string `json:"version_id"`
-	ContentHash string `json:"content_hash"`
+	PolicyID     string  `json:"policy_id"`
+	VersionID    string  `json:"version_id"`
+	ContentHash  string  `json:"content_hash"`
+	BundleDigest *string `json:"bundle_digest"`
+}
+
+// NodeReportView is a node's last reported resources and running
+// versions. Resources is null when the engine did not measure them.
+type NodeReportView struct {
+	ReportedAt time.Time                 `json:"reported_at"`
+	Resources  *NodeResources            `json:"resources"`
+	Versions   []storage.ReportedVersion `json:"versions"`
+}
+
+// NodeResources are the inspections running and waiting and the engine's
+// memory as its memory limit measures it.
+type NodeResources struct {
+	ActiveJobs  int64 `json:"active_jobs"`
+	QueueDepth  int64 `json:"queue_depth"`
+	MemoryBytes int64 `json:"memory_bytes"`
+}
+
+// NodeDeliveryView is the node's place in the latest deployment of one
+// policy: what it was asked to run, how far it got, and why it refused.
+type NodeDeliveryView struct {
+	PolicyID         string    `json:"policy_id"`
+	SiteID           string    `json:"site_id"`
+	DeploymentID     string    `json:"deployment_id"`
+	DeploymentState  string    `json:"deployment_state"`
+	DesiredVersionID string    `json:"desired_version_id"`
+	ActiveVersionID  *string   `json:"active_version_id"`
+	Phase            string    `json:"phase"`
+	ReasonCode       *string   `json:"reason_code"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // ListNodes returns the nodes of the sites where the actor is an operator
@@ -233,13 +268,24 @@ func (s *Service) ListNodes(ctx context.Context, a Actor, siteID string, all boo
 		return Page[NodeStatus]{}, err
 	}
 	return page(s, "nodes", q, limit, rows, func(r storage.NodeRow) (time.Time, string) { return r.CreatedAt, r.ID }, func(n storage.NodeRow) NodeStatus {
-		v := NodeStatus{ID: n.ID, Name: n.Name, ProxyGeneration: n.ProxyGeneration, Ready: n.Ready, AssignedSiteIDs: n.SiteIDs, ActiveVersions: []ActiveSnapshot{}}
+		v := NodeStatus{ID: n.ID, Name: n.Name, ProxyGeneration: n.ProxyGeneration, Ready: n.Ready, AssignedSiteIDs: n.SiteIDs, ActiveVersions: []ActiveSnapshot{},
+			Deliveries: []NodeDeliveryView{}}
+		if r := n.Report; r != nil {
+			v.Report = &NodeReportView{ReportedAt: r.ReportedAt.UTC(), Versions: r.Versions}
+			if res := r.Resources; res != nil {
+				v.Report.Resources = &NodeResources{ActiveJobs: res.ActiveJobs, QueueDepth: res.QueueDepth, MemoryBytes: res.MemoryBytes}
+			}
+		}
+		for _, d := range n.Deliveries {
+			v.Deliveries = append(v.Deliveries, NodeDeliveryView{PolicyID: d.PolicyID, SiteID: d.SiteID, DeploymentID: d.DeploymentID, DeploymentState: d.DeploymentState,
+				DesiredVersionID: d.DesiredVersionID, ActiveVersionID: d.ActiveVersionID, Phase: d.Phase, ReasonCode: d.ReasonCode, UpdatedAt: d.UpdatedAt.UTC()})
+		}
 		if n.LastSeenAt != nil {
 			t := n.LastSeenAt.UTC()
 			v.LastSeenAt = &t
 		}
 		for _, p := range n.Active {
-			v.ActiveVersions = append(v.ActiveVersions, ActiveSnapshot{PolicyID: p.PolicyID, VersionID: p.VersionID, ContentHash: p.ContentHash})
+			v.ActiveVersions = append(v.ActiveVersions, ActiveSnapshot{PolicyID: p.PolicyID, VersionID: p.VersionID, ContentHash: p.ContentHash, BundleDigest: p.BundleDigest})
 		}
 		return v
 	})

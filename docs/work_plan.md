@@ -372,7 +372,8 @@ S6 검토(2026-10-29) 뒤 사용자 결정에 따른 조치입니다.
   - 결정(2026-10-31): 노드 프로토콜은 바꾸지 않습니다. 준비 검사의 실패 원인은 rejected ACK의 reason_code(invalid_signature, compile_failed, self_test_failed, incompatible_generation, deadline_exceeded)로 보여주고, 성공한 검사 항목별 기록은 프로토콜에 없으므로 화면에서 지어내지 않습니다.
   - [x] S7-04a 제어 서버가 heartbeat의 자원 값과 노드가 보고한 active 버전 목록을 노드별 마지막 보고로 저장합니다.
     - 증거: `make check` 통과, `make test-postgres` 통과(85), `make test-integration GW_MESSAGE_TIMEOUT=1s` 통과(133 통과, 실패 0, 건너뜀 38, 메시지 시간 초과 재시도 0)입니다. 엔진은 이 작업 전까지 active_jobs, queue_depth, rss_bytes를 늘 0으로 보냈고, 이제 검사 슬롯의 실행과 대기 수 및 메모리 상한이 재는 메모리를 보냅니다. 메모리 0은 측정 없음으로 저장합니다. 새 시험은 에이전트 heartbeat의 자원과 events 전송, 보고의 저장과 교체, 거부된 heartbeat의 보고 유지, 측정 없음의 null 저장, 트리거로 저장을 실패시켜도 준비 상태와 이벤트 보고와 트래픽 계수가 기록됨입니다. invariant-reviewer 지적 3건(엔진이 자원을 채우지 않음, 0009 되돌리기의 DB 복원, 저장 실패 경로 시험)과 제안(오류 감싸기, 표시 전용 명시)을 반영했고 재검토에서 남은 문제는 기록뿐이었습니다. main.go의 자원 연결은 단위 시험이 없고, 통합 시험은 heartbeat의 rss_bytes 값을 확인하지 않습니다.
-  - [ ] S7-04b GET /v1/nodes가 자원, 보고 버전, ACK 기준 active 버전의 bundle digest, 정책별 최근 배포 목표와 단계 및 거부 사유를 줍니다.
+  - [x] S7-04b GET /v1/nodes가 자원, 보고 버전, ACK 기준 active 버전의 bundle digest, 정책별 최근 배포 목표와 단계 및 거부 사유를 줍니다.
+    - 증거: `make check` 통과, `make test-postgres` 통과(85)입니다. 시험은 보고와 배포가 없을 때 null과 빈 목록, 자원과 보고 버전과 ACK digest, 이 노드를 대상으로 한 최근 배포(이전 성공 배포가 아닌 새 거부 행)의 목표와 단계와 거부 사유, 정책에 속하지 않은 보고 버전 제외, 다른 사이트 operator에게 그 사이트의 정책과 버전과 배포가 보이지 않음, 측정 없음 자원의 null입니다. invariant-reviewer는 누출 없음이었고 지적 2건(노드별 배포 행 조회의 색인 없음, 공유 노드 자원의 다른 사이트 부하 설명)과 제안(보고 버전을 정책 버전으로 확인, 최근 배포 문구, 시험 오류 확인)을 반영해 마이그레이션 0010 색인을 더했습니다. 노드마다 하위 조회를 하는 구조는 그대로이며(페이지 최대 200개) 응답의 OpenAPI 스키마 검증 시험은 없습니다. 데이터 경로 변경이 없어 통합 시험은 미실행입니다.
   - [ ] S7-04c 노드 화면에서 노드를 골라 자원, 정책별 desired와 active와 보고 버전, 불일치 원인을 보여줍니다.
 - [ ] S7-05 배포 화면에 확대 단계별 노드 묶음과 노드별 준비 및 활성 ACK 시각 기록을 보여줍니다.
   - 미구현 사유: 배포 응답은 노드별 현재 phase와 updated_at만 주고 단계 구분과 ACK 이력이 없습니다. 확대 일시정지는 API에 동작이 없습니다.
