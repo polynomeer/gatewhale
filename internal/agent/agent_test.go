@@ -265,6 +265,29 @@ func TestPrepareActivateRestore(t *testing.T) {
 	}
 }
 
+// The heartbeat carries the engine's resources and event queue state when
+// they are supplied.
+func TestHeartbeatCarriesResourcesAndEvents(t *testing.T) {
+	h := newHarness(t)
+	a := h.agent(t, func(c *Config) {
+		c.Resources = func() (int64, int64, int64) { return 2, 5, 48 << 20 }
+		c.Traffic = func() (string, []nodeproto.RouteTraffic) { return "00000000-0000-4000-8000-0000000b0073", nil }
+		c.Events = func() *nodeproto.EventOutput {
+			return &nodeproto.EventOutput{Queued: 1, Dropped: map[string]int64{"write_error": 3}}
+		}
+	})
+	if err := a.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Heartbeat(ctx); err != nil {
+		t.Fatal(err)
+	}
+	hb := h.ctl.heartbeats[len(h.ctl.heartbeats)-1]
+	if hb.ActiveJobs != 2 || hb.QueueDepth != 5 || hb.RSSBytes != 48<<20 || hb.BootID == "" || hb.Events == nil || hb.Events.Dropped["write_error"] != 3 {
+		t.Fatalf("heartbeat %+v events %+v", hb, hb.Events)
+	}
+}
+
 // T18: a bundle with a bad signature, hash, version, engine, or proxy
 // generation is refused with its reason, and the active version stays.
 func TestT18BadBundlesKeepTheActiveVersion(t *testing.T) {

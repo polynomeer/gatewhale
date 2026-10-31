@@ -49,9 +49,14 @@ type Heartbeat struct {
 	Ready           bool            `json:"ready"`
 	ProxyGeneration int64           `json:"proxy_generation"`
 	ActiveVersions  []ActiveVersion `json:"active_versions"`
-	ActiveJobs      int64           `json:"active_jobs"`
-	QueueDepth      int64           `json:"queue_depth"`
-	RSSBytes        int64           `json:"rss_bytes"`
+	// ActiveJobs and QueueDepth are the inspections running and waiting
+	// for a slot. RSSBytes is the engine's memory as its memory limit
+	// measures it: the larger of the Go runtime's mapped memory and the
+	// cgroup usage without inactive file cache. Engines before S7-04a send
+	// zero for all three.
+	ActiveJobs int64 `json:"active_jobs"`
+	QueueDepth int64 `json:"queue_depth"`
+	RSSBytes   int64 `json:"rss_bytes"`
 	// BootID identifies the engine process; counters in Traffic restart
 	// from zero when it changes.
 	BootID  string         `json:"boot_id,omitempty"`

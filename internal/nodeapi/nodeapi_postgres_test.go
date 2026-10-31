@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -404,6 +405,83 @@ func TestHeartbeatTraffic(t *testing.T) {
 		if code, _ := do(t, c, "POST", e.url+"/internal/v1/nodes/"+nodeA+"/heartbeat", h); code != 400 {
 			t.Errorf("%s: %d", name, code)
 		}
+	}
+}
+
+// A heartbeat's resources and running versions replace the node's last
+// report; zero memory is no measurement, and a failed write keeps the
+// heartbeat's readiness.
+func TestHeartbeatNodeReport(t *testing.T) {
+	e := setup(t)
+	a := e.ca.issue(t, "node-a", false)
+	c := e.client(&a)
+	url := e.url + "/internal/v1/nodes/" + nodeA + "/heartbeat"
+	digest := strings.Repeat("ab", 32)
+	h := Heartbeat{Ready: true, ProxyGeneration: 1, ActiveJobs: 3, QueueDepth: 1, RSSBytes: 64 << 20,
+		ActiveVersions: []ActiveVersion{{PolicyID: pol, VersionID: ver, BundleDigest: digest, ContentHash: strings.Repeat("cd", 32)}}}
+	if code, _ := do(t, c, "POST", url, h); code != 204 {
+		t.Fatalf("heartbeat: %d", code)
+	}
+	read := func() (*int64, *int64, *int64, string) {
+		t.Helper()
+		var jobs, queue, memory *int64
+		var versions string
+		if err := e.pool.QueryRow(ctx, "SELECT active_jobs, queue_depth, rss_bytes, versions::text FROM node_reports WHERE node_id=$1", nodeA).
+			Scan(&jobs, &queue, &memory, &versions); err != nil {
+			t.Fatal(err)
+		}
+		return jobs, queue, memory, versions
+	}
+	want := `[{"policy_id": "` + pol + `", "version_id": "` + ver + `", "bundle_digest": "` + digest + `"}]`
+	if jobs, queue, memory, versions := read(); jobs == nil || *jobs != 3 || *queue != 1 || *memory != 64<<20 || versions != want {
+		t.Fatalf("stored %v %v %v %s", jobs, queue, memory, versions)
+	}
+	// A rejected heartbeat leaves the last report as it was.
+	bad := h
+	bad.RSSBytes = -1
+	if code, _ := do(t, c, "POST", url, bad); code != 400 {
+		t.Fatalf("negative memory: %d", code)
+	}
+	if _, _, memory, _ := read(); memory == nil || *memory != 64<<20 {
+		t.Fatal("a rejected heartbeat changed the report")
+	}
+	// An engine that does not measure sends zeros: no resources, not idle.
+	old := h
+	old.ActiveJobs, old.QueueDepth, old.RSSBytes, old.ActiveVersions = 0, 0, 0, []ActiveVersion{}
+	if code, _ := do(t, c, "POST", url, old); code != 204 {
+		t.Fatalf("unmeasured heartbeat: %d", code)
+	}
+	if jobs, queue, memory, versions := read(); jobs != nil || queue != nil || memory != nil || versions != "[]" {
+		t.Fatalf("unmeasured stored as %v %v %v %s", jobs, queue, memory, versions)
+	}
+	// A failing report write keeps readiness, the event report, and the
+	// traffic counters.
+	if _, err := e.pool.Exec(ctx, `CREATE FUNCTION fail_node_report() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'report refused'; END $$;
+		CREATE TRIGGER fail_node_report BEFORE INSERT OR UPDATE ON node_reports FOR EACH ROW EXECUTE FUNCTION fail_node_report()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE nodes SET ready=false, last_seen_at=NULL WHERE id=$1`, nodeA); err != nil {
+		t.Fatal(err)
+	}
+	buckets := make([]int64, len(nodeproto.LatencyBounds)+1)
+	buckets[0] = 2
+	h.BootID = "00000000-0000-4000-8000-0000000b0074"
+	h.Events = &nodeproto.EventOutput{Queued: 1}
+	h.Traffic = []nodeproto.RouteTraffic{{RouteID: route, VersionID: ver, Requests: 2, LatencyBuckets: buckets}}
+	if code, _ := do(t, c, "POST", url, h); code != 204 {
+		t.Fatalf("heartbeat with a failing report: %d", code)
+	}
+	var ready, seen bool
+	var events, traffic int
+	if err := e.pool.QueryRow(ctx, `SELECT ready, last_seen_at IS NOT NULL, (SELECT count(*) FROM node_event_output WHERE node_id=$1), (SELECT count(*) FROM node_traffic WHERE node_id=$1)
+		FROM nodes WHERE id=$1`, nodeA).Scan(&ready, &seen, &events, &traffic); err != nil {
+		t.Fatal(err)
+	}
+	if !ready || !seen || events != 1 || traffic != 1 {
+		t.Fatalf("after a failed report: ready %v seen %v events %d traffic %d", ready, seen, events, traffic)
+	}
+	if jobs, _, _, _ := read(); jobs != nil {
+		t.Fatal("the failed write changed the report")
 	}
 }
 

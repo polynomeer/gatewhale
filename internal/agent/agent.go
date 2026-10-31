@@ -63,6 +63,9 @@ type Config struct {
 	// Events, when set with Traffic, supplies the security event queue
 	// state heartbeats carry (ADR028).
 	Events func() *nodeproto.EventOutput
+	// Resources, when set, supplies the inspections running and waiting
+	// and the engine's memory in bytes for the heartbeat.
+	Resources func() (activeJobs, queueDepth, memoryBytes int64)
 }
 
 // Agent applies delivery commands to one node.
@@ -541,6 +544,9 @@ func (a *Agent) flushAcks(ctx context.Context) error {
 // Heartbeat reports readiness and the active versions.
 func (a *Agent) Heartbeat(ctx context.Context) error {
 	hb := *a.status.Load()
+	if a.cfg.Resources != nil {
+		hb.ActiveJobs, hb.QueueDepth, hb.RSSBytes = a.cfg.Resources()
+	}
 	if a.cfg.Traffic != nil {
 		hb.BootID, hb.Traffic = a.cfg.Traffic()
 		if a.cfg.Events != nil {

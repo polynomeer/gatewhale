@@ -342,6 +342,22 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		if err := tx.RecordHeartbeat(r.Context(), nodeOf(r), h.Ready, h.ProxyGeneration, len(h.ActiveVersions)); err != nil {
 			return err
 		}
+		// Resources and running versions are for display only; a failed
+		// write never costs the heartbeat its readiness. A running engine
+		// always holds memory, so zero means an engine that does not
+		// measure, not an idle one.
+		var report storage.NodeReport
+		if h.RSSBytes > 0 {
+			report.Resources = &storage.Resources{ActiveJobs: h.ActiveJobs, QueueDepth: h.QueueDepth, MemoryBytes: h.RSSBytes}
+		}
+		for _, v := range h.ActiveVersions {
+			report.Versions = append(report.Versions, storage.ReportedVersion{PolicyID: v.PolicyID, VersionID: v.VersionID, BundleDigest: v.BundleDigest})
+		}
+		if err := tx.RecordNodeReport(r.Context(), nodeOf(r), report); errors.Is(err, storage.ErrNodeReport) {
+			s.log.Warn("node report not recorded", slog.String("node_id", nodeOf(r)), slog.String("error", err.Error()))
+		} else if err != nil {
+			return err
+		}
 		// The last report replaces the previous one; a heartbeat without it
 		// clears it, so an older engine is shown as not reporting. A failed
 		// write never costs the heartbeat its readiness (ADR028).

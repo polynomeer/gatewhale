@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -212,6 +213,10 @@ func run(args []string) error {
 			return traffic.Snapshot(active)
 		}
 		cfg.Events = events.Output
+		memoryNow := extproc.NodeMemory(cgroupDir)
+		cfg.Resources = func() (int64, int64, int64) {
+			return int64(slots.InUse()), int64(slots.Waiting()), int64(min(memoryNow(), math.MaxInt64))
+		}
 		cfg.SetReady(false)
 		nodeAgent = agent.New(cfg)
 		if err := nodeAgent.Restore(); err != nil {
