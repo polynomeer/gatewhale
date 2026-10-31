@@ -8,7 +8,7 @@ import { diffPolicy } from "../ui/diff";
 import { CollectionStatus, lagText } from "./Collection";
 import { DeploymentScreen, DeploymentsScreen, rollbackCandidate, Steps } from "./Deployments";
 import { decisionLabel, EventsScreen, ExceptionDraft, targetOf } from "./Events";
-import { NodesScreen } from "./Nodes";
+import { NodeDetail, NodesScreen, policyRows } from "./Nodes";
 import { OverviewScreen } from "./Overview";
 import { VersionStrip } from "./Policies";
 import { TrafficPanels } from "./Traffic";
@@ -118,8 +118,8 @@ describe("screens", () => {
     setToken("tok");
     const now = Date.parse("2026-10-15T01:00:00Z");
     const nodes: NodeStatus[] = [
-      { id: n1, name: "fresh", proxy_generation: 1, last_seen_at: "2026-10-15T00:59:55Z", ready: true, assigned_site_ids: [siteA], active_versions: [] },
-      { id: n2, name: "stale", proxy_generation: 1, last_seen_at: "2026-10-15T00:50:00Z", ready: true, assigned_site_ids: [siteA], active_versions: [] },
+      { id: n1, name: "fresh", proxy_generation: 1, last_seen_at: "2026-10-15T00:59:55Z", ready: true, assigned_site_ids: [siteA], active_versions: [], report: null, deliveries: [] },
+      { id: n2, name: "stale", proxy_generation: 1, last_seen_at: "2026-10-15T00:50:00Z", ready: true, assigned_site_ids: [siteA], active_versions: [], report: null, deliveries: [] },
     ];
     serve((url) => (url.startsWith("/v1/nodes") ? json({ items: nodes, next_cursor: null }) : undefined));
     render(<NodesScreen now={now} />);
@@ -301,7 +301,7 @@ describe("design (S7-01)", () => {
     const mk = (id: string, no: number): PolicyVersion => ({ id, site_id: siteA, policy_id: "p", version_no: no, content: { site_id: siteA, route_id: route, mode: "block" },
       content_hash: "a".repeat(64), created_at: "2026-10-15T00:00:00Z", created_by: "otto" });
     const running = (id: string, version: string): NodeStatus => ({ id, name: id, proxy_generation: 1, last_seen_at: "2026-10-15T00:00:00Z", ready: true,
-      assigned_site_ids: [siteA], active_versions: [{ policy_id: "p", version_id: version, content_hash: "a".repeat(64) }] });
+      assigned_site_ids: [siteA], active_versions: [{ policy_id: "p", version_id: version, content_hash: "a".repeat(64), bundle_digest: null }], report: null, deliveries: [] });
     const quiet = { ...running("e3e3e3e3-0000-4000-8000-0000000000e3", v2), last_seen_at: "2026-10-14T23:50:00Z" };
     serve((url) => (url === `/v1/nodes?site_id=${siteA}&limit=200` ? json({ items: [running(n1, v2), running(n2, v2), quiet], next_cursor: null }) : undefined));
     render(<VersionStrip versions={[mk(v2, 2), mk(v1, 1)]} current={v1} now={Date.parse("2026-10-15T00:00:10Z")} />);
@@ -330,7 +330,7 @@ describe("design (S7-01)", () => {
   it("shows a stale node tile and an empty event stream honestly on the overview", async () => {
     setToken("tok");
     const site = { id: siteA, name: "a", hostname: "a.example", proxy_generation: 1, routes: [], created_at: "2026-10-15T00:00:00Z" };
-    const node: NodeStatus = { id: n1, name: "quiet", proxy_generation: 1, last_seen_at: "2026-10-15T00:50:00Z", ready: true, assigned_site_ids: [siteA], active_versions: [] };
+    const node: NodeStatus = { id: n1, name: "quiet", proxy_generation: 1, last_seen_at: "2026-10-15T00:50:00Z", ready: true, assigned_site_ids: [siteA], active_versions: [], report: null, deliveries: [] };
     serve((url) => {
       if (url === "/v1/sites?limit=200") return json({ items: [site], next_cursor: null });
       if (url === "/v1/nodes?limit=200") return json({ items: [node], next_cursor: null });
@@ -497,5 +497,86 @@ describe("event collection (S7-03c)", () => {
     expect(lagText(0.2)).toBe("1초 미만");
     expect(lagText(-0.3)).toBe("1초 미만");
     expect(lagText(75)).toBe("75초");
+  });
+});
+
+describe("node detail (S7-04c)", () => {
+  const digest = "d".repeat(64);
+  const now = Date.parse("2026-10-15T01:00:00Z");
+  const base = (over: Partial<NodeStatus> = {}): NodeStatus => ({
+    id: n1, name: "edge-1", proxy_generation: 3, last_seen_at: "2026-10-15T00:59:58Z", ready: true, assigned_site_ids: [siteA],
+    active_versions: [{ policy_id: "p1", version_id: v1, content_hash: "a".repeat(64), bundle_digest: digest }],
+    report: { reported_at: "2026-10-15T00:59:58Z", resources: { active_jobs: 2, queue_depth: 1, memory_bytes: 50 * 1048576 },
+      versions: [{ policy_id: "p1", version_id: v1, bundle_digest: digest }] },
+    deliveries: [], ...over,
+  });
+  const delivery = (over: Partial<NodeStatus["deliveries"][number]> = {}): NodeStatus["deliveries"][number] => ({
+    policy_id: "p1", site_id: siteA, deployment_id: failed.id, deployment_state: "SUCCEEDED", desired_version_id: v1, active_version_id: v1,
+    phase: "active", reason_code: null, updated_at: "2026-10-15T00:30:00Z", ...over,
+  });
+  const label = (n: NodeStatus) => policyRows(n).map((r) => `${r.tone}:${r.label}`);
+
+  it("names each policy's state from the deployment, the ACK, and the engine report", () => {
+    expect(label(base({ deliveries: [delivery()] }))).toEqual(["ok:일치"]);
+    expect(label(base())).toEqual(["ok:일치(이 노드 배포 기록 없음)"]);
+    expect(label(base({ deliveries: [delivery({ deployment_state: "FAILED", desired_version_id: v2, active_version_id: null, phase: "rejected", reason_code: "compile_failed" })] })))
+      .toEqual(["fail:거부: 규칙 컴파일 실패"]);
+    expect(label(base({ deliveries: [delivery({ deployment_state: "CANARY", desired_version_id: v2, active_version_id: null, phase: "prepared" })] })))
+      .toEqual(["wait:적용 중(준비 완료)"]);
+    // A stopped deployment that never reached this node is not its failure.
+    expect(label(base({ deliveries: [delivery({ deployment_state: "CANCELLED", desired_version_id: v2, active_version_id: null, phase: "pending" })] })))
+      .toEqual(["neutral:배포 취소로 목표 미적용, 이전 버전 유지"]);
+    expect(label(base({ deliveries: [delivery({ deployment_state: "FAILED" })] }))).toEqual(["ok:일치(멈춘 배포의 목표, 부분 적용)"]);
+    expect(label(base({ deliveries: [delivery({ phase: "prepared" })] }))).toEqual(["fail:배포 성공 기록과 노드 단계(준비 완료)가 다름"]);
+    expect(label(base({ deliveries: [delivery({ phase: "rejected", reason_code: "brand_new" })] }))).toEqual(["fail:거부: brand_new"]);
+    expect(label(base({ deliveries: [delivery({ phase: "rejected" })] }))).toEqual(["fail:거부: 사유 없음"]);
+    // The engine runs something else than it acknowledged.
+    const other = base();
+    other.report!.versions = [{ policy_id: "p1", version_id: v2, bundle_digest: digest }];
+    expect(label(other)).toEqual(["fail:불일치: 활성 ACK와 엔진 보고의 버전이 다름"]);
+    const missing = base();
+    missing.report!.versions = [];
+    expect(label(missing)).toEqual(["fail:불일치: 활성 ACK와 엔진 보고의 버전이 다름"]);
+    const digestOnly = base();
+    digestOnly.report!.versions = [{ policy_id: "p1", version_id: v1, bundle_digest: "e".repeat(64) }];
+    expect(label(digestOnly)).toEqual(["fail:불일치: 활성 ACK와 엔진 보고의 번들 digest가 다름"]);
+    // A report from before the last acknowledgement is waited for.
+    const early = base({ deliveries: [delivery({ desired_version_id: v2, active_version_id: v2, updated_at: "2026-10-15T00:59:59Z" })] });
+    early.active_versions[0]!.version_id = v2;
+    expect(label(early)).toEqual(["wait:엔진 보고 대기(ACK 이후 보고 전)"]);
+    const noDigest = base();
+    noDigest.active_versions[0]!.bundle_digest = null;
+    expect(label(noDigest)).toEqual(["neutral:버전 일치(ACK digest 기록 없음)"]);
+    // A stale node's rows are its last state, never current.
+    expect(label(base()).length).toBe(1);
+    expect(policyRows(base(), true).map((r) => `${r.tone}:${r.label}`)).toEqual(["stale:마지막 보고: 일치(이 노드 배포 기록 없음)"]);
+    expect(label(base({ deliveries: [delivery({ desired_version_id: v2 })] }))).toEqual(["fail:불일치: 최근 배포 목표와 활성 버전이 다름"]);
+    // Without a report nothing is called a match.
+    expect(label(base({ report: null }))).toEqual(["neutral:엔진 보고 없음, 일치 확인 불가"]);
+  });
+
+  it("opens a node's detail with resources, versions, and the refusal cause", async () => {
+    setToken("tok");
+    const node = base({ deliveries: [delivery({ deployment_state: "FAILED", desired_version_id: v2, active_version_id: null, phase: "rejected", reason_code: "invalid_signature" })] });
+    serve((url) => (url.startsWith("/v1/nodes?") ? json({ items: [node], next_cursor: null }) : undefined));
+    render(<NodesScreen now={now} />);
+    fireEvent.click(await screen.findByRole("button", { name: "보기" }));
+    const detail = screen.getByRole("region", { name: "노드 edge-1" });
+    expect(detail.textContent).toContain("50 MiB");
+    expect(detail.textContent).toContain("거부: 번들 서명 검증 실패");
+    expect(detail.textContent).toContain(digest.slice(0, 8));
+    expect(detail.textContent).toContain("다른 사이트의 처리도");
+    expect(screen.getByRole("button", { name: "보기" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("does not show resources an engine did not measure, or a stale node as current", () => {
+    render(<NodeDetail node={base({ last_seen_at: "2026-10-15T00:50:00Z", report: { reported_at: "2026-10-15T00:50:00Z", resources: null, versions: [] } })} now={now} />);
+    const detail = screen.getByRole("region", { name: "노드 edge-1" });
+    expect(detail.textContent).toContain("엔진이 측정하지 않음");
+    expect(detail.textContent).toContain("지금 상태가 아닙니다");
+    expect(detail.textContent).not.toContain("MiB");
+    cleanup();
+    render(<NodeDetail node={base({ report: null, active_versions: [] })} now={now} />);
+    expect(screen.getByRole("region", { name: "노드 edge-1" }).textContent).toContain("볼 수 있는 정책 기록이 없습니다");
   });
 });

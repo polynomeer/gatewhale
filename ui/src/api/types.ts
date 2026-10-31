@@ -100,7 +100,31 @@ export interface NodeStatus {
   last_seen_at: string | null;
   ready: boolean;
   assigned_site_ids: string[];
-  active_versions: { policy_id: string; version_id: string; content_hash: string }[];
+  // Acknowledged active versions (node_policy_state).
+  active_versions: { policy_id: string; version_id: string; content_hash: string; bundle_digest: string | null }[];
+  // The node's last heartbeat report, display only; null before the first.
+  report: NodeReport | null;
+  // The node's row in the latest deployment of each policy that targeted it.
+  deliveries: NodeDelivery[];
+}
+
+export interface NodeReport {
+  reported_at: string;
+  // Null when the engine did not measure them.
+  resources: { active_jobs: number; queue_depth: number; memory_bytes: number } | null;
+  versions: { policy_id: string; version_id: string; bundle_digest: string }[];
+}
+
+export interface NodeDelivery {
+  policy_id: string;
+  site_id: string;
+  deployment_id: string;
+  deployment_state: "CREATED" | "PREPARING" | "CANARY" | "ROLLING_OUT" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+  desired_version_id: string;
+  active_version_id: string | null;
+  phase: "pending" | "prepared" | "active" | "rejected";
+  reason_code: string | null;
+  updated_at: string;
 }
 
 export interface MatchedRule {
