@@ -1,12 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Deployment, EventCollection, MatchedRule, NodeStatus, PolicyVersion, TrafficSummary } from "../api/types";
+import type { DeliveryRecord, Deployment, EventCollection, MatchedRule, NodeStatus, PolicyVersion, TrafficSummary } from "../api/types";
 import { App } from "../App";
 import { getToken, setToken } from "../auth/session";
 import { parseRoute } from "../router";
+import { short } from "../ui/common";
 import { diffPolicy } from "../ui/diff";
 import { CollectionStatus, lagText } from "./Collection";
-import { DeploymentScreen, DeploymentsScreen, rollbackCandidate, Steps } from "./Deployments";
+import { CommandCell, DeploymentScreen, DeploymentsScreen, rollbackCandidate, Steps } from "./Deployments";
 import { decisionLabel, EventsScreen, ExceptionDraft, targetOf } from "./Events";
 import { NodeDetail, NodesScreen, policyRows } from "./Nodes";
 import { OverviewScreen } from "./Overview";
@@ -44,8 +45,8 @@ const failed: Deployment = {
   validation_id: "00000000-0000-4000-8000-0000000000f1", kind: "rollout", rollback_of: null, state: "FAILED", failure_reason: "node_rejected",
   partially_applied: true, created_at: "2026-10-15T00:00:00Z", reason: "roll out the second version",
   nodes: [
-    { node_id: n1, desired_version_id: v2, active_version_id: v2, phase: "active", reason_code: null, updated_at: "2026-10-15T00:01:00Z" },
-    { node_id: n2, desired_version_id: v2, active_version_id: v1, phase: "rejected", reason_code: "compile_failed", updated_at: "2026-10-15T00:01:00Z" },
+    { node_id: n1, desired_version_id: v2, active_version_id: v2, phase: "active", reason_code: null, updated_at: "2026-10-15T00:01:00Z", stage: "canary" },
+    { node_id: n2, desired_version_id: v2, active_version_id: v1, phase: "rejected", reason_code: "compile_failed", updated_at: "2026-10-15T00:01:00Z", stage: "rollout" },
   ],
 };
 
@@ -578,5 +579,99 @@ describe("node detail (S7-04c)", () => {
     cleanup();
     render(<NodeDetail node={base({ report: null, active_versions: [] })} now={now} />);
     expect(screen.getByRole("region", { name: "노드 edge-1" }).textContent).toContain("볼 수 있는 정책 기록이 없습니다");
+  });
+});
+
+describe("deployment stages (S7-05b)", () => {
+  const now = Date.parse("2026-10-15T00:10:00Z");
+  const rec = (command: "prepare" | "activate", issued: string, deadline: string, ack: DeliveryRecord["ack"] = null): DeliveryRecord => ({
+    command, generation: command === "prepare" ? 1 : 2, issued_at: issued, deadline_at: deadline, ack,
+  });
+
+  it("groups nodes by stage with their command and acknowledgement times", async () => {
+    setToken("tok");
+    const d: Deployment = {
+      ...failed, state: "CANARY", failure_reason: null, partially_applied: false,
+      nodes: [
+        { ...failed.nodes[0]!, phase: "prepared", active_version_id: v1, stage: "canary",
+          history: [rec("prepare", "2026-10-15T00:00:00Z", "2026-10-15T00:05:00Z", { phase: "prepared", received_at: "2026-10-15T00:00:03Z", reason_code: null }),
+            rec("activate", "2026-10-15T00:01:00Z", "2026-10-15T00:20:00Z")] },
+        { ...failed.nodes[1]!, phase: "prepared", reason_code: null, stage: "rollout",
+          history: [rec("prepare", "2026-10-15T00:00:00Z", "2026-10-15T00:05:00Z", { phase: "prepared", received_at: "2026-10-15T00:00:04Z", reason_code: null })] },
+      ],
+    };
+    serve((url) => (url === `/v1/deployments/${d.id}` ? json(d) : url.startsWith("/v1/deployments?") ? json({ items: [d], next_cursor: null }) : undefined));
+    render(<DeploymentScreen deploymentId={d.id} now={now} />);
+    const canary = await screen.findByRole("region", { name: /1단계 카나리/ });
+    expect(canary.textContent).toContain(short(n1));
+    expect(canary.textContent).toContain("준비 ACK");
+    expect(canary.querySelector(".badge-ok")).not.toBeNull();
+    expect(canary.textContent).toContain("ACK 대기");
+    const rollout = screen.getByRole("region", { name: /2단계 확대/ });
+    expect(rollout.textContent).toContain(short(n2));
+    expect(rollout.textContent).toContain("보내지 않음");
+    expect(document.body.textContent).toContain("확대 일시정지는 지원하지 않습니다");
+  });
+
+  it("marks an overdue command and a refusal with its reason, never as acknowledged", () => {
+    render(<CommandCell records={[rec("activate", "2026-10-15T00:00:00Z", "2026-10-15T00:05:00Z")]} command="activate" now={now} open />);
+    expect(document.body.textContent).toContain("기한 지남, ACK 없음");
+    expect(document.body.textContent).not.toMatch(/(준비|활성) ACK/);
+    cleanup();
+    // An ended deployment withdrew the command: not the node's failure.
+    render(<CommandCell records={[rec("activate", "2026-10-15T00:00:00Z", "2026-10-15T00:05:00Z")]} command="activate" now={now} open={false} />);
+    expect(document.body.textContent).toContain("배포 종료로 명령 철회");
+    expect(document.body.textContent).not.toContain("기한 지남");
+    cleanup();
+    // An acknowledgement after the deadline did not count.
+    render(
+      <CommandCell
+        records={[rec("prepare", "2026-10-15T00:00:00Z", "2026-10-15T00:05:00Z", { phase: "prepared", received_at: "2026-10-15T00:05:01Z", reason_code: null })]}
+        command="prepare"
+        now={now}
+        open={false}
+      />,
+    );
+    expect(document.body.textContent).toContain("기한 후 준비 ACK, 배포에 반영 안 됨");
+    expect(document.body.querySelector(".badge-ok")).toBeNull();
+    cleanup();
+    render(
+      <CommandCell
+        records={[rec("activate", "2026-10-15T00:01:00Z", "2026-10-15T00:05:00Z", { phase: "rejected", received_at: "2026-10-15T00:01:02Z", reason_code: null })]}
+        command="activate"
+        now={now}
+        open
+      />,
+    );
+    expect(document.body.textContent).toContain("거부 ACK");
+    expect(document.body.textContent).toContain("사유 없음");
+    cleanup();
+    render(<CommandCell records={[]} command="activate" now={now} open />);
+    expect(document.body.textContent).toContain("보내지 않음");
+    cleanup();
+    render(
+      <CommandCell
+        records={[rec("prepare", "2026-10-15T00:00:00Z", "2026-10-15T00:05:00Z"), rec("prepare", "2026-10-15T00:06:00Z", "2026-10-15T00:11:00Z",
+          { phase: "rejected", received_at: "2026-10-15T00:06:02Z", reason_code: "self_test_failed" })]}
+        command="prepare"
+        now={now}
+        open
+      />,
+    );
+    expect(document.body.textContent).toContain("거부 ACK");
+    expect(document.body.textContent).toContain("정상 요청 자체 시험 실패");
+    expect(document.body.textContent).toContain("(2회)");
+    cleanup();
+    render(<CommandCell records={undefined} command="prepare" now={now} open />);
+    expect(document.body.textContent).toContain("기록 없음");
+  });
+
+  it("says a single-node deployment has no canary judgement", async () => {
+    setToken("tok");
+    const d: Deployment = { ...failed, nodes: [{ ...failed.nodes[0]!, history: [] }] };
+    serve((url) => (url === `/v1/deployments/${d.id}` ? json(d) : url.startsWith("/v1/deployments?") ? json({ items: [d], next_cursor: null }) : undefined));
+    render(<DeploymentScreen deploymentId={d.id} now={now} />);
+    expect((await screen.findByRole("region", { name: /1단계 카나리/ })).textContent).toContain("카나리 효과가 없습니다");
+    expect(screen.queryByRole("region", { name: /2단계 확대/ })).toBeNull();
   });
 });

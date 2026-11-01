@@ -75,6 +75,19 @@ export interface DeploymentNode {
   phase: "pending" | "prepared" | "active" | "rejected";
   reason_code: string | null;
   updated_at: string;
+  // The first node in ID order is the canary (docs/05 section 7).
+  stage: "canary" | "rollout";
+  // Set on a single deployment only: commands sent and acknowledgements
+  // received, in command order, on the control server's clock.
+  history?: DeliveryRecord[];
+}
+
+export interface DeliveryRecord {
+  command: "prepare" | "activate";
+  generation: number;
+  issued_at: string;
+  deadline_at: string;
+  ack: { phase: "prepared" | "active" | "rejected"; received_at: string; reason_code: string | null } | null;
 }
 
 export interface Deployment {

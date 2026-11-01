@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { APIError, newIdempotencyKey, send, type Problem } from "../api/client";
-import type { Deployment, DeploymentNode, Page, Policy } from "../api/types";
+import type { DeliveryRecord, Deployment, DeploymentNode, Page, Policy } from "../api/types";
 import { useApi } from "../api/useApi";
 import { Badge, Link, LoadView, ProblemMessage, short, Time, type Tone } from "../ui/common";
+import { rejectLabels, useTicking } from "./Nodes";
 
 const running = new Set(["CREATED", "PREPARING", "CANARY", "ROLLING_OUT"]);
 
@@ -156,8 +157,15 @@ function DeploymentContext({ deployment: d }: { deployment: Deployment }) {
   );
 }
 
-export function DeploymentScreen({ deploymentId }: { deploymentId: string }) {
+export function DeploymentScreen({ deploymentId, now: fixedNow }: { deploymentId: string; now?: number }) {
   const [load, reload] = useApi<Deployment>(`/v1/deployments/${deploymentId}`);
+  // A running deployment is read again every few seconds; an ended one is
+  // not.
+  const live = load.kind === "data" && running.has(load.data.state);
+  const tick = useCallback(() => {
+    if (live) reload();
+  }, [live, reload]);
+  const now = useTicking(tick, fixedNow);
   const policyQuery = load.kind === "data" ? `/v1/deployments?site_id=${load.data.site_id}&policy_id=${load.data.policy_id}&limit=50` : null;
   const [history] = useApi<Page<Deployment>>(policyQuery);
   return (
@@ -181,45 +189,131 @@ export function DeploymentScreen({ deploymentId }: { deploymentId: string }) {
               <DeploymentContext deployment={d} />
               <p>사유: {d.reason}</p>
             </section>
-            <section className="panel">
-              <div className="table-wrap">
-                <table>
-                  <caption>노드(첫 노드가 카나리)</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">노드</th>
-                      <th scope="col">상태</th>
-                      <th scope="col">목표 버전</th>
-                      <th scope="col">실행 중인 버전</th>
-                      <th scope="col">갱신</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {d.nodes.map((n, i) => (
-                      <tr key={n.node_id}>
-                        <td>
-                          <code>{short(n.node_id)}</code>
-                          {i === 0 ? " (카나리)" : ""}
-                        </td>
-                        <td>
-                          <Badge tone={nodeTone(n)}>{nodeState(n)}</Badge>
-                        </td>
-                        <td>{short(n.desired_version_id)}</td>
-                        <td>{n.active_version_id ? short(n.active_version_id) : "보고 없음"}</td>
-                        <td>
-                          <Time value={n.updated_at} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+            <StageGroups deployment={d} now={now} />
             <RollbackForm deployment={d} candidate={rollbackCandidate(d, history.kind === "data" ? history.data.items : [])} />
           </>
         )}
       </LoadView>
     </section>
+  );
+}
+
+const ackLabels = { prepared: "준비 ACK", active: "활성 ACK", rejected: "거부 ACK" } as const;
+
+// CommandCell shows the latest command of one kind sent to a node and its
+// acknowledgement. A command without one waits until its deadline while
+// the deployment runs, is overdue after it, and is withdrawn once the
+// deployment ends; an acknowledgement after the deadline did not count. It
+// is never shown as acknowledged without one.
+export function CommandCell({ records, command, now, open }: { records: DeliveryRecord[] | undefined; command: DeliveryRecord["command"]; now: number; open: boolean }) {
+  if (!records) return <span className="muted">기록 없음</span>;
+  const sent = records.filter((r) => r.command === command);
+  const last = sent[sent.length - 1];
+  if (!last) return <span className="muted">보내지 않음</span>;
+  const again = sent.length > 1 ? ` (${sent.length}회)` : "";
+  if (!last.ack) {
+    const [tone, text]: [Tone, string] = !open
+      ? ["neutral", "배포 종료로 명령 철회, ACK 없음"]
+      : now >= Date.parse(last.deadline_at)
+        ? ["fail", "기한 지남, ACK 없음"]
+        : ["wait", "ACK 대기"];
+    return (
+      <span>
+        보냄 <Time value={last.issued_at} />
+        {again} · <Badge tone={tone}>{text}</Badge> 기한 <Time value={last.deadline_at} />
+      </span>
+    );
+  }
+  const a = last.ack;
+  // Both times are the control server's clock.
+  const late = Date.parse(a.received_at) >= Date.parse(last.deadline_at);
+  const tone: Tone = late ? "neutral" : a.phase === "rejected" ? "fail" : "ok";
+  return (
+    <span>
+      보냄 <Time value={last.issued_at} />
+      {again} · <Badge tone={tone}>{late ? `기한 후 ${ackLabels[a.phase]}, 배포에 반영 안 됨` : ackLabels[a.phase]}</Badge> <Time value={a.received_at} />
+      {a.phase === "rejected" ? ` ${a.reason_code ? (rejectLabels[a.reason_code] ?? a.reason_code) : "사유 없음"}` : ""}
+    </span>
+  );
+}
+
+// StageGroups lists the deployment's nodes by rollout stage: the canary
+// first, then the nodes it gates, each with its prepare and activate
+// command and acknowledgement times (docs/08 section 1).
+export function StageGroups({ deployment: d, now }: { deployment: Deployment; now: number }) {
+  const open = running.has(d.state);
+  const groups = [
+    {
+      key: "canary",
+      title: "1단계 카나리",
+      nodes: d.nodes.filter((n) => n.stage === "canary"),
+      note:
+        d.nodes.length === 1
+          ? "노드가 하나라 카나리 효과가 없습니다. 이 노드가 곧 전체 배포이며 관측창 판단은 지연 비교 없이 합니다."
+          : "카나리가 관측창 판단을 통과해야 다음 단계로 넓힙니다.",
+    },
+    { key: "rollout", title: "2단계 확대", nodes: d.nodes.filter((n) => n.stage === "rollout"), note: "준비 명령은 카나리와 함께 받고, 활성 명령은 카나리 판단을 통과한 뒤 받습니다." },
+    { key: "unknown", title: "단계 미상", nodes: d.nodes.filter((n) => n.stage !== "canary" && n.stage !== "rollout"), note: "응답에 단계가 없는 노드입니다." },
+  ];
+  return (
+    <>
+      {groups.map((g) => {
+        if (g.nodes.length === 0) return null;
+        return (
+          <section key={g.key} className="panel" aria-labelledby={`stage-${g.key}`}>
+            <div className="panel-head">
+              <h3 id={`stage-${g.key}`}>
+                {g.title} <small>노드 {g.nodes.length}개</small>
+              </h3>
+            </div>
+            <p className="muted">{g.note}</p>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">노드</th>
+                    <th scope="col">상태</th>
+                    <th scope="col">목표 버전</th>
+                    <th scope="col">실행 중인 버전</th>
+                    <th scope="col">준비 명령과 ACK</th>
+                    <th scope="col">활성 명령과 ACK</th>
+                    <th scope="col">갱신</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {g.nodes.map((n) => (
+                    <tr key={n.node_id}>
+                      <td>
+                        <code>{short(n.node_id)}</code>
+                      </td>
+                      <td>
+                        <Badge tone={nodeTone(n)}>{nodeState(n)}</Badge>
+                      </td>
+                      <td>{short(n.desired_version_id)}</td>
+                      <td>{n.active_version_id ? short(n.active_version_id) : "보고 없음"}</td>
+                      <td>
+                        <CommandCell records={n.history} command="prepare" now={now} open={open} />
+                      </td>
+                      <td>
+                        <CommandCell records={n.history} command="activate" now={now} open={open} />
+                      </td>
+                      <td>
+                        <Time value={n.updated_at} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+      })}
+      <p className="muted">
+        보낸 시각, 기한, ACK 수신 시각은 제어 서버 기준입니다. 기한 지남은 이 브라우저의 시계로 판단하며 진행 중인 배포는 10초마다 다시 조회합니다. 확대 일시정지는
+        지원하지 않습니다. 준비 명령은 활성 정책을 바꾸지 않고 번들 검증, 컴파일, 정상 요청 자체 시험을 요청하며, 활성 명령은 자체 시험을 다시 거쳐 활성 정책 교체를
+        요청합니다.
+      </p>
+    </>
   );
 }
 
