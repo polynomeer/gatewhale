@@ -27,7 +27,7 @@
 | GET /v1/validations/{validation_id} | viewer 이상입니다 | 검증 상태와 보고서입니다 |
 | POST /v1/deployments | operator 이상입니다 | 검증된 버전 배포를 시작합니다 |
 | GET /v1/deployments | 해당 사이트 viewer 이상입니다 | 사이트의 배포 목록이며 policy_id로 좁힐 수 있습니다 |
-| GET /v1/deployments/{deployment_id} | viewer 이상입니다 | 단계와 노드별 ACK입니다 |
+| GET /v1/deployments/{deployment_id} | viewer 이상입니다 | 단계와 노드별 ACK입니다. S7-05a부터 노드마다 확대 단계(노드 ID 순 첫 노드가 canary, 나머지 rollout)와 보낸 명령 및 ACK의 제어 서버 기준 시각 이력을 담습니다. 목록 조회에는 단계만 있고 이력은 없습니다 |
 | POST /v1/deployments/{deployment_id}/rollback | operator 이상입니다 | 명시한 이전 버전으로 새 배포를 만듭니다 |
 | GET /v1/security-events | viewer 이상입니다 | 사이트 및 기간별 보안 이벤트입니다 |
 | GET /v1/sites/{site_id}/traffic | 해당 사이트 viewer 이상입니다 | heartbeat 계수로 만든 요청, 차단, 탐지 전용 차단 대상, 거부, 검사 미완료, 엔진 오류 수의 합계와 분 또는 시간 구간 계열입니다(ADR027) |

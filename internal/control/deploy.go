@@ -322,15 +322,42 @@ type DeploymentView struct {
 	Reason           string     `json:"reason"`
 }
 
-// NodeView is one target node's progress.
+// NodeView is one target node's progress. Stage is the node's rollout
+// stage: the first node in ID order is the canary (docs/05 section 7).
+// History is set on a single deployment only.
 type NodeView struct {
-	NodeID           string    `json:"node_id"`
-	DesiredVersionID string    `json:"desired_version_id"`
-	ActiveVersionID  *string   `json:"active_version_id"`
-	Phase            string    `json:"phase"`
-	ReasonCode       *string   `json:"reason_code"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	NodeID           string            `json:"node_id"`
+	DesiredVersionID string            `json:"desired_version_id"`
+	ActiveVersionID  *string           `json:"active_version_id"`
+	Phase            string            `json:"phase"`
+	ReasonCode       *string           `json:"reason_code"`
+	UpdatedAt        time.Time         `json:"updated_at"`
+	Stage            string            `json:"stage"`
+	History          *[]DeliveryRecord `json:"history,omitempty"`
 }
+
+// DeliveryRecord is one command sent to a node and its acknowledgement,
+// null until the node acknowledges it. Times are the control server's.
+type DeliveryRecord struct {
+	Command    string     `json:"command"`
+	Generation int64      `json:"generation"`
+	IssuedAt   time.Time  `json:"issued_at"`
+	DeadlineAt time.Time  `json:"deadline_at"`
+	Ack        *AckRecord `json:"ack"`
+}
+
+// AckRecord is a node's acknowledgement of a command.
+type AckRecord struct {
+	Phase      string    `json:"phase"`
+	ReceivedAt time.Time `json:"received_at"`
+	ReasonCode *string   `json:"reason_code"`
+}
+
+// Rollout stages of a target node.
+const (
+	StageCanary  = "canary"
+	StageRollout = "rollout"
+)
 
 // CreateDeployment starts a rollout of a version whose validation passed
 // for the same content (docs/07 section 3). One deployment per policy may
@@ -399,7 +426,7 @@ func (s *Service) CreateDeployment(ctx context.Context, a Actor, key string, in 
 		}
 		return deploymentView(row), nil
 	})
-	return out, err
+	return withStages(out), err
 }
 
 // GetDeployment returns a deployment and its nodes.
@@ -409,12 +436,23 @@ func (s *Service) GetDeployment(ctx context.Context, id string) (DeploymentView,
 		return out, ErrNotFound
 	}
 	err := s.store.InTx(ctx, func(tx *storage.Tx) error {
+		// One snapshot, so a node's phase and its acknowledgements agree.
+		if err := tx.RepeatableRead(ctx); err != nil {
+			return err
+		}
 		row, err := tx.GetDeployment(ctx, id)
 		if errors.Is(err, storage.ErrNotFound) {
 			return ErrNotFound
 		}
-		out = deploymentView(row)
-		return err
+		if err != nil {
+			return err
+		}
+		history, err := tx.DeploymentHistory(ctx, id)
+		if err != nil {
+			return err
+		}
+		out = withHistory(deploymentView(row), history)
+		return nil
 	})
 	return out, err
 }
@@ -422,12 +460,52 @@ func (s *Service) GetDeployment(ctx context.Context, id string) (DeploymentView,
 func deploymentView(d storage.DeploymentRow) DeploymentView {
 	v := DeploymentView{ID: d.ID, SiteID: d.SiteID, PolicyID: d.PolicyID, VersionID: d.VersionID, ValidationID: d.ValidationID,
 		Kind: d.Kind, RollbackOf: d.RollbackOf, State: d.State, FailureReason: d.FailureReason, CreatedAt: d.CreatedAt.UTC(), Reason: d.Reason, Nodes: []NodeView{}}
-	for _, n := range d.Nodes {
+	// d.Nodes is in node ID order, as the rollout worker reads it.
+	for i, n := range d.Nodes {
 		if d.State == "FAILED" && (n.Phase == "active" || d.ActivationIssued) {
 			v.PartiallyApplied = true
 		}
+		stage := StageRollout
+		if i == 0 {
+			stage = StageCanary
+		}
 		v.Nodes = append(v.Nodes, NodeView{NodeID: n.NodeID, DesiredVersionID: n.DesiredVersionID, ActiveVersionID: n.ActiveVersionID,
-			Phase: n.Phase, ReasonCode: n.ReasonCode, UpdatedAt: n.UpdatedAt.UTC()})
+			Phase: n.Phase, ReasonCode: n.ReasonCode, UpdatedAt: n.UpdatedAt.UTC(), Stage: stage})
+	}
+	return v
+}
+
+// withStages names the stage of nodes in a response stored before stages
+// existed, so an idempotent replay after an upgrade still has them; the
+// stored nodes are in node ID order.
+func withStages(v DeploymentView) DeploymentView {
+	for i := range v.Nodes {
+		if v.Nodes[i].Stage == "" {
+			v.Nodes[i].Stage = StageRollout
+			if i == 0 {
+				v.Nodes[i].Stage = StageCanary
+			}
+		}
+	}
+	return v
+}
+
+// withHistory adds each node's commands and acknowledgements.
+func withHistory(v DeploymentView, records []storage.DeliveryRecord) DeploymentView {
+	by := map[string][]DeliveryRecord{}
+	for _, r := range records {
+		rec := DeliveryRecord{Command: r.Command, Generation: r.Generation, IssuedAt: r.IssuedAt.UTC(), DeadlineAt: r.DeadlineAt.UTC()}
+		if r.AckPhase != nil && r.AckReceivedAt != nil {
+			rec.Ack = &AckRecord{Phase: *r.AckPhase, ReceivedAt: r.AckReceivedAt.UTC(), ReasonCode: r.AckReason}
+		}
+		by[r.NodeID] = append(by[r.NodeID], rec)
+	}
+	for i := range v.Nodes {
+		h := by[v.Nodes[i].NodeID]
+		if h == nil {
+			h = []DeliveryRecord{}
+		}
+		v.Nodes[i].History = &h
 	}
 	return v
 }
@@ -569,7 +647,7 @@ func (s *Service) CreateRollback(ctx context.Context, a Actor, key, deploymentID
 		}
 		return deploymentView(row), nil
 	})
-	return out, err
+	return withStages(out), err
 }
 
 // sameProxyGeneration refuses target nodes that do not serve the site's

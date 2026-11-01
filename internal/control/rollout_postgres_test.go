@@ -97,16 +97,18 @@ func (r rollout) ack(t *testing.T, node, phase, result string) {
 		t.Fatalf("no %s command for %s: %v", phase, node, err)
 	}
 	var reason *string
+	payload := []byte(`{"reason_code":null}`)
 	if result == "rejected" {
 		code := "compile_failed"
 		reason = &code
+		payload = []byte(`{"reason_code":"compile_failed"}`)
 	}
 	err := r.svc.store.InTx(ctx, func(tx *storage.Tx) error {
 		d, err := tx.NodeDelivery(ctx, node, delivery)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.RecordAck(ctx, d, node, result, fmt.Sprintf("%064x", time.Now().UnixNano()), []byte(`{}`)); err != nil {
+		if _, err := tx.RecordAck(ctx, d, node, result, fmt.Sprintf("%064x", time.Now().UnixNano()), payload); err != nil {
 			return err
 		}
 		_, err = tx.ApplyAck(ctx, d, node, result, reason)
@@ -188,6 +190,44 @@ func TestRolloutThroughCanaryToSuccess(t *testing.T) {
 	// prepare, canary, canary_result, roll_out, succeed
 	if transitions != 5 {
 		t.Fatalf("%d worker audit records, want 5", transitions)
+	}
+}
+
+// A single deployment names each node's stage and lists its commands with
+// their acknowledgements; a list leaves the history out.
+func TestDeploymentStagesAndHistory(t *testing.T) {
+	r := newRollout(t, 3)
+	drain(t, r.svc)
+	for _, n := range r.nodes {
+		r.ack(t, n, "prepare", "prepared")
+		r.heartbeat(t, n)
+	}
+	if r.advance(t) != 1 || r.state(t).State != "CANARY" {
+		t.Fatalf("not at the canary: %s", r.state(t).State)
+	}
+	st := r.state(t)
+	if len(st.Nodes) != 3 || st.Nodes[0].Stage != StageCanary || st.Nodes[1].Stage != StageRollout || st.Nodes[2].Stage != StageRollout ||
+		st.Nodes[0].NodeID > st.Nodes[1].NodeID {
+		t.Fatalf("stages: %+v", st.Nodes)
+	}
+	canary := *st.Nodes[0].History
+	if len(canary) != 2 || canary[0].Command != "prepare" || canary[0].Ack == nil || canary[0].Ack.Phase != "prepared" ||
+		canary[0].Ack.ReceivedAt.Before(canary[0].IssuedAt) || canary[1].Command != "activate" || canary[1].Ack != nil ||
+		canary[1].Generation <= canary[0].Generation || !canary[1].DeadlineAt.After(canary[1].IssuedAt) {
+		t.Fatalf("canary history: %+v", canary)
+	}
+	if h := *st.Nodes[1].History; len(h) != 1 || h[0].Command != "prepare" || h[0].Ack == nil {
+		t.Fatalf("rollout node history: %+v", h)
+	}
+	// A refusal keeps its reason in the history.
+	r.ack(t, st.Nodes[0].NodeID, "activate", "rejected")
+	canary = *r.state(t).Nodes[0].History
+	if a := canary[1].Ack; a == nil || a.Phase != "rejected" || a.ReasonCode == nil || *a.ReasonCode != "compile_failed" {
+		t.Fatalf("refused activation: %+v", canary[1])
+	}
+	page, err := r.svc.ListDeployments(ctx, r.siteID, "", 10, "")
+	if err != nil || len(page.Items) != 1 || page.Items[0].Nodes[0].History != nil || page.Items[0].Nodes[0].Stage != StageCanary {
+		t.Fatalf("list: %v %+v", err, page.Items)
 	}
 }
 

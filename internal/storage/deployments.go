@@ -136,6 +136,37 @@ func (t *Tx) DeploymentDeliveries(ctx context.Context, deploymentID string) ([]I
 	return out, mapErr(rows.Err())
 }
 
+// DeliveryRecord is one command issued for a deployment and the node's
+// acknowledgement of it, if any.
+type DeliveryRecord struct {
+	NodeID, Command      string
+	Generation           int64
+	IssuedAt, DeadlineAt time.Time
+	AckPhase, AckReason  *string
+	AckReceivedAt        *time.Time
+}
+
+// DeploymentHistory returns the deployment's commands with their
+// acknowledgements, per node in issue order. Times are the server's.
+func (t *Tx) DeploymentHistory(ctx context.Context, deploymentID string) ([]DeliveryRecord, error) {
+	rows, err := t.tx.Query(ctx, `SELECT d.node_id, d.phase, d.generation, d.created_at, d.deadline_at, a.phase, a.payload->>'reason_code', a.received_at
+		FROM node_deliveries d LEFT JOIN node_acks a ON a.delivery_id = d.delivery_id AND a.node_id = d.node_id
+		WHERE d.deployment_id=$1 ORDER BY d.node_id, d.generation`, deploymentID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	var out []DeliveryRecord
+	for rows.Next() {
+		var r DeliveryRecord
+		if err := rows.Scan(&r.NodeID, &r.Command, &r.Generation, &r.IssuedAt, &r.DeadlineAt, &r.AckPhase, &r.AckReason, &r.AckReceivedAt); err != nil {
+			return nil, mapErr(err)
+		}
+		out = append(out, r)
+	}
+	return out, mapErr(rows.Err())
+}
+
 // NodeStatus is a node's last heartbeat as the server recorded it.
 type NodeStatus struct {
 	Ready          bool
@@ -148,6 +179,13 @@ func (t *Tx) NodeSeen(ctx context.Context, nodeID string) (NodeStatus, error) {
 	var st NodeStatus
 	err := t.tx.QueryRow(ctx, `SELECT ready, active_policies, last_seen_at FROM nodes WHERE id=$1`, nodeID).Scan(&st.Ready, &st.ActivePolicies, &st.LastSeen)
 	return st, mapErr(err)
+}
+
+// RepeatableRead makes the rest of the transaction read one snapshot. It
+// must come before the transaction's first query.
+func (t *Tx) RepeatableRead(ctx context.Context) error {
+	_, err := t.tx.Exec(ctx, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`)
+	return mapErr(err)
 }
 
 // Now returns the database clock, which deadlines and heartbeats use.

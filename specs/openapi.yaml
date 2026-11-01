@@ -2343,6 +2343,18 @@ components:
         updated_at:
           type: string
           format: date-time
+        stage:
+          description: 확대 단계입니다. 노드 ID 순 첫 노드가 카나리이며 배포 작업자가 같은 규칙을 씁니다(docs/05 7절).
+          type: string
+          enum:
+          - canary
+          - rollout
+        history:
+          description: 이 노드에 보낸 명령과 ACK를 명령 순서로 담습니다. 시각은 제어 서버 기준입니다. 배포 하나를 조회할 때만 있고 목록에는 없습니다.
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryRecord'
+          maxItems: 1000
       required:
       - node_id
       - desired_version_id
@@ -2350,6 +2362,55 @@ components:
       - phase
       - reason_code
       - updated_at
+      - stage
+    DeliveryRecord:
+      type: object
+      additionalProperties: false
+      properties:
+        command:
+          type: string
+          enum:
+          - prepare
+          - activate
+        generation:
+          type: integer
+          minimum: 1
+        issued_at:
+          type: string
+          format: date-time
+        deadline_at:
+          type: string
+          format: date-time
+        ack:
+          description: 노드의 ACK이며 아직 없으면 null입니다.
+          type:
+          - object
+          - 'null'
+          additionalProperties: false
+          properties:
+            phase:
+              type: string
+              enum:
+              - prepared
+              - active
+              - rejected
+            received_at:
+              type: string
+              format: date-time
+            reason_code:
+              type:
+              - string
+              - 'null'
+          required:
+          - phase
+          - received_at
+          - reason_code
+      required:
+      - command
+      - generation
+      - issued_at
+      - deadline_at
+      - ack
     Deployment:
       type: object
       additionalProperties: false

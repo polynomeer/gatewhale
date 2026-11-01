@@ -500,9 +500,24 @@ func TestReadEndpointsForTheUI(t *testing.T) {
 	}
 	assertProblem(t, e.do(t, "GET", "/v1/nodes?site_id="+sites[0], vera, "", nil), 403, "forbidden")
 
-	// Deployments of a site: the two made for the node view above.
-	if r := e.do(t, "GET", "/v1/deployments?site_id="+sites[0], root, "", nil); r.status != 200 || len(r.body["items"].([]any)) != 2 {
+	// Deployments of a site: the two made for the node view above. A list
+	// names each node's stage without its history; one deployment has the
+	// history, empty before any command.
+	r = e.do(t, "GET", "/v1/deployments?site_id="+sites[0], root, "", nil)
+	if r.status != 200 || len(r.body["items"].([]any)) != 2 {
 		t.Fatalf("deployments: %d %s", r.status, r.rawBody)
+	}
+	listed := r.body["items"].([]any)[0].(map[string]any)["nodes"].([]any)[0].(map[string]any)
+	if _, has := listed["history"]; has || listed["stage"] != "canary" {
+		t.Fatalf("listed node: %v", listed)
+	}
+	r = e.do(t, "GET", "/v1/deployments/00000000-0000-4000-8000-0000000000d9", vera, "", nil)
+	one, _ := r.body["nodes"].([]any)
+	if r.status != 200 || len(one) != 1 {
+		t.Fatalf("deployment: %d %s", r.status, r.rawBody)
+	}
+	if h, has := one[0].(map[string]any)["history"].([]any); !has || len(h) != 0 || one[0].(map[string]any)["stage"] != "canary" {
+		t.Fatalf("deployment node: %v", one[0])
 	}
 	assertProblem(t, e.do(t, "GET", "/v1/deployments", root, "", nil), 404, "not_found")
 	// mallory's own site with site A's policy: missing, like a policy that
