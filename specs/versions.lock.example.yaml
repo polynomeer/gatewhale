@@ -12,5 +12,11 @@ crs_commit: null
 crs_tree_sha256: null
 go_ftw_version: null
 postgres_image_digest: null
+ibm_plex_sans_kr_version: null
+ibm_plex_sans_kr_archive_sha256: null
+ibm_plex_sans_kr_files_sha256: null
+ibm_plex_mono_version: null
+ibm_plex_mono_archive_sha256: null
+ibm_plex_mono_files_sha256: null
 validated_at: null
 validation_report_sha256: null

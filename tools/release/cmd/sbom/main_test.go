@@ -76,6 +76,62 @@ func TestImageComponentRequiresDigest(t *testing.T) {
 	}
 }
 
+// The font hash covers every WOFF2 file by name and content, so a changed,
+// added, or removed font fails the lock check (ADR029).
+func TestFontFilesHashSeesEveryFile(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := fontFilesHash(dir); err == nil {
+		t.Fatal("a directory without fonts was accepted")
+	}
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("A-Regular.woff2", "a")
+	write("LICENSE.txt", "OFL")
+	first, err := fontFilesHash(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("LICENSE.txt", "changed")
+	if h, _ := fontFilesHash(dir); h != first {
+		t.Fatal("the license text changed the font hash; it is reviewed separately")
+	}
+	write("A-Regular.woff", "x")
+	if _, err := fontFilesHash(dir); err == nil {
+		t.Fatal("an unexpected font file was accepted")
+	}
+	os.Remove(filepath.Join(dir, "A-Regular.woff"))
+	write("A-Regular.woff2", "b")
+	changed, _ := fontFilesHash(dir)
+	write("A-Regular.woff2", "a")
+	write("B-Medium.woff2", "c")
+	added, _ := fontFilesHash(dir)
+	if changed == first || added == first || added == changed {
+		t.Fatalf("hashes %s %s %s", first, changed, added)
+	}
+}
+
+// The vendored UI fonts match deploy/versions.lock.yaml, so make check
+// fails when a font file changes without its lock (ADR029).
+func TestVendoredFontsMatchTheLock(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "..")
+	lock, err := readLock(filepath.Join(root, "deploy", "versions.lock.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir, key := range map[string]string{"ibm-plex-sans-kr": "ibm_plex_sans_kr_files_sha256", "ibm-plex-mono": "ibm_plex_mono_files_sha256"} {
+		got, err := fontFilesHash(filepath.Join(root, "ui", "src", "fonts", dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != lock[key] {
+			t.Errorf("%s: files sha256 %s, locked %s", dir, got, lock[key])
+		}
+	}
+}
+
 func writeLicense(t *testing.T, dir, text string) string {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte(text), 0o644); err != nil {

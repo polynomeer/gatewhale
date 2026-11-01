@@ -8,6 +8,24 @@
     ],
     "license": "Apache-2.0"
   },
+  "font:ibm-plex-mono": {
+    "license": "OFL-1.1",
+    "files": [
+      {
+        "name": "LICENSE.txt",
+        "sha256": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
+      }
+    ]
+  },
+  "font:ibm-plex-sans-kr": {
+    "license": "OFL-1.1",
+    "files": [
+      {
+        "name": "LICENSE.txt",
+        "sha256": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
+      }
+    ]
+  },
   "go:github.com/cncf/xds/go": {
     "files": [
       {

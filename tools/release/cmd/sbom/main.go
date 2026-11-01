@@ -26,6 +26,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -329,7 +330,8 @@ func integrityHash(sri string) (hash, error) {
 	return hash{Alg: name, Content: hex.EncodeToString(raw)}, nil
 }
 
-// pinnedComponents are the CRS and images recorded in deploy/versions.lock.yaml.
+// pinnedComponents are the CRS, the UI fonts, and the images recorded in
+// deploy/versions.lock.yaml.
 func pinnedComponents(root string) ([]component, error) {
 	lock, err := readLock(filepath.Join(root, "deploy", "versions.lock.yaml"))
 	if err != nil {
@@ -374,6 +376,48 @@ func pinnedComponents(root string) ([]component, error) {
 		},
 		Dir: filepath.Join(root, "third_party", "coreruleset"),
 	}}
+	for _, f := range []struct {
+		key, name, npmName, dir, versionKey, archiveKey, filesKey string
+	}{
+		{"font:ibm-plex-sans-kr", "IBM Plex Sans KR", "@ibm/plex-sans-kr", "ibm-plex-sans-kr", "ibm_plex_sans_kr_version", "ibm_plex_sans_kr_archive_sha256", "ibm_plex_sans_kr_files_sha256"},
+		{"font:ibm-plex-mono", "IBM Plex Mono", "@ibm/plex-mono", "ibm-plex-mono", "ibm_plex_mono_version", "ibm_plex_mono_archive_sha256", "ibm_plex_mono_files_sha256"},
+	} {
+		version, err := need(f.versionKey)
+		if err != nil {
+			return nil, err
+		}
+		archive, err := need(f.archiveKey)
+		if err != nil {
+			return nil, err
+		}
+		files, err := need(f.filesKey)
+		if err != nil {
+			return nil, err
+		}
+		dir := filepath.Join(root, "ui", "src", "fonts", f.dir)
+		got, err := fontFilesHash(dir)
+		if err != nil {
+			return nil, err
+		}
+		if got != files {
+			return nil, fmt.Errorf("%s: font files sha256 %s, locked %s; review the fonts again (ADR029)", f.key, got, files)
+		}
+		comps = append(comps, component{
+			Key:     f.key,
+			Type:    "file",
+			Name:    f.name,
+			Version: version,
+			// The release tag (@ibm/plex-mono@2.5.0) is the purl version, so
+			// its @ and / are percent-encoded.
+			PURL:   "pkg:github/ibm/plex@" + strings.ReplaceAll(url.PathEscape(f.npmName+"@"+version), "@", "%40"),
+			Hashes: []hash{{Alg: "SHA-256", Content: archive}},
+			Properties: []property{
+				{Name: "gatewhale:font_files_sha256", Value: files},
+				{Name: "gatewhale:distribution", Value: "unmodified WOFF2 files vendored in ui/src/fonts/" + f.dir + " and served with the management UI; the hash is the release archive's"},
+			},
+			Dir: dir,
+		})
+	}
 	for _, img := range []struct {
 		key, ref, version string
 	}{
@@ -387,6 +431,42 @@ func pinnedComponents(root string) ([]component, error) {
 		comps = append(comps, c)
 	}
 	return comps, nil
+}
+
+// fontFilesHash is the SHA-256 of the sorted "name sha256" lines of the
+// WOFF2 files in dir, so adding, removing, or changing a font file shows.
+// The directory may hold only WOFF2 files and LICENSE.txt, which is
+// reviewed on its own.
+func fontFilesHash(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	var names []string
+	for _, e := range entries {
+		switch {
+		case e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".woff2"):
+			names = append(names, filepath.Join(dir, e.Name()))
+		case e.Type().IsRegular() && e.Name() == "LICENSE.txt":
+		default:
+			return "", fmt.Errorf("%s: unexpected %s; only WOFF2 files and LICENSE.txt belong here", dir, e.Name())
+		}
+	}
+	if len(names) == 0 {
+		return "", fmt.Errorf("%s: no WOFF2 files", dir)
+	}
+	sort.Strings(names)
+	var lines strings.Builder
+	for _, n := range names {
+		b, err := os.ReadFile(n)
+		if err != nil {
+			return "", err
+		}
+		sum := sha256.Sum256(b)
+		fmt.Fprintf(&lines, "%s %x\n", filepath.Base(n), sum)
+	}
+	sum := sha256.Sum256([]byte(lines.String()))
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // imageComponent describes an image referenced by digest. Its license files

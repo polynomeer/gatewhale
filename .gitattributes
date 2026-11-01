@@ -1,0 +1,4 @@
+# Vendored fonts and their licenses are kept byte for byte; their hashes
+# are pinned in deploy/versions.lock.yaml and tools/release/licenses.json
+# (ADR029).
+ui/src/fonts/** -text

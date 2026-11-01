@@ -34,6 +34,7 @@
 | 컨테이너 이미지 취약점 검사를 통과했고 예외가 만료 전입니다 | `make trivy-tool`, `make imagescan`(ADR026) | 미실행 |
 | SBOM을 만들었습니다 | `make sbom`의 dist/release/sbom.cdx.json | 미실행 |
 | 제3자 고지가 의존성과 일치합니다 | `make notices-check` | 미실행 |
+| 관리 화면 글꼴이 잠금 파일의 해시와 일치하고 릴리스 산출물에 THIRD_PARTY_NOTICES(SIL OFL 1.1 원문 포함)가 들어 있습니다(ADR029) | `make check`의 TestVendoredFontsMatchTheLock, `make notices-check`, 산출물 확인 | 미실행 |
 | LICENSE, NOTICE, THIRD_PARTY_NOTICES가 릴리스 산출물에 들어 있습니다 | 산출물 목록 검토 | 미실행 |
 
 ## 4 보안 검토

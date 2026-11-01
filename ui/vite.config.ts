@@ -9,6 +9,9 @@ export default defineConfig({
   build: {
     outDir: "dist",
     sourcemap: false,
+    // Never inline assets as data: URIs; the CSP allows fonts and images
+    // from this origin only (ADR029).
+    assetsInlineLimit: 0,
   },
   test: {
     environment: "jsdom",

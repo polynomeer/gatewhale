@@ -35,7 +35,8 @@ func Handler(files fs.FS, cfg Config) (http.Handler, error) {
 	configJSON, _ := json.Marshal(cfg)
 	// The UI talks only to this origin and to the identity provider's
 	// origin (discovery and token endpoints).
-	csp := "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
+	// Fonts are the self-hosted Plex files of ADR029.
+	csp := "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; " +
 		"connect-src 'self' " + issuer.Scheme + "://" + issuer.Host + "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +64,11 @@ func Handler(files fs.FS, cfg Config) (http.Handler, error) {
 					h.Set("Cache-Control", "public, max-age=31536000, immutable")
 				} else {
 					h.Set("Cache-Control", "no-cache")
+				}
+				// Go's built-in types lack WOFF2, and a minimal image has no
+				// system mime table (ADR029).
+				if path.Ext(name) == ".woff2" {
+					h.Set("Content-Type", "font/woff2")
 				}
 				http.ServeFileFS(w, r, files, name)
 				return

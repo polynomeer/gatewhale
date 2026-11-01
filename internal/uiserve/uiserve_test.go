@@ -13,6 +13,7 @@ var files = fstest.MapFS{
 	"index.html":        {Data: []byte("<html>index</html>")},
 	"assets/app-123.js": {Data: []byte("console.log(1)")},
 	"assets/sub/x.txt":  {Data: []byte("x")},
+	"assets/f-1.woff2":  {Data: []byte("wOF2font")},
 }
 
 var cfg = Config{Issuer: "https://idp.example/realm", ClientID: "gatewhale-ui", Scope: "openid"}
@@ -36,13 +37,16 @@ func TestServesUIWithStrictHeaders(t *testing.T) {
 		t.Fatalf("asset: %d %q %v", resp.StatusCode, body, resp.Header)
 	}
 	csp := resp.Header.Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self' https://idp.example;", "frame-ancestors 'none'"} {
+	for _, want := range []string{"default-src 'none'", "script-src 'self'", "font-src 'self';", "connect-src 'self' https://idp.example;", "frame-ancestors 'none'"} {
 		if !strings.Contains(csp, want) {
 			t.Errorf("CSP %q lacks %q", csp, want)
 		}
 	}
 	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Referrer-Policy") != "no-referrer" {
 		t.Errorf("headers %v", resp.Header)
+	}
+	if resp, _ := get(t, h, "GET", "/ui/assets/f-1.woff2"); resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "font/woff2" {
+		t.Fatalf("font: %d %v", resp.StatusCode, resp.Header)
 	}
 	resp, body = get(t, h, "GET", "/ui/config.json")
 	if resp.StatusCode != 200 || body != `{"issuer":"https://idp.example/realm","client_id":"gatewhale-ui","scope":"openid"}` {
