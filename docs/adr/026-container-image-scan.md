@@ -44,6 +44,19 @@ ADR021의 govulncheck는 GateWhale의 Go 모듈과 표준 라이브러리만 봅
   - PostgreSQL 이미지 digest가 바뀌었습니다. Makefile, deploy/multinode, deploy/idp, deploy/versions.lock.yaml이 해당됩니다.
   - Go 도구 체인 go1.26.10은 전체 시험 묶음으로 다시 확인합니다.
 
+## 갱신(2026-12-20, S7-08)
+
+v0.1.0 출시 재검증에서 새로 공개된 취약점으로 검사가 다시 실패했습니다. 사용자가 새 이미지 두 개의 다운로드와 아래 예외를 허용했습니다.
+
+- Go 도구 체인을 go1.26.12로, golang.org/x/net을 v0.64.0으로 올려 GateWhale 이미지의 HIGH가 0건이 되었습니다.
+- Envoy를 v1.39.6(sha256:1fde8efe…)으로, PostgreSQL을 17.12(sha256:84962f84…)로 바꿨습니다.
+- 두 계열의 최신 이미지에도 남은 8건을 2027-01-31 만료 예외로 더했습니다. 운영체제 패키지는 purl로 해당 패키지에만 적용합니다.
+  - CVE-2026-109518(apt): Envoy 컨테이너는 apt를 실행하지 않습니다.
+  - CVE-2026-136270(glibc): 컨테이너 안에서 setuid 프로그램의 환경 변수를 조작해야 합니다. Envoy는 setuid가 아니며 그런 프로그램을 띄우지 않습니다.
+  - CVE-2026-124747(busybox wget): PostgreSQL 컨테이너는 내려받기를 하지 않습니다.
+  - CVE-2026-97044, 97047, 97048, 97049, 97053(gosu의 표준 라이브러리): 기존 gosu 예외와 같은 이유입니다.
+- 결과는 reports/s7_release_reverification.md에 있습니다.
+
 ## 되돌리기와 후속 작업
 
 예외 만료(2027-01-31) 전에 상위 postgres 이미지의 gosu 재빌드 여부를 확인하고 digest를 올립니다. Trivy를 올릴 때는 같은 방식으로 체크섬을 고정합니다.

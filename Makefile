@@ -6,7 +6,7 @@ GOFILES = $(shell find . -name '*.go' -not -path './vendor/*')
 
 .PHONY: help fmt fmt-check vet test check-imports check-specs check build-linux envoy-validate envoy-render dev-up dev-down dev-logs vet-integration test-integration integration-suite fuzz test-differential test-postgres test-multinode ui-install ui-check ftw-tool test-crs perf vuln-tool vulncheck sbom notices-check trivy-tool imagescan perf-reference test-memory test-events test-ack-times test-idp test-soak
 
-ENVOY_IMAGE = envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
+ENVOY_IMAGE = envoyproxy/envoy:v1.39.6@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed
 COMPOSE = docker compose -f deploy/dev/compose.yaml
 # Container binaries target the local Docker host architecture.
 LINUX_ARCH ?= $(shell $(GO) env GOARCH)
@@ -127,7 +127,7 @@ test-idp: ## Sign in to the API, CLI, and UI flow with a local Dex OIDC provider
 
 FUZZTIME ?= 30s
 
-POSTGRES_IMAGE = postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
+POSTGRES_IMAGE = postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
 
 test-postgres: ## Run storage tests against a disposable PostgreSQL from the pinned image
 	@docker rm -f gatewhale-test-pg >/dev/null 2>&1 || true

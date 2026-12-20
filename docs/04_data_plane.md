@@ -6,7 +6,7 @@
 
 요청 헤더는 SEND, 본문은 BUFFERED로 설정하며 응답 검사 단계는 SKIP과 NONE으로 둡니다. 요청 트레일러는 SEND로 받아 미지원 입력으로 거부합니다. failure_mode_allow, observability_mode, allow_mode_override는 모두 false로 둡니다. disable_immediate_response는 false로 두어 차단 응답이 유효하게 작동해야 합니다. 이 설정 조각은 `examples/envoy-ext-proc.fragment.yaml`에 제공합니다. 전체 운영 설정은 아니며 버전별 설정 검증이 필요합니다. [S01][S02]
 
-HTTP 1.1 하위 연결의 http_protocol_options는 enable_trailers를 true로 둡니다. 고정한 Envoy v1.39.4의 기본값은 선언하지 않은 요청 트레일러를 조용히 버리고 본문을 원본으로 전달하므로 ext_proc가 트레일러를 받아 거부할 수 없습니다. S0-07 시험에서 이 동작을 관측했습니다.
+HTTP 1.1 하위 연결의 http_protocol_options는 enable_trailers를 true로 둡니다. Envoy v1.39 계열(v1.39.4에서 관측)의 기본값은 선언하지 않은 요청 트레일러를 조용히 버리고 본문을 원본으로 전달하므로 ext_proc가 트레일러를 받아 거부할 수 없습니다. S0-07 시험에서 이 동작을 관측했습니다.
 
 탐지 전용 모드는 Envoy의 observability_mode와 다릅니다. GateWhale의 탐지 전용도 필수 검사와 오류 처리를 기다립니다. 메시지마다 대응하는 처리 응답을 정확히 한 번 보내며, 본문을 기다리기 위해 헤더 응답을 무기한 보류하지 않습니다. BUFFERED 상태에서 그런 구현은 본문 전달과의 교착을 만들 수 있습니다.
 

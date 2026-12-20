@@ -18,7 +18,7 @@ x-engine-common: &engine-common
     init: { condition: service_completed_successfully }
 
 x-envoy-common: &envoy-common
-  image: envoyproxy/envoy:v1.39.4@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
+  image: envoyproxy/envoy:v1.39.6@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed
   command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info", "--file-flush-interval-msec", "100"]
 
 services:
@@ -27,7 +27,7 @@ services:
   # agents' cache volumes. Only the control plane holds the signing key; a
   # node holds the CA, the trust store, and its own certificate and key.
   init:
-    image: postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     entrypoint: ["sh", "-ec"]
     command:
       - |
@@ -50,7 +50,7 @@ services:
     network_mode: none
 
   postgres:
-    image: postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     environment:
       POSTGRES_HOST_AUTH_METHOD: trust
     # Published on loopback so the test can seed sites and nodes.
@@ -203,7 +203,7 @@ services:
 
   # Empties node B's agent cache for the T20 step.
   wipe-cache-b:
-    image: postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     profiles: [tools]
     entrypoint: ["sh", "-ec", "rm -rf /cache/* /cache/.[!.]*; echo entries=$$(ls -A /cache | wc -l)"]
     volumes:

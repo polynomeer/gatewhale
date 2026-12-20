@@ -30,24 +30,24 @@ Components
 - github.com/tidwall/match v1.1.1 (MIT)
 - github.com/tidwall/pretty v1.2.1 (MIT)
 - github.com/valllabh/ocsf-schema-golang v1.0.3 (Apache-2.0)
-- golang.org/x/net v0.60.0 (BSD-3-Clause)
+- golang.org/x/net v0.64.0 (BSD-3-Clause)
 - golang.org/x/oauth2 v0.36.0 (BSD-3-Clause)
-- golang.org/x/sync v0.23.0 (BSD-3-Clause)
-- golang.org/x/sys v0.48.0 (BSD-3-Clause)
-- golang.org/x/text v0.42.0 (BSD-3-Clause)
+- golang.org/x/sync v0.25.0 (BSD-3-Clause)
+- golang.org/x/sys v0.50.0 (BSD-3-Clause)
+- golang.org/x/text v0.44.0 (BSD-3-Clause)
 - google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa (Apache-2.0)
 - google.golang.org/grpc v1.83.2 (Apache-2.0)
 - google.golang.org/protobuf v1.36.11 (BSD-3-Clause)
 - rsc.io/binaryregexp v0.2.0 (BSD-3-Clause)
-- stdlib go1.26.10 (BSD-3-Clause)
+- stdlib go1.26.12 (BSD-3-Clause)
 - react 19.3.0 (MIT)
 - react-dom 19.3.0 (MIT)
 - scheduler 0.28.0 (MIT)
 - github.com/coreruleset/coreruleset b9818c3718bc75b99403aed6c4b23773004c5412 (Apache-2.0)
 - IBM Plex Sans KR 1.1.0 (OFL-1.1)
 - IBM Plex Mono 2.5.0 (OFL-1.1)
-- envoyproxy/envoy v1.39.4 (Apache-2.0)
-- library/postgres sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb (PostgreSQL)
+- envoyproxy/envoy v1.39.6 (Apache-2.0)
+- library/postgres sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325 (PostgreSQL)
 
 License and notice texts
 ========================
@@ -1647,12 +1647,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------
 Applies to:
-  golang.org/x/net v0.60.0 (LICENSE)
+  golang.org/x/net v0.64.0 (LICENSE)
   golang.org/x/oauth2 v0.36.0 (LICENSE)
-  golang.org/x/sync v0.23.0 (LICENSE)
-  golang.org/x/sys v0.48.0 (LICENSE)
-  golang.org/x/text v0.42.0 (LICENSE)
-  stdlib go1.26.10 (LICENSE)
+  golang.org/x/sync v0.25.0 (LICENSE)
+  golang.org/x/sys v0.50.0 (LICENSE)
+  golang.org/x/text v0.44.0 (LICENSE)
+  stdlib go1.26.12 (LICENSE)
 ----------------------------------------------------------------
 
 Copyright 2009 The Go Authors.

@@ -1,4 +1,4 @@
-# GateWhale S0 development proxy for Envoy v1.39.4 (deploy/versions.lock.yaml).
+# GateWhale S0 development proxy for Envoy v1.39.6 (deploy/versions.lock.yaml).
 # Development only: plain HTTP on a loopback-published port.
 #
 # Invariants this file carries (docs/04):

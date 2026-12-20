@@ -1,0 +1,219 @@
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags no_fs_access -trimpath -o bin/linux/gatewhale-engine ./cmd/gatewhale-engine
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o bin/linux/recording-origin ./tests/origin/cmd/recording-origin
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags no_fs_access -trimpath -o bin/linux/gatewhale-control ./cmd/gatewhale-control
+envoy-render: message_timeout 0.200s
+Compose can now delegate builds to bake for better performance.
+ To do so, set COMPOSE_BAKE=true.
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [control internal] load build definition from Dockerfile.control
+#1 transferring dockerfile: 271B done
+#1 DONE 0.0s
+
+#2 [origin internal] load build definition from Dockerfile.origin
+#2 transferring dockerfile: 269B done
+#2 DONE 0.0s
+
+#3 [engine-a internal] load build definition from Dockerfile.engine
+#3 transferring dockerfile: 268B done
+#3 DONE 0.0s
+
+#4 [engine-b internal] load build definition from Dockerfile.engine
+#4 transferring dockerfile: 268B done
+#4 DONE 0.0s
+
+#5 [control internal] load .dockerignore
+#5 transferring context: 91B done
+#5 DONE 0.0s
+
+#6 [origin internal] load .dockerignore
+#6 transferring context: 91B done
+#6 DONE 0.0s
+
+#7 [engine-a internal] load .dockerignore
+#7 transferring context: 91B done
+#7 DONE 0.0s
+
+#8 [engine-b internal] load .dockerignore
+#8 transferring context: 91B done
+#8 DONE 0.0s
+
+#9 [control internal] load build context
+#9 ...
+
+#10 [origin internal] load build context
+#10 transferring context: 8.15MB 0.2s done
+#10 DONE 0.3s
+
+#11 [origin 1/1] COPY bin/linux/recording-origin /recording-origin
+#11 CACHED
+
+#9 [control internal] load build context
+#9 ...
+
+#12 [origin] exporting to image
+#12 exporting layers done
+#12 exporting manifest sha256:818f28939fde44ace25aa968a520b09aa5d2b1500673aee525b65230c8310979 0.0s done
+#12 exporting config sha256:0d4935e087bcc6859a0ba339965cb877075bd2bb9d01fde8df914caedd6c9e9a 0.0s done
+#12 exporting attestation manifest sha256:9b3fda01fc3e87f26a9b5e052b571f12ef38012a437eedadf8e408a327be2da1 0.1s done
+#12 exporting manifest list sha256:70280599f35741eb000aac935da8571d4ad1d31e0ea70dcd2315404a2fa693f3 0.1s done
+#12 naming to docker.io/gatewhale/recording-origin:dev 0.1s done
+#12 unpacking to docker.io/gatewhale/recording-origin:dev 0.0s done
+#12 DONE 0.3s
+
+#13 [engine-a internal] load build context
+#13 transferring context: 32.47MB 0.7s done
+#13 DONE 0.7s
+
+#14 [engine-a 1/1] COPY bin/linux/gatewhale-engine /gatewhale-engine
+#14 CACHED
+
+#9 [control internal] load build context
+#9 ...
+
+#14 [engine-b 1/1] COPY bin/linux/gatewhale-engine /gatewhale-engine
+#14 CACHED
+
+#15 [engine-b internal] load build context
+#15 transferring context: 32.47MB 0.8s done
+#15 DONE 0.9s
+
+#9 [control internal] load build context
+#9 transferring context: 30.50MB 1.2s done
+#9 DONE 1.2s
+
+#16 [engine-a] exporting to image
+#16 exporting layers done
+#16 exporting manifest sha256:ac271afe03aaa3f712cf0733e61fd2853f8bf28a97db5ff547d70137bc88bb18 0.0s done
+#16 exporting config sha256:8cc6e10a71e602fc349226360e7b2bb606dadff1d0e6912abdf5647da284ade4 0.1s done
+#16 exporting attestation manifest sha256:0e39797cfb78e666b0c9054b3bf43876ac0830da193338e7358974d0fb4291f5 0.1s done
+#16 exporting manifest list sha256:34e6e483b78c5424a2d4b0228306676af7f123a623afe3976a39e0503ea8caa1 0.1s done
+#16 naming to docker.io/gatewhale/engine:dev 0.0s done
+#16 unpacking to docker.io/gatewhale/engine:dev 0.0s done
+#16 DONE 0.5s
+
+#17 [control 1/1] COPY bin/linux/gatewhale-control /gatewhale-control
+#17 CACHED
+
+#18 [control] exporting to image
+#18 ...
+
+#19 [engine-b] exporting to image
+#19 exporting layers done
+#19 exporting manifest sha256:77c1b1af77e78819ddc01e8a90fd2390d5bfcf153c09da916b759aa05337c2e8 0.1s done
+#19 exporting config sha256:ffacb769d6e4ed6220a55afa818f6a40a79070043f0a6bc67608e65bed341839 0.1s done
+#19 exporting attestation manifest sha256:83c8aa3fe5495827ad5c67596601d066d3aa10558448cd1576b088b35daeab59 0.1s done
+#19 exporting manifest list sha256:e18889ae7b46a635a4fe9a42c1ff71b6bb2cc7c8eef57d4199ceeaa26bfb35d8 0.0s done
+#19 naming to docker.io/gatewhale/engine:dev 0.0s done
+#19 unpacking to docker.io/gatewhale/engine:dev 0.0s done
+#19 DONE 0.4s
+
+#18 [control] exporting to image
+#18 exporting layers done
+#18 exporting manifest sha256:d6014a3f562934d21579fdb8d75a2f77afc03218fc0d2ca4de2a4c0b8fc126ff 0.0s done
+#18 exporting config sha256:95b78922869e805e1e586df65b5c88c189844c12fa5220653d28b1dfeed1400f 0.0s done
+#18 exporting attestation manifest sha256:ed4575d8e253394a00022dda70b779b4d2d02cb2f03f8f9dfaf015e138930ed5 0.0s done
+#18 exporting manifest list sha256:aa9a69c773de603113bfd664ed65f8210a3a1f37f866b0b58b1b3783063027cc
+#18 exporting manifest list sha256:aa9a69c773de603113bfd664ed65f8210a3a1f37f866b0b58b1b3783063027cc 0.0s done
+#18 naming to docker.io/gatewhale/control:dev done
+#18 unpacking to docker.io/gatewhale/control:dev done
+#18 DONE 0.1s
+
+#20 [engine-a] resolving provenance for metadata file
+#20 DONE 0.1s
+
+#21 [origin] resolving provenance for metadata file
+#21 DONE 0.1s
+
+#22 [control] resolving provenance for metadata file
+#22 DONE 0.0s
+
+#23 [engine-b] resolving provenance for metadata file
+#23 DONE 0.1s
+ control  Built
+ engine-a  Built
+ engine-b  Built
+ origin  Built
+ Network gatewhale-multinode_db  Creating
+ Network gatewhale-multinode_db  Created
+ Network gatewhale-multinode_nodectl  Creating
+ Network gatewhale-multinode_nodectl  Created
+ Network gatewhale-multinode_inspect-b  Creating
+ Network gatewhale-multinode_inspect-b  Created
+ Network gatewhale-multinode_testctl  Creating
+ Network gatewhale-multinode_testctl  Created
+ Network gatewhale-multinode_upstream  Creating
+ Network gatewhale-multinode_upstream  Created
+ Network gatewhale-multinode_edge-b  Creating
+ Network gatewhale-multinode_edge-b  Created
+ Network gatewhale-multinode_inspect-a  Creating
+ Network gatewhale-multinode_inspect-a  Created
+ Network gatewhale-multinode_edge-a  Creating
+ Network gatewhale-multinode_edge-a  Created
+ Volume "gatewhale-multinode_secrets-b"  Creating
+ Volume "gatewhale-multinode_secrets-b"  Created
+ Volume "gatewhale-multinode_cache-b"  Creating
+ Volume "gatewhale-multinode_cache-b"  Created
+ Volume "gatewhale-multinode_secrets-a"  Creating
+ Volume "gatewhale-multinode_secrets-a"  Created
+ Volume "gatewhale-multinode_cache-a"  Creating
+ Volume "gatewhale-multinode_cache-a"  Created
+ Volume "gatewhale-multinode_secrets-control"  Creating
+ Volume "gatewhale-multinode_secrets-control"  Created
+ Container gatewhale-multinode-postgres-1  Creating
+ Container gatewhale-multinode-init-1  Creating
+ Container gatewhale-multinode-origin-1  Creating
+ Container gatewhale-multinode-origin-1  Created
+ Container gatewhale-multinode-init-1  Created
+ Container gatewhale-multinode-engine-a-1  Creating
+ Container gatewhale-multinode-engine-b-1  Creating
+ Container gatewhale-multinode-postgres-1  Created
+ Container gatewhale-multinode-control-1  Creating
+ Container gatewhale-multinode-engine-b-1  Created
+ Container gatewhale-multinode-envoy-b-1  Creating
+ Container gatewhale-multinode-engine-a-1  Created
+ Container gatewhale-multinode-envoy-a-1  Creating
+ Container gatewhale-multinode-control-1  Created
+ Container gatewhale-multinode-envoy-a-1  Created
+ Container gatewhale-multinode-envoy-b-1  Created
+ Container gatewhale-multinode-origin-1  Starting
+ Container gatewhale-multinode-postgres-1  Starting
+ Container gatewhale-multinode-init-1  Starting
+ Container gatewhale-multinode-init-1  Started
+ Container gatewhale-multinode-init-1  Waiting
+ Container gatewhale-multinode-init-1  Waiting
+ Container gatewhale-multinode-postgres-1  Started
+ Container gatewhale-multinode-init-1  Waiting
+ Container gatewhale-multinode-postgres-1  Waiting
+ Container gatewhale-multinode-origin-1  Started
+ Container gatewhale-multinode-init-1  Exited
+ Container gatewhale-multinode-engine-b-1  Starting
+ Container gatewhale-multinode-init-1  Exited
+ Container gatewhale-multinode-engine-a-1  Starting
+ Container gatewhale-multinode-init-1  Exited
+ Container gatewhale-multinode-engine-a-1  Started
+ Container gatewhale-multinode-envoy-a-1  Starting
+ Container gatewhale-multinode-engine-b-1  Started
+ Container gatewhale-multinode-envoy-b-1  Starting
+ Container gatewhale-multinode-envoy-a-1  Started
+ Container gatewhale-multinode-envoy-b-1  Started
+ Container gatewhale-multinode-postgres-1  Healthy
+ Container gatewhale-multinode-control-1  Starting
+ Container gatewhale-multinode-control-1  Started
+=== RUN   TestS6AckTimes
+    ack_test.go:94: needs GW_ACK_RUNS (make test-ack-times)
+--- SKIP: TestS6AckTimes (0.00s)
+=== RUN   TestTwoNodeRolloutOutageAndIsolation
+    multinode_test.go:347: signed policy deployed to both nodes through canary; events carry the real version ID
+=== RUN   TestTwoNodeRolloutOutageAndIsolation/T19_control_plane_and_database_down
+    multinode_test.go:370: both nodes kept judging with the deployed policy while control and PostgreSQL were stopped; engine A restarted from its cache
+=== RUN   TestTwoNodeRolloutOutageAndIsolation/T20_restart_without_a_valid_local_policy
+    multinode_test.go:408: node B with an emptied cache stayed unready and failed closed until a new deployment
+=== RUN   TestTwoNodeRolloutOutageAndIsolation/T29_only_the_data_nodes_reach_the_origin
+    multinode_test.go:425: the origin is reachable only from the upstream network the data nodes' Envoys share; testctl shares a network with the origin's query API, and its data port is unreachable there because it binds to the upstream address only
+--- PASS: TestTwoNodeRolloutOutageAndIsolation (57.73s)
+    --- PASS: TestTwoNodeRolloutOutageAndIsolation/T19_control_plane_and_database_down (4.62s)
+    --- PASS: TestTwoNodeRolloutOutageAndIsolation/T20_restart_without_a_valid_local_policy (17.89s)
+    --- PASS: TestTwoNodeRolloutOutageAndIsolation/T29_only_the_data_nodes_reach_the_origin (18.20s)
+PASS
+ok  	github.com/polynomeer/gatewhale/tests/multinode	58.281s

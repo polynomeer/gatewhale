@@ -106,3 +106,38 @@ vulnerabilities:
     paths: ["usr/local/bin/gosu"]
     statement: gosu in the official postgres image only drops root to the postgres user and execs postgres at start; it serves no network input, so these Go standard library flaws are not reachable. Fixed only by an upstream image rebuild.
     expired_at: 2027-01-31
+  # Accepted by the owner on 2026-12-20 for the v0.1.0 re-verification
+  # (S7-08). The newest Envoy 1.39 and postgres:17-alpine images still carry
+  # these packages. purls keep each exception to the named package.
+  - id: CVE-2026-109518
+    purls: ["pkg:deb/ubuntu/apt", "pkg:deb/ubuntu/libapt-pkg6.0"]
+    statement: The flaw needs an apt package download through a malicious mirror or an on-path attacker. The Envoy container never runs apt; it only starts the proxy. Fixed only by an upstream image rebuild.
+    expired_at: 2027-01-31
+  - id: CVE-2026-136270
+    purls: ["pkg:deb/ubuntu/libc-bin", "pkg:deb/ubuntu/libc6"]
+    statement: The flaw needs an attacker who already controls the environment of a setuid program inside the container. Envoy is not setuid and starts none. Fixed only by an upstream image rebuild.
+    expired_at: 2027-01-31
+  - id: CVE-2026-124747
+    purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
+    statement: The flaw is in resuming an FTP download with busybox wget. The postgres container never downloads anything. Fixed only by an upstream image rebuild.
+    expired_at: 2027-01-31
+  - id: CVE-2026-97044
+    paths: ["usr/local/bin/gosu"]
+    statement: gosu in the official postgres image only drops root to the postgres user and execs postgres at start; it serves no network input, so these Go standard library flaws are not reachable. Fixed only by an upstream image rebuild.
+    expired_at: 2027-01-31
+  - id: CVE-2026-97047
+    paths: ["usr/local/bin/gosu"]
+    statement: gosu in the official postgres image only drops root to the postgres user and execs postgres at start; it serves no network input, so these Go standard library flaws are not reachable. Fixed only by an upstream image rebuild.
+    expired_at: 2027-01-31
+  - id: CVE-2026-97048
+    paths: ["usr/local/bin/gosu"]
+    statement: gosu in the official postgres image only drops root to the postgres user and execs postgres at start; it serves no network input, so these Go standard library flaws are not reachable. Fixed only by an upstream image rebuild.
+    expired_at: 2027-01-31
+  - id: CVE-2026-97049
+    paths: ["usr/local/bin/gosu"]
+    statement: gosu in the official postgres image only drops root to the postgres user and execs postgres at start; it serves no network input, so these Go standard library flaws are not reachable. Fixed only by an upstream image rebuild.
+    expired_at: 2027-01-31
+  - id: CVE-2026-97053
+    paths: ["usr/local/bin/gosu"]
+    statement: gosu in the official postgres image only drops root to the postgres user and execs postgres at start; it serves no network input, so these Go standard library flaws are not reachable. Fixed only by an upstream image rebuild.
+    expired_at: 2027-01-31

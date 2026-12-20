@@ -1,6 +1,6 @@
 # GateWhale 구현 문서 묶음
 
-GateWhale은 Envoy와 Go 검사 서비스 및 Coraza와 OWASP CRS를 사용하는 자체 배포형 WAF입니다. 이 저장소는 2026년 10월 3일의 설계 기준 0.1 문서와 그에 따른 구현(S0부터 S6)을 담습니다. 현재 버전은 v0.1.0 릴리스 후보입니다. 지원 범위, 측정값, 알려진 제한은 docs/releases/v0.1.0.md에 있고, 출시 판정은 reports/s6_test_report.md에서 내립니다. 고정한 의존성 버전은 deploy/versions.lock.yaml에 있습니다.
+GateWhale은 Envoy와 Go 검사 서비스 및 Coraza와 OWASP CRS를 사용하는 자체 배포형 WAF입니다. 이 저장소는 2026년 10월 3일의 설계 기준 0.1 문서와 그에 따른 구현(S0부터 S7)을 담습니다. 현재 버전은 v0.1.0 릴리스 후보입니다. 지원 범위, 측정값, 알려진 제한은 docs/releases/v0.1.0.md에 있고, 출시 판정은 reports/s7_release_reverification.md에서 내립니다. 고정한 의존성 버전은 deploy/versions.lock.yaml에 있습니다.
 
 ## 시작 순서
 

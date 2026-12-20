@@ -12,13 +12,18 @@
 # one-hour soak and every criterion passed, so status is s6_verified and
 # validation_report_sha256 is reports/s6_test_report.md. S7-06 added the
 # management UI fonts (ADR029); they are outside the stage exit suites.
+# S7-08 raised Go to go1.26.12, Envoy to v1.39.6, and PostgreSQL to 17.12 for
+# newly published vulnerabilities and re-ran every S6 suite and the soak
+# against these versions; validated_at and validation_report_sha256 are that
+# run and reports/s7_release_reverification.md. The S6-02 throughput matrix
+# was not re-measured.
 # null means not selected yet.
 schema_version: 1
 status: s6_verified
-go_toolchain: go1.26.10
-envoy_version: v1.39.4
-envoy_build_commit: 72315c132d462e5126e492ab2a71057565dbc87a
-envoy_image_digest: docker.io/envoyproxy/envoy@sha256:74bd4eb5629708d3fadca1a5e6b85d208f338d7bb54e06b69565905c5294cc01
+go_toolchain: go1.26.12
+envoy_version: v1.39.6
+envoy_build_commit: aacd0340210b536e99ec44ebe59ab9d16b259552
+envoy_image_digest: docker.io/envoyproxy/envoy@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed
 envoy_api_module: github.com/envoyproxy/go-control-plane/envoy@v1.39.0
 envoy_api_commit: c7c7b0d009e6006844a31715ddeef62ed5c79c0a
 grpc_go_module: google.golang.org/grpc@v1.83.2
@@ -26,12 +31,12 @@ coraza_module_version: github.com/corazawaf/coraza/v3@v3.8.1
 crs_commit: b9818c3718bc75b99403aed6c4b23773004c5412
 crs_tree_sha256: f30036d8e23493abde7b49488502388921cec8a2aca538e1ddeb0b8df6b8ebd5
 go_ftw_version: github.com/coreruleset/go-ftw/v2@v2.6.0
-postgres_image_digest: docker.io/library/postgres@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
+postgres_image_digest: docker.io/library/postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
 ibm_plex_sans_kr_version: 1.1.0
 ibm_plex_sans_kr_archive_sha256: 9837800c8e5aedf4123775e1d767afa482c983321bd2fc606c985f405d24562e
 ibm_plex_sans_kr_files_sha256: 7d7783996aa2a180cfe4097dc0f4b33a7870ba333dea40c1c29f250ea902610f
 ibm_plex_mono_version: 2.5.0
 ibm_plex_mono_archive_sha256: 6d23f01257663d8cc49a0d64c22ced630b79e0e2a0ac08a0da86e9a38bbc481c
 ibm_plex_mono_files_sha256: ec7f03ae69b5dd36480c2f07a103de0eec429751a853e553c724800ce7296814
-validated_at: 2026-10-29T12:10:00Z
-validation_report_sha256: 58eb55b1b7c90a2e6716165e30b372019db0f834456a0d8c492b10021feb9326
+validated_at: 2026-12-20T15:18:21Z
+validation_report_sha256: 5a56622e6afc771ce787215d3c9b7bdee868b81c169859cd3f27b3b94b341484

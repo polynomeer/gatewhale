@@ -1,0 +1,49 @@
+{
+  "summary": {
+    "run": 4987,
+    "passed": 3393,
+    "failed": 824,
+    "skipped": 0,
+    "ignored": 770,
+    "forced_pass": 0
+  },
+  "by_kind_and_outcome": {
+    "expected_rule_missing/blocked_by_gatewhale": 705,
+    "expected_rule_missing/delivered": 25,
+    "expected_rule_missing/refused_by_proxy": 72,
+    "log_text_differs/blocked_by_gatewhale": 10,
+    "log_text_differs/refused_by_proxy": 1,
+    "other/refused_by_proxy": 1,
+    "status_differs/blocked_by_gatewhale": 3,
+    "status_differs/delivered": 1,
+    "status_differs/refused_by_proxy": 6
+  },
+  "delivered_without_expected_rule": [
+    "920100-16",
+    "920210-2",
+    "920210-3",
+    "920210-4",
+    "920210-6",
+    "920210-7",
+    "920360-1",
+    "920370-1",
+    "920380-1",
+    "932161-10",
+    "932161-11",
+    "932161-12",
+    "932161-7",
+    "932161-9",
+    "932239-19",
+    "932239-27",
+    "932239-29",
+    "932239-6",
+    "932239-7",
+    "932390-9",
+    "941101-1",
+    "941110-4",
+    "941120-49",
+    "941120-50",
+    "942280-3"
+  ],
+  "new_deliveries": null
+}
