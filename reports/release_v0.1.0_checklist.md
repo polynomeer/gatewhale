@@ -45,7 +45,7 @@ docs/release_checklist.md를 복사해 S6-11 시점(2026-10-29)의 실제 결과
 | 관리 포트와 메트릭 포트가 외부에 노출되지 않고 기본 자격 증명이 없습니다 | 배포 설정 검토 | 시험용 compose의 공개 포트는 모두 127.0.0.1입니다. 운영 배포 정의는 운영자의 몫이며, docs/12가 메트릭 리스너를 내부 망에 두라고 정합니다 |
 | 미지원 프로토콜과 형식은 명시적으로 거부됩니다 | T11, T12, T27부터 T31 | 통과입니다(S7-08 통합 실행) |
 | 탐지율은 고정한 시험 집합의 결과로만 설명합니다 | 릴리스 노트 검토 | 통과입니다. docs/releases/v0.1.0.md는 CRS 회귀 결과만 인용합니다 |
-| 보안 제보 경로(SECURITY.md)가 유효하고 GitHub 비공개 취약점 제보가 켜져 있습니다 | 저장소 Settings의 Code security | SECURITY.md는 있습니다. 설정을 켰는지는 저장소 소유자가 확인해야 합니다 |
+| 보안 제보 경로(SECURITY.md)가 유효하고 GitHub 비공개 취약점 제보가 켜져 있습니다 | 저장소 Settings의 Code security | 통과입니다. 2026-12-22에 사용자 승인으로 설정을 켰고 GitHub API의 private-vulnerability-reporting 조회가 enabled: true를 돌려주었습니다. 제보 접수 자체는 시험하지 않았습니다 |
 
 ## 5 산출물과 기록
 

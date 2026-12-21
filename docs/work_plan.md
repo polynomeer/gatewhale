@@ -396,7 +396,7 @@ S6 검토(2026-10-29) 뒤 사용자 결정에 따른 조치입니다.
 - [x] S7-08 S7을 포함해 v0.1.0 출시 검증을 다시 실행합니다.
   - 증거: reports/s7_release_reverification.md입니다. 첫 실행에서 vulncheck(도달 가능 6건)와 imagescan이 실패해 go1.26.12, x/net v0.64.0, Envoy v1.39.6, PostgreSQL 17.12로 올렸습니다(이미지 다운로드와 만료 예외 8건은 사용자 허용, ADR026 갱신).
   - 증거: 새 버전과 기본 200 ms 예산에서 check, ui-check, notices-check, sbom, vulncheck, imagescan, test-idp, test-postgres(86), test-differential, test-integration(통과 133, 실패 0, 재시도 1), test-multinode, test-events, test-memory, test-crs(새 전달 없음), test-ack-times, test-soak(기준 10개)가 모두 통과했습니다. invariant-reviewer는 버전 변경에서 불변조건 위반을 찾지 못했고, 잠금 파일의 검증 기록과 문서의 이전 버전 지적을 반영했습니다.
-  - 미실행: perf-reference 재측정, Node 24, linux/amd64입니다. 남은 출시 조건은 GitHub 비공개 제보 설정 확인이며 사용자가 합니다.
+  - 미실행: perf-reference 재측정, Node 24, linux/amd64입니다. 남은 출시 조건이던 GitHub 비공개 제보 설정은 2026-12-22에 사용자 승인으로 켜고 API 조회로 확인했습니다. 판정은 v0.1.0 출시 가능입니다.
 
 ## 12 차단 기록
 
