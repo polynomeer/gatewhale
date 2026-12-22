@@ -398,6 +398,10 @@ S6 검토(2026-10-29) 뒤 사용자 결정에 따른 조치입니다.
   - 증거: 새 버전과 기본 200 ms 예산에서 check, ui-check, notices-check, sbom, vulncheck, imagescan, test-idp, test-postgres(86), test-differential, test-integration(통과 133, 실패 0, 재시도 1), test-multinode, test-events, test-memory, test-crs(새 전달 없음), test-ack-times, test-soak(기준 10개)가 모두 통과했습니다. invariant-reviewer는 버전 변경에서 불변조건 위반을 찾지 못했고, 잠금 파일의 검증 기록과 문서의 이전 버전 지적을 반영했습니다.
   - 미실행: perf-reference 재측정, Node 24, linux/amd64입니다. 남은 출시 조건이던 GitHub 비공개 제보 설정은 2026-12-22에 사용자 승인으로 켜고 API 조회로 확인했습니다. 판정은 v0.1.0 출시 가능입니다.
   - 출시: 2026-12-22에 사용자 요청으로 태그 v0.1.0(ce06316)과 GitHub 릴리스를 게시했습니다(https://github.com/polynomeer/gatewhale/releases/tag/v0.1.0). 태그 커밋에서 `make vulncheck`, `make imagescan`, `make sbom`, `make notices-check`, `make ui-check`가 통과했습니다. 이미지 예외 34건은 2027-01-31에 만료됩니다.
+- [x] S7-09 로고를 T1으로 바꾸고 브라우저 탭 아이콘을 추가합니다.
+  - 결정(2026-12-22): 사용자가 새 로고 시안 중 T1(둥근 사각형 문을 가로지르는 고래, 하늘색과 주황색 어긋남)을 골랐습니다. F4-a 로고를 대체합니다.
+  - 증거: `make check` 통과, `make ui-check` 통과(UI 시험 46개, Node v23.10.0)입니다. UI 서버 시험이 SVG의 image/svg+xml 형식을 확인합니다(nosniff에서는 형식이 틀리면 아이콘이 표시되지 않습니다). 빌드 결과를 실제 UI 서버 코드로 띄워 내장 브라우저의 로그인 전 화면에서 1000px과 360px 폭, 로고 색, 아이콘 적재, CSP 콘솔 오류 없음을 확인했습니다.
+  - 미실행: 로그인 후 화면, Safari와 Firefox, Node 24, 비슷한 상표 조사입니다.
 
 ## 12 차단 기록
 

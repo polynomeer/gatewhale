@@ -1,26 +1,28 @@
-// The F4-a mark: a whale breaking out of a rounded badge, i.e. a request
-// checked at the gate before it passes (docs/08 section 7). Colours come
-// from styles.css; the CSP forbids inline style attributes.
+// The T1 mark: a whale crossing a rounded gate, i.e. a request checked at
+// the gate before it passes (docs/08 section 7). The cyan and orange copies
+// slip apart behind the whale to give depth. Drawn for 40px and up; the tab
+// icon (src/favicon.svg) is the flat small-size drawing. Colours come from
+// styles.css; the CSP forbids inline style attributes.
+const gate =
+  "M16 2H48A14 14 0 0 1 62 16V48A14 14 0 0 1 48 62H16A14 14 0 0 1 2 48V16A14 14 0 0 1 16 2Z";
+const whale =
+  "M49.97 14.03C54.21 18.27 53.08 23.93 47.99 29.02C46.58 30.43 44.99 31.68 43.63 32.58C44.88 36.66 44.6 42.03 41.37 46.73C39.05 43.61 37.98 39.94 38.26 36.26C33.28 39.2 28.64 40.79 25.08 42.31C29.04 45.14 31.02 51.08 28.36 57.47C23.95 54.76 19.42 49.67 19.71 44.29C14.33 44.58 9.24 40.05 6.53 35.64C12.92 32.98 18.86 34.96 21.69 38.92C23.21 35.36 24.8 30.72 27.74 25.74C24.06 26.02 20.39 24.95 17.27 22.63C21.97 19.4 27.34 19.12 31.42 20.37C32.32 19.01 33.57 17.42 34.98 16.01C40.07 10.92 45.73 9.79 49.97 14.03Z";
+
 export function Logo({ size = 40, label }: { size?: number; label?: string }) {
   return (
     <svg
       className="logo"
       width={size}
       height={size}
-      viewBox="0 0 64 64"
+      viewBox="2 2 60 60"
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
-      <rect className="logo-badge" x="4" y="12" width="48" height="46" rx="12" />
-      <g transform="translate(6 6) scale(.88)">
-        <path
-          className="logo-whale"
-          d="M4 38C4 27 16 21 29 21C38 21 45 25 49 29L53 22C50 20 47 16 47 12C51 13 54 15 56 18C57 14 60 11 63 11C62 16 59 20 56 23C55 30 52 35 47 38C42 46 33 51 22 51H17C9 51 4 46 4 38Z"
-        />
-        <circle className="logo-cut" cx="14" cy="33" r="2.3" />
-        <path className="logo-groove" d="M6 42c7 2 16 2.5 25 .5M12 46.5c5 1.4 11 1.6 17 .4" />
-      </g>
+      <path className="logo-gate" d={gate} />
+      <path className="logo-pass" d={whale} transform="translate(-1.6 -1.6)" />
+      <path className="logo-block" d={whale} transform="translate(1.6 1.6)" />
+      <path className="logo-whale" d={whale} />
     </svg>
   );
 }

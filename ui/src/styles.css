@@ -1,4 +1,4 @@
-/* V1 dark ops-room theme and the F4-a mark (docs/08 section 7).
+/* V1 dark ops-room theme and the T1 mark (docs/08 section 7).
    Status is always written in text too, with a glyph; colour only
    reinforces it (docs/08 section 4). All styling lives here because the
    CSP allows style-src 'self' only. */
@@ -87,10 +87,10 @@ p { margin: 0; }
 }
 
 /* The mark. */
-.logo-badge { fill: none; stroke: var(--accent); stroke-width: 4.5; }
-.logo-whale { fill: #fff; stroke: var(--bg); stroke-width: 5.5; stroke-linejoin: round; paint-order: stroke; }
-.logo-cut { fill: var(--bg); }
-.logo-groove { fill: none; stroke: var(--bg); stroke-width: 2.2; stroke-linecap: round; }
+.logo-gate { fill: #fff; }
+.logo-pass { fill: #35c4e8; }
+.logo-block { fill: #ff6a3d; }
+.logo-whale { fill: var(--bg); }
 
 /* Panels and layout. */
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }

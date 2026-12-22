@@ -14,6 +14,7 @@ var files = fstest.MapFS{
 	"assets/app-123.js": {Data: []byte("console.log(1)")},
 	"assets/sub/x.txt":  {Data: []byte("x")},
 	"assets/f-1.woff2":  {Data: []byte("wOF2font")},
+	"assets/i-1.svg":    {Data: []byte("<svg/>")},
 }
 
 var cfg = Config{Issuer: "https://idp.example/realm", ClientID: "gatewhale-ui", Scope: "openid"}
@@ -47,6 +48,10 @@ func TestServesUIWithStrictHeaders(t *testing.T) {
 	}
 	if resp, _ := get(t, h, "GET", "/ui/assets/f-1.woff2"); resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "font/woff2" {
 		t.Fatalf("font: %d %v", resp.StatusCode, resp.Header)
+	}
+	// nosniff makes browsers drop the tab icon unless its type is right.
+	if resp, _ := get(t, h, "GET", "/ui/assets/i-1.svg"); resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/svg+xml" {
+		t.Fatalf("icon: %d %v", resp.StatusCode, resp.Header)
 	}
 	resp, body = get(t, h, "GET", "/ui/config.json")
 	if resp.StatusCode != 200 || body != `{"issuer":"https://idp.example/realm","client_id":"gatewhale-ui","scope":"openid"}` {
