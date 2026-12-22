@@ -1,12 +1,12 @@
 # GateWhale v0.1.0 릴리스 점검표
 
-docs/release_checklist.md를 복사해 S6-11 시점(2026-10-29)의 실제 결과로 채웠고, S7-08 출시 재검증(2026-12-20) 결과로 갱신했습니다(reports/s7_release_reverification.md). S6 시점의 결과는 git 이력과 reports/s6_test_report.md에 있습니다. 통과하지 못한 항목은 영향과 함께 적습니다.
+docs/release_checklist.md를 복사해 S6-11 시점(2026-10-29)의 실제 결과로 채웠고, S7-08 출시 재검증(2026-12-20) 결과로 갱신했습니다(reports/s7_release_reverification.md). 태그와 릴리스 항목은 2026-12-22 게시 결과로 갱신했습니다. S6 시점의 결과는 git 이력과 reports/s6_test_report.md에 있습니다. 통과하지 못한 항목은 영향과 함께 적습니다.
 
 ## 1 입력 고정
 
 | 항목 | 확인 방법 | 결과 |
 |---|---|---|
-| 릴리스 커밋과 태그가 main의 같은 커밋입니다 | `git rev-parse HEAD`와 태그 대상 비교 | 미실행. 태그는 저장소 소유자가 만듭니다 |
+| 릴리스 커밋과 태그가 main의 같은 커밋입니다 | `git rev-parse HEAD`와 태그 대상 비교 | 통과입니다. 2026-12-22에 사용자 요청으로 주석 태그 v0.1.0을 만들었고, 태그 시점의 main과 원격 태그가 모두 ce06316입니다. 태그에 서명은 없습니다 |
 | Go 도구 체인과 모듈, Envoy와 PostgreSQL 이미지 digest, CRS 커밋과 트리 해시가 deploy/versions.lock.yaml과 같습니다 | `make check`의 CRS 트리 해시와 buildinfo 시험, go.mod, compose 파일 | 통과입니다. go1.26.12, Envoy v1.39.6(sha256:1fde8efe…), PostgreSQL 17.12(sha256:84962f84…)(S7-08) |
 | latest 태그나 null 버전이 없습니다 | deploy/versions.lock.yaml과 compose 파일 검토 | 통과입니다. 외부 이미지는 모두 digest로 고정되어 있고 null 값이 없습니다(2026-12-20 확인) |
 | 실험용 옵션이 운영 프로필에서 거부됩니다(s0-marker, coraza-nocrs, -ftw-log, -event-output-stall, PL2, 2 KiB 초과 본문) | `make check`의 엔진 기동과 팩토리 시험 | 통과입니다(S7-08) |
@@ -30,12 +30,12 @@ docs/release_checklist.md를 복사해 S6-11 시점(2026-10-29)의 실제 결과
 
 | 항목 | 확인 방법 | 결과 |
 |---|---|---|
-| Go 모듈과 표준 라이브러리에 도달 가능한 알려진 취약점이 없습니다 | `make vuln-tool`, `make vulncheck` | 통과입니다(S7-08, go1.26.12). 첫 실행에서 6건이 나와 도구 체인과 x/net을 올렸습니다 |
-| 컨테이너 이미지 취약점 검사를 통과했고 예외가 만료 전입니다 | `make trivy-tool`, `make imagescan`(ADR026) | 통과입니다(S7-08). 예외는 34건(gosu 31, busybox 1, apt 1, glibc 1)이고 2027-01-31 만료입니다 |
-| SBOM을 만들었습니다 | `make sbom`의 dist/release/sbom.cdx.json | 통과입니다(S7-08). 태그 커밋에서 소유자가 다시 만들어 첨부합니다 |
+| Go 모듈과 표준 라이브러리에 도달 가능한 알려진 취약점이 없습니다 | `make vuln-tool`, `make vulncheck` | 통과입니다(S7-08, go1.26.12). 첫 실행에서 6건이 나와 도구 체인과 x/net을 올렸습니다. 2026-12-22에 태그 커밋에서 다시 실행해 통과했습니다 |
+| 컨테이너 이미지 취약점 검사를 통과했고 예외가 만료 전입니다 | `make trivy-tool`, `make imagescan`(ADR026) | 통과입니다(S7-08). 예외는 34건(gosu 31, busybox 1, apt 1, glibc 1)이고 2027-01-31 만료입니다. 2026-12-22에 태그 커밋에서 다시 실행해 통과했습니다 |
+| SBOM을 만들었습니다 | `make sbom`의 dist/release/sbom.cdx.json | 통과입니다. 태그 커밋에서 다시 만들어(구성 요소 41개) 릴리스에 첨부했습니다 |
 | 제3자 고지가 의존성과 일치합니다 | `make notices-check` | 통과입니다(S7-08) |
-| 관리 화면 글꼴이 잠금 파일의 해시와 일치하고 릴리스 산출물에 THIRD_PARTY_NOTICES(SIL OFL 1.1 원문 포함)가 들어 있습니다(ADR029) | `make check`의 TestVendoredFontsMatchTheLock, `make notices-check`, 산출물 확인 | 해시와 고지는 통과입니다(S7-08). 산출물 확인은 소유자가 묶을 때 합니다 |
-| LICENSE, NOTICE, THIRD_PARTY_NOTICES가 릴리스 산출물에 들어 있습니다 | 산출물 목록 검토 | 저장소에 있습니다. 릴리스 산출물 구성은 소유자가 정합니다 |
+| 관리 화면 글꼴이 잠금 파일의 해시와 일치하고 릴리스 산출물에 THIRD_PARTY_NOTICES(SIL OFL 1.1 원문 포함)가 들어 있습니다(ADR029) | `make check`의 TestVendoredFontsMatchTheLock, `make notices-check`, 산출물 확인 | 해시와 고지는 통과입니다(S7-08). 릴리스의 UI 묶음에 글꼴과 THIRD_PARTY_NOTICES가 들어 있음을 확인했습니다 |
+| LICENSE, NOTICE, THIRD_PARTY_NOTICES가 릴리스 산출물에 들어 있습니다 | 산출물 목록 검토 | 통과입니다. 릴리스에 개별 파일로 첨부했고 압축 묶음 4개에도 넣었습니다 |
 
 ## 4 보안 검토
 
@@ -51,6 +51,6 @@ docs/release_checklist.md를 복사해 S6-11 시점(2026-10-29)의 실제 결과
 
 | 항목 | 확인 방법 | 결과 |
 |---|---|---|
-| 바이너리와 이미지 digest, OpenAPI, DB 마이그레이션, 규칙 해시, SBOM, 시험 보고서, 지원 범위, 알려진 제한을 릴리스에 포함합니다 | docs/12 6절 목록과 대조 | 지원 범위와 알려진 제한은 docs/releases/v0.1.0.md에 있습니다. 시험 보고서는 reports/s7_release_reverification.md와 reports/s6_test_report.md입니다. 나머지는 소유자가 태그 시점에 묶습니다 |
+| 바이너리와 이미지 digest, OpenAPI, DB 마이그레이션, 규칙 해시, SBOM, 시험 보고서, 지원 범위, 알려진 제한을 릴리스에 포함합니다 | docs/12 6절 목록과 대조 | 지원 범위와 알려진 제한은 docs/releases/v0.1.0.md에 있습니다. 시험 보고서는 reports/s7_release_reverification.md와 reports/s6_test_report.md입니다. 2026-12-22에 linux/arm64 실행 파일, UI, 계약과 마이그레이션, 시험 보고서 묶음과 openapi.yaml, versions.lock.yaml(규칙 해시와 외부 이미지 digest), SBOM, 고지, SHA256SUMS를 게시했습니다. 게시된 파일 11개의 해시가 로컬과 같습니다. GateWhale 이미지는 게시하지 않아 digest가 없습니다. 게시한 실행 파일은 태그 커밋에서 새로 빌드했고 버전 출력만 확인했습니다. 통합 시험은 이 파일로 다시 실행하지 않았습니다 |
 | 롤백 가능한 이전 버전과 정책 버전을 확인했습니다 | 배포 기록 | 운영 배포 전에 운영자가 확인합니다. 롤백 경로 자체는 시험했습니다(S6-07) |
 | 배포 후 노드 ACK, 정상 합성 요청, 메트릭을 확인했습니다 | 운영 기록 | 운영 배포 후 항목입니다 |
